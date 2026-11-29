@@ -22,3 +22,5 @@ datagen/handoff/
 
 # Local agent worktrees
 /.claude/
+/decisions/
+/finance_packages/
