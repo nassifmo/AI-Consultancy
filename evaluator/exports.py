@@ -41,6 +41,8 @@ ANALYSIS_TABLES = {
 ANALYSIS_KEYS = {"ai_invoice": ("period", "line_item", "currency"),
                  "ai_invoice_reconciliation": ("period", "line_item", "currency"),
                  "rollout_log": ("date", "agent_version", "region")}
+# Optional inputs: their absence is normal and is not an input issue.
+OPTIONAL_TABLES = frozenset({"ai_invoice_reconciliation", "company_qa"})
 # Company invoices identify each billed line; monthly aggregates use ANALYSIS_KEYS.
 INVOICE_LINE_KEYS = ("billing_account_id", "invoice_id", "invoice_line_id")
 
@@ -177,6 +179,9 @@ def _read_rows(source: str, filename: str, columns: tuple[str, ...]) -> list:
 
 def _load_file(root: Path, filename: str, table: str, data: ExportData, reader):
     path = root / filename
+    if table in OPTIONAL_TABLES and not path.exists() and not path.is_symlink():
+        data.files[filename] = {"name": filename, "sha256": None, "row_count": None, "status": "not_supplied"}
+        return None
     info = data.files.setdefault(filename, {"name": filename, "sha256": None, "row_count": None, "status": "missing"})
     try:
         if path.is_symlink():

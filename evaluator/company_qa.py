@@ -95,7 +95,7 @@ def compare_company_qa(data, results):
     conflicts = data.conflicts.get("company_qa") or []
     file_status = data.files.get("company_qa.csv", {}).get("status", "missing")
     if not rows and not conflicts:
-        return {"status": "not_supplied" if file_status == "missing" else "unreadable",
+        return {"status": "not_supplied" if file_status in {"missing", "not_supplied"} else "unreadable",
                 "reason": "No company QA labels were supplied. The evaluation runs normally without them."}
     mapping, mapping_problem = _mapping(data.metadata)
     responses = {row["response_id"]: row for row in data.tables.get("responses", ())}

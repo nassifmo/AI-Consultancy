@@ -196,6 +196,8 @@ def assess_input_quality(data, verified, overlap_ids, episodes=()):
             add(f"{status}_file")
         elif table == "export_metadata" and data.cutoff is None:
             add("invalid_cutoff")
+        elif status == "not_supplied":
+            pass  # an optional input that was not supplied
         elif table in DEFINITIONS and completeness in {"partial", "unknown", "unspecified"}:
             add("source_partial" if completeness == "partial" else "source_unconfirmed")
         if table == "export_metadata" and data.completeness is not None:
