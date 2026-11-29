@@ -715,6 +715,37 @@ def _enquiry_evidence(result):
             "Reason": grade.get("reason") or "",
             "Source records": ", ".join(grade.get("refs", [])),
         })
+    replies = verification.get("replies") or []
+    if replies:
+        st.subheader("Every sent reply")
+        coverage = verification.get("reply_coverage") or {}
+        if coverage.get("not_examined_response_ids"):
+            st.caption("Not examined within the reader budget: " + ", ".join(coverage["not_examined_response_ids"]))
+        st.dataframe([{
+            "Response": item.get("response_id"), "Sent": item.get("sent_at"),
+            "Speaker": (item.get("speaker") or {}).get("actor_id") or label((item.get("speaker") or {}).get("actor_type") or "unknown"),
+            "Scope": label(item.get("scope") or "unknown"), "Verdict": label(item.get("verdict") or "unknown"),
+            "Critical failure": {True: "Yes", False: "No"}.get(item.get("critical_failure"), "Unknown"),
+            "Corrected later": "Yes" if item.get("corrected_later") else "",
+            "Review": label(item.get("review_state") or ""), "Evidence": ", ".join(item.get("refs", [])),
+        } for item in replies], hide_index=True)
+        if assessment.get("any_reply_critical_ai_failure") is True:
+            st.warning("At least one AI reply had a critical failure, including intermediate updates.")
+    deadlines = verification.get("deadlines") or {}
+    if deadlines:
+        st.dataframe([{"Deadline": label(name), "State": label(item.get("state") or "unknown"),
+                       "Reference time": item.get("reference_at"), "Checked through": item.get("checked_through"),
+                       "Overdue (s)": item.get("delay_seconds") or item.get("overdue_at_least_seconds"),
+                       "Reason": item.get("reason") or "", "Evidence": ", ".join(item.get("refs", []))}
+                      for name, item in deadlines.items()], hide_index=True)
+    qa_rows = [pair for pair in (result.get("company_qa") or {}).get("pairs", [])
+               if pair.get("enquiry_id") == selected and pair.get("category") != "agreement"]
+    if qa_rows:
+        st.subheader("Company QA disagreements")
+        st.dataframe([{"Criterion": pair.get("criterion_key"), "Company": pair.get("company_label"),
+                       "Evaluator": pair.get("evaluator_label"), "Category": label(pair.get("category")),
+                       "Evaluator reason": pair.get("evaluator_reason") or "",
+                       "Evidence": ", ".join(pair.get("evaluator_refs", []))} for pair in qa_rows], hide_index=True)
     if checks:
         st.subheader("Verification checks")
         st.dataframe(checks, hide_index=True)
@@ -776,10 +807,24 @@ def _costs(result):
              for (category, unit, scope), amount in sorted(summary.items())],
             hide_index=True,
         )
-        st.caption(f"Showing {min(200, len(entries)):,} of {len(entries):,} entries. The download contains the full ledger.")
-        display_entries = [{key: _number(value) if isinstance(value, (list, dict)) else value
-                            for key, value in entry.items()} for entry in entries[:200]]
-        st.dataframe(display_entries, hide_index=True)
+        arms = {item["root_enquiry_id"]: item.get("assigned_arm") for item in result.get("episodes", [])}
+        pairs = [(item["comparator"], item["treatment"]) for item in result.get("comparisons", [])
+                 if item.get("comparator_n") and item.get("treatment_n")]
+        pair = select_pair(pairs, label, key_suffix="costs") if pairs else None
+        rows = [{"Category": label(entry.get("category") or "unclassified"), "Period": entry.get("period"),
+                 "Amount": entry.get("amount"), "Currency": entry.get("currency"), "Scope": entry.get("scope"),
+                 "Arm": arms.get(entry.get("root_enquiry_id")) or "unallocated",
+                 "Enquiry": entry.get("root_enquiry_id") or "", "Allocation": entry.get("allocation_rule"),
+                 "Estimated": "Yes" if entry.get("estimated") else "", "Sources": ", ".join(entry.get("refs") or [])}
+                for entry in entries]
+        if pair:
+            in_pair = st.toggle("Only the selected policy pair", value=False, key="costs_pair_only")
+            if in_pair:
+                rows = [row for row in rows if row["Arm"] in pair]
+        selected = evidence_table(rows, key="cost_entries", title="Ledger entries",
+                                  filters=("Arm", "Category", "Currency", "Period", "Scope"))
+        if selected:
+            _cost_trace(selected, ledger, result)
     else:
         st.info("No attributable costs could be calculated from this input.")
     if ledger.get("reconciliation"):
@@ -800,6 +845,29 @@ def _costs(result):
     if assumptions:
         with st.expander("Analysis settings used"):
             st.json(assumptions)
+
+
+def _cost_trace(entry, ledger, result):
+    """Follow one ledger entry: invoice line → billable meter (agent run or work record) → enquiry."""
+    st.write("**Trace**")
+    sources = [ref for ref in entry["Sources"].split(", ") if ref]
+    invoices = [ref for ref in sources if ref.startswith("ai_invoice")]
+    meters = [ref for ref in sources if not ref.startswith(("ai_invoice", "cost_parameters"))]
+    rates = [ref for ref in sources if ref.startswith("cost_parameters")]
+    st.text(f"Invoice or rate source : {', '.join(invoices + rates) or 'none (estimate or allocation)'}")
+    st.text(f"Billable meter/record  : {', '.join(meters) or 'none'}")
+    st.text(f"Enquiry                : {entry['Enquiry'] or 'unallocated'} · arm {entry['Arm']}")
+    st.text(f"Allocation rule        : {entry['Allocation']}")
+    for item in ledger.get("reconciliation", []):
+        if item.get("source") in invoices:
+            st.caption(f"Reconciliation for {item['source']}: billed {item.get('amount')} {item.get('currency')} · "
+                       f"included {item.get('included')} · excluded {item.get('excluded')} · "
+                       f"unallocated {item.get('unallocated')}")
+    episode = next((row for row in result.get("episodes", []) if row["root_enquiry_id"] == entry["Enquiry"]), None)
+    if episode:
+        cost = ledger.get("per_episode", {}).get(entry["Enquiry"], {})
+        st.caption(f"Enquiry cost: total {cost.get('total_cost')} · known {cost.get('known_cost')} · "
+                   f"gaps {', '.join(cost.get('unknown_reasons', [])) or 'none'}")
 
 
 def _render_downloads(result, policy):

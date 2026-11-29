@@ -225,3 +225,43 @@ class InterfaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DrillDownTests(unittest.TestCase):
+    def test_enquiry_view_lists_every_reply_and_deadline_states(self):
+        app = AppTest.from_file(ROOT / "app.py", default_timeout=20).run()
+        app.selectbox[0].select("S32 · Wrong container with human recovery")
+        next(button for button in app.button if button.label == "Run evaluation").click().run()
+        show_view(app, "Enquiry evidence")
+        self.assertFalse(app.exception)
+        self.assertTrue(any(heading.value == "Every sent reply" for heading in app.subheader))
+
+    def test_costs_view_traces_an_entry_to_invoice_meter_and_enquiry(self):
+        app = AppTest.from_file(ROOT / "app.py", default_timeout=40).run()
+        app.number_input[1].set_value(200)
+        next(button for button in app.button if button.label == "Run evaluation").click().run()
+        show_view(app, "Costs and settings")
+        self.assertFalse(app.exception)
+        self.assertTrue(any("Ledger entries" in item.value for item in app.markdown))
+        self.assertTrue(any(caption.value.startswith("Showing 25 of") for caption in app.caption))
+        app.multiselect(key="cost_entries:filter:Category").select(app.multiselect(
+            key="cost_entries:filter:Category").options[0]).run()
+        self.assertFalse(app.exception)
+
+    def test_cost_trace_names_each_link(self):
+        def trace_app():
+            from app import _cost_trace
+
+            entry = {"Sources": "agent_runs.json#R1, ai_invoice.csv#2026-01/runs/USD", "Enquiry": "E1",
+                     "Arm": "agent_v1", "Allocation": "metered_units_with_invoice_rounding"}
+            ledger = {"reconciliation": [{"source": "ai_invoice.csv#2026-01/runs/USD", "amount": 1.0, "currency": "USD",
+                                          "included": 1.0, "excluded": 0.0, "unallocated": 0.0}],
+                      "per_episode": {"E1": {"total_cost": 1.0, "known_cost": 1.0, "unknown_reasons": []}}}
+            _cost_trace(entry, ledger, {"episodes": [{"root_enquiry_id": "E1"}]})
+
+        app = AppTest.from_function(trace_app).run()
+        self.assertFalse(app.exception)
+        texts = [item.value for item in app.text]
+        self.assertTrue(any("ai_invoice.csv#2026-01/runs/USD" in text for text in texts))
+        self.assertTrue(any("agent_runs.json#R1" in text for text in texts))
+        self.assertTrue(any("E1 · arm agent_v1" in text for text in texts))
