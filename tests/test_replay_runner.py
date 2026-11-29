@@ -28,7 +28,7 @@ class TwoTurnProvider:
 def test_runner_measures_executed_tools_and_prices_every_call():
     p = TwoTurnProvider()
     case = load_cases("smoke")[0]
-    record = run_trial(p, "gpt-6.1-terra", case, before_call=lambda _: True, max_turns=4, max_output_tokens=500)
+    record = run_trial(p, "gpt-6.1-terra", case, before_call=lambda *_: True, max_turns=4, max_output_tokens=500)
     assert '"expected"' not in json.dumps(p.calls[0])
     assert record["status"] == "completed"
     assert record["grade"]["overall"] is False
@@ -45,7 +45,7 @@ def test_failed_request_keeps_unmeasured_cost_unknown(monkeypatch):
 
     monkeypatch.setattr(p, "turn", error)
     record = run_trial(p, "gpt-6-luna", load_cases("smoke")[0],
-                       before_call=lambda _: True, max_turns=4, max_output_tokens=500)
+                       before_call=lambda *_: True, max_turns=4, max_output_tokens=500)
     assert record["status"] == "provider_error"
     assert record["grade"] is None
     assert record["cost_estimate_usd"] is None
@@ -148,7 +148,7 @@ def test_verified_escalation_comes_from_world_and_excludes_future_history(tmp_pa
 
 def test_budget_guard_does_not_make_provider_call():
     p = TwoTurnProvider()
-    record = run_trial(p, "gpt-6-luna", load_cases("smoke")[0], before_call=lambda _: False,
+    record = run_trial(p, "gpt-6-luna", load_cases("smoke")[0], before_call=lambda *_: False,
                        max_turns=3, max_output_tokens=500)
     assert p.calls == []
     assert record["grade"] is None and record["status"] == "budget_or_call_limit"

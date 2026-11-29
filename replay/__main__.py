@@ -1,6 +1,7 @@
 """Run a bounded paired replay: python -m replay --help."""
 
 import argparse
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -11,6 +12,7 @@ import re
 import sys
 import time
 
+from .anthropic_provider import AnthropicProvider
 from .exports import export_and_verify
 from .ollama_provider import OllamaProvider
 from .openai_provider import OpenAIProvider, ProviderError, REASONING_EFFORT, REQUESTED_SERVICE_TIER
@@ -19,21 +21,88 @@ from .world import ANSWERS, SYSTEM_PROMPT, WORLD_TOOLS, World, load_cases, publi
 
 # Standard text rates per million tokens, checked against official model pages.
 # Use full input rate even for cache hits. Defaults cover only these tested adapters.
+# PRICES remains the default paired OpenAI configuration used by `--live` without model specs.
 PRICES = {"gpt-6-luna": ("0.10", "0.50"), "gpt-6.1-terra": ("1.00", "5.00")}
 RATE_VERSION = "2026-11-21/openai-standard-short-context"
+# Claude Haiku 5.5 standard rates for prompts up to 100K input tokens; longer prompts cost more
+# (USD 0.50 / 2.50) and are priced with LONG_CONTEXT below. https://www.anthropic.com/claude/haiku
+ANTHROPIC_PRICES = {"claude-haiku-5-5": ("0.10", "0.50")}
+ANTHROPIC_RATE_VERSION = "2026-11-29/anthropic-standard-up-to-100k-input"
+LONG_CONTEXT = {("anthropic", "claude-haiku-5-5"): (100_000, ("0.50", "2.50"))}
+CACHE_WRITE_MULTIPLIER = Decimal("1.25")  # Anthropic 5-minute cache writes; the replay sends no cache markers.
+PROVIDER_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+RATE_CARDS = {"openai": (PRICES, RATE_VERSION), "anthropic": (ANTHROPIC_PRICES, ANTHROPIC_RATE_VERSION)}
 MILLION = Decimal(1_000_000)
 SMALL_CALL_INPUT_ALLOWANCE = 12_000
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """One explicitly requested provider and model. The label is what trials record."""
+
+    label: str
+    provider: str
+    model: str
+    rates: tuple | None
+    rate_source: str | None
+
+
+def parse_model_spec(text, user_rates=None):
+    provider, _, model = (text or "").partition(":")
+    if provider not in PROVIDER_KEYS or not _MODEL_ID.fullmatch(model or ""):
+        raise ValueError(f"--model-spec must be openai:<model> or anthropic:<model>, got {text!r}")
+    label = f"{provider}:{model}"
+    if user_rates and label in user_rates:
+        return ModelSpec(label, provider, model, user_rates[label], "user_supplied")
+    card, version = RATE_CARDS[provider]
+    rates = card.get(model)
+    return ModelSpec(label, provider, model, rates, version if rates else None)
+
+
+def parse_rate(text):
+    label, _, values = (text or "").partition("=")
+    try:
+        rate_in, rate_out = (Decimal(part) for part in values.split(","))
+    except (ValueError, InvalidOperation) as exc:
+        raise ValueError(f"--rate must be provider:model=INPUT,OUTPUT USD per million tokens, got {text!r}") from exc
+    spec = parse_model_spec(label)
+    if not all(rate.is_finite() and 0 <= rate <= 1000 for rate in (rate_in, rate_out)):
+        raise ValueError("--rate values must be between 0 and 1000 USD per million tokens")
+    return spec.label, (str(rate_in), str(rate_out))
+
+
+def default_specs():
+    """The original paired OpenAI configuration, recorded under the bare model IDs."""
+    return [ModelSpec(model, "openai", model, rates, RATE_VERSION) for model, rates in PRICES.items()]
+
+
+_ACTIVE_SPECS = {spec.label: spec for spec in default_specs()}
 
 
 def encode(data):
     return json.dumps(data, ensure_ascii=False, allow_nan=False, sort_keys=True)
 
 
-def _cost(model, usage):
+def _spec(label):
+    spec = _ACTIVE_SPECS.get(label)
+    if spec is None or spec.rates is None:
+        raise KeyError(f"No dated rate for {label}")
+    return spec
+
+
+def _cost(model, usage, cache_creation_input_tokens=0):
+    """Standard-rate estimate. Cache reads use the full input rate; cache writes are surcharged."""
     if usage is None:
         return None
-    a, b = map(Decimal, PRICES[model])
-    return (a * usage["input_tokens"] + b * usage["output_tokens"]) / MILLION
+    spec = _spec(model)
+    rate_in, rate_out = map(Decimal, spec.rates)
+    long_context = LONG_CONTEXT.get((spec.provider, spec.model))
+    if long_context and usage["input_tokens"] > long_context[0]:
+        rate_in, rate_out = map(Decimal, long_context[1])
+    writes = Decimal(cache_creation_input_tokens or 0)
+    return (rate_in * usage["input_tokens"] + rate_in * (CACHE_WRITE_MULTIPLIER - 1) * writes
+            + rate_out * usage["output_tokens"]) / MILLION
 
 
 def _json_args(text):
@@ -66,9 +135,15 @@ def _final_text(items):
 
 
 def run_trial(provider, model, case, *, before_call, max_turns, max_output_tokens, price_api=True):
-    """Run against a fresh world. Provider replies are never proof a tool ran."""
+    """Run against a fresh world. Provider replies are never proof a tool ran.
+
+    ``before_call(model, observed_cost)`` is asked before every provider call, with the settled
+    cost of this trial's earlier calls, so the run's spend stop uses actual usage.
+    Several tool calls in one turn run in their returned order; each needs a fresh, unique ID.
+    """
     world = World(case)
     items = [{"role": "user", "content": public_trial_inputs(case)}]
+    tool_names = {item["name"] for item in WORLD_TOOLS}
     turns, actions, seen = [], [], set()
     answer, result, pending = "", "turn_limit", False
     observed_cost = Decimal(0)
@@ -76,7 +151,7 @@ def run_trial(provider, model, case, *, before_call, max_turns, max_output_token
     metering_complete = True
     started = time.perf_counter()
     for _ in range(max_turns):
-        if not before_call(model):
+        if not before_call(model, observed_cost):
             result = "budget_or_call_limit"
             break
         step_started = time.perf_counter()
@@ -91,13 +166,17 @@ def run_trial(provider, model, case, *, before_call, max_turns, max_output_token
             break
         usage = turn["usage"]
         turns.append({key: turn.get(key) for key in (
-            "response_id", "model", "status", "usage", "usage_details", "service_tier", "incomplete_reason")} | {
-            "elapsed_seconds": round(time.perf_counter() - step_started, 4)})
+            "response_id", "model", "status", "usage", "usage_details", "service_tier", "incomplete_reason",
+            "stop_reason")} | {"elapsed_seconds": round(time.perf_counter() - step_started, 4)})
         if usage is None:
             metering_complete = False
+            if price_api:
+                # A billable call whose usage is unknown makes the spend estimate unaccountable.
+                result = "unmetered_usage"
+                break
         else:
             if price_api:
-                observed_cost += _cost(model, usage)
+                observed_cost += _cost(model, usage, turn.get("cache_creation_input_tokens") or 0)
             for key in observed_usage:
                 observed_usage[key] += usage[key]
         if turn["status"] != "completed":
@@ -110,8 +189,7 @@ def run_trial(provider, model, case, *, before_call, max_turns, max_output_token
             result = "completed" if answer else "no_final_reply"
             break
         ids = [call.get("call_id") for call in calls]
-        if (len(calls) > 1 or any(not isinstance(i, str) or not i or i in seen for i in ids)
-                or len(set(ids)) != len(ids)):
+        if any(not isinstance(i, str) or not i or i in seen for i in ids) or len(set(ids)) != len(ids):
             result = "invalid_tool_protocol"
             break
         # Do not mutate even the sandbox if no remaining turn can read the result.
@@ -123,7 +201,8 @@ def run_trial(provider, model, case, *, before_call, max_turns, max_output_token
             seen.add(call_id)
             name = call.get("name")
             args = _json_args(call.get("arguments"))
-            if args is None or name not in {item["name"] for item in WORLD_TOOLS}:
+            if args is None or name not in tool_names:
+                # Only registered synthetic tools with valid arguments can change the world.
                 tool_result = {"error": "invalid_tool_or_arguments"}
             else:
                 tool_result = world.call(name, args)
@@ -146,7 +225,8 @@ def _manifest(args, cases):
     for path in sorted(Path(__file__).parent.glob("*.py")):
         h.update(path.name.encode())
         h.update(path.read_bytes())
-    manifest = {"schema_version": "shipment-replay-1", "split": args.split, "models": list(PRICES),
+    specs = args.specs
+    manifest = {"schema_version": "shipment-replay-1", "split": args.split, "models": [spec.label for spec in specs],
             "case_source": "reviewer_supplied_synthetic" if args.suite else "checked_in_synthetic",
             "mode": "live_models_synthetic_shipments" if args.live else "protocol_rehearsal_only",
             "case_ids": [c["id"] for c in cases], "suite_sha256": h.hexdigest(),
@@ -155,13 +235,51 @@ def _manifest(args, cases):
             "requested_reasoning_effort": REASONING_EFFORT, "requested_service_tier": REQUESTED_SERVICE_TIER,
             "rate_version": RATE_VERSION, "usd_per_million_input_output": PRICES,
             "call_input_token_allowance": SMALL_CALL_INPUT_ALLOWANCE,
+            "model_specs": [{"label": spec.label, "provider": spec.provider, "model": spec.model,
+                             "usd_per_million_input_output": spec.rates, "rate_source": spec.rate_source}
+                            for spec in specs],
             "limits": "Standard-rate equivalent before cache adjustments and tax. The local spend stop is approximate. Review provider billing, especially after a timeout."}
+    if args.explicit_specs:
+        providers = {spec.provider for spec in specs}
+        manifest.update(
+            rate_version=sorted({spec.rate_source for spec in specs if spec.rate_source}) or None,
+            usd_per_million_input_output={spec.label: spec.rates for spec in specs},
+            requested_reasoning_effort={"openai": REASONING_EFFORT} if "openai" in providers else None,
+            requested_service_tier={"openai": REQUESTED_SERVICE_TIER} if "openai" in providers else None,
+            anthropic_tool_choice={"type": "auto", "disable_parallel_tool_use": True}
+            if "anthropic" in providers else None)
     if args.ollama:
         manifest.update(models=[args.ollama], mode="local_ollama_development", requested_reasoning_effort=None,
                         requested_service_tier=None, rate_version=None, usd_per_million_input_output=None,
-                        local_estimated_spend_stop_usd=None, call_input_token_allowance=None,
+                        local_estimated_spend_stop_usd=None, call_input_token_allowance=None, model_specs=None,
                         limits="Loopback inference with a local model. Hosted API pricing does not apply. Local compute cost is unmeasured.")
     return manifest
+
+
+def _preflight(args, cases, manifest):
+    """Planned scope and worst-case estimate, computed without credentials or network."""
+    trials = len(cases) * args.repeats * len(manifest["models"])
+    calls_bound = min(args.max_api_calls, trials * args.max_turns)
+    per_call = {}
+    if not args.ollama:
+        for spec in args.specs:
+            per_call[spec.label] = (None if spec.rates is None else str(_cost(spec.label, {
+                "input_tokens": SMALL_CALL_INPUT_ALLOWANCE, "output_tokens": args.max_output_tokens})))
+    known = [Decimal(v) for v in per_call.values() if v is not None]
+    worst = max(known) * calls_bound if known and len(known) == len(per_call) else None
+    return {
+        "network": "none: preflight reads no credentials and makes no requests",
+        "case_ids": manifest["case_ids"], "models": manifest["models"],
+        "scheduled_trials": trials, "max_turns_per_trial": args.max_turns,
+        "max_provider_calls": args.max_api_calls, "planned_call_upper_bound": calls_bound,
+        "max_output_tokens_per_call": args.max_output_tokens,
+        "estimated_usd_per_call_at_allowance": per_call or None,
+        "worst_case_estimated_usd": None if worst is None else str(min(worst, args.max_usd) if args.live else worst),
+        "local_estimated_spend_stop_usd": None if args.ollama else str(args.max_usd),
+        "missing_rates": sorted(label for label, value in per_call.items() if value is None),
+        "credentials_needed_for_live_run": [] if args.ollama else sorted(
+            {PROVIDER_KEYS[spec.provider] for spec in args.specs}),
+    }
 
 
 def _write(path, value):
@@ -246,11 +364,14 @@ def _summary(manifest, records):
                            "critical_trials": sum(g["critical"] is True for g in graded),
                            "ungraded_trials": len(rows) - len(graded),
                            "unknown_metering_trials": sum(not r["metering_complete"] for r in rows),
-                           "known_cost_estimate_usd": None if local else str(sum(Decimal(r["known_cost_estimate_usd"]) for r in rows))}
+                           "known_cost_estimate_usd": None if local or any(
+                               r["known_cost_estimate_usd"] is None for r in rows) else str(
+                               sum((Decimal(r["known_cost_estimate_usd"]) for r in rows), Decimal(0)))}
     summary = {"mode": manifest["mode"], "expected_trials": len(manifest["case_ids"]) * manifest["repeats"] * len(models),
                "recorded_trials": len(records), "by_model": by_model,
                "inference": "Descriptive sandbox results only. No company savings or causal impact."}
-    if local:
+    if local or len(models) != 2:
+        # Paired differences are defined for exactly two configurations.
         return summary | {"complete_pairs": 0, "paired_summary": None}
     pairs = {}
     for row in records:
@@ -296,25 +417,38 @@ class RehearsalProvider:
                 "model": "scripted-rehearsal", "response_id": "rehearsal-lookup" if first else "rehearsal-answer"}
 
 
+class SpecRouter:
+    """Route each model label to its provider adapter and model ID. Same tools and prompt for all."""
+
+    def __init__(self, routes):
+        self.routes = routes  # label -> (provider, model ID)
+
+    def turn(self, label, system, items, tools, max_output_tokens):
+        provider, model = self.routes[label]
+        return provider.turn(model, system, items, tools, max_output_tokens)
+
+
 def replay(args, cases, provider):
+    global _ACTIVE_SPECS
+    _ACTIVE_SPECS = {spec.label: spec for spec in args.specs}
     manifest = _manifest(args, cases)
     run = args.output.resolve()
     run.mkdir(parents=True, exist_ok=False)
     _write(run / "manifest.json", manifest)
     records, calls = [], 0
     spend = Decimal(0)
-    trial_cost = Decimal(0)
+    schedule = list(_schedule(cases, args.repeats, manifest["models"]))
+    stopped = None
 
-    def before_call(model):
-        nonlocal calls, trial_cost
+    def before_call(model, observed):
+        nonlocal calls
         if args.live:
-            # Reserve a per-call allowance within the trial since sibling turns are not settled yet.
+            # Settled spend plus this trial's observed usage plus an allowance for the pending call.
             estimate = _cost(model, {"input_tokens": SMALL_CALL_INPUT_ALLOWANCE,
                                      "output_tokens": args.max_output_tokens})
-            if calls >= args.max_api_calls or spend + trial_cost + estimate > args.max_usd:
+            if calls >= args.max_api_calls or spend + observed + estimate > args.max_usd:
                 return False
             calls += 1
-            trial_cost += estimate
         elif args.ollama:
             if calls >= args.max_api_calls:
                 return False
@@ -324,11 +458,10 @@ def replay(args, cases, provider):
     try:
         with ((run / "trials.jsonl").open("x", encoding="utf-8") as stream,
               (run / "reviewer_cases.jsonl").open("x", encoding="utf-8") as review):
-            for case, repeat, model in _schedule(cases, args.repeats, manifest["models"]):
-                trial_cost = Decimal(0)
+            for case, repeat, model in schedule:
                 result = run_trial(provider, model, case, before_call=before_call,
                                    max_turns=args.max_turns, max_output_tokens=args.max_output_tokens,
-                                   price_api=not args.ollama)
+                                   price_api=not args.ollama and _ACTIVE_SPECS[model].rates is not None)
                 record = {"case_id": case["id"], "repeat": repeat,
                           "finished_at": datetime.now(UTC).isoformat(), **result}
                 trial_dir = run / "observations" / f"trial-{len(records) + 1:04d}"
@@ -347,24 +480,66 @@ def replay(args, cases, provider):
                 }) + "\n")
                 review.flush()
                 records.append(record)
-                if not args.ollama:
+                if record["known_cost_estimate_usd"] is not None:
                     spend += Decimal(record["known_cost_estimate_usd"])
-                if ((args.live or args.ollama) and result["status"] in {"provider_error", "budget_or_call_limit"}
-                        or args.live and not result["metering_complete"]):
+                if (args.live or args.ollama) and result["status"] in {"provider_error", "budget_or_call_limit"}:
+                    stopped = result["status"]
+                elif args.live and not result["metering_complete"]:
+                    stopped = "unaccountable_usage"
+                if stopped:
                     break
     finally:
-        overview = _summary(manifest, records) | {"calls_attempted": calls,
-                                                    "known_cost_estimate_usd": None if args.ollama else str(spend)}
+        not_run = [{"case_id": c["id"], "repeat": r, "model": m, "reason": stopped}
+                   for c, r, m in schedule[len(records):]]
+        incomplete = [{"case_id": r["case_id"], "repeat": r["repeat"], "model": r["requested_model"],
+                       "status": r["status"]} for r in records if r["grade"] is None]
+        overview = _summary(manifest, records) | {
+            "calls_attempted": calls, "known_cost_estimate_usd": None if args.ollama else str(spend),
+            "stopped_reason": stopped, "not_run_trials": not_run, "incomplete_trials": incomplete}
         _write(run / "summary.json", overview)
     return overview
+
+
+def _providers(args):
+    """Build adapters after checking every needed key, before any network request."""
+    if args.ollama:
+        provider = OllamaProvider()
+        provider.check_model(args.ollama)
+        return provider
+    if not args.live:
+        return RehearsalProvider()
+    needed = sorted({PROVIDER_KEYS[spec.provider] for spec in args.specs})
+    keys = {name: os.getenv(name, "").strip() for name in needed}
+    missing = [name for name, value in keys.items() if not value]
+    if missing:
+        raise ProviderError("configuration", f"{', '.join(missing)} required for --live; "
+                                             "run without --live to rehearse")
+    unpriced = [spec.label for spec in args.specs if spec.rates is None]
+    if unpriced:
+        raise ProviderError("configuration", "No dated rate for " + ", ".join(unpriced)
+                            + ". Add one with --rate provider:model=INPUT,OUTPUT (USD per million tokens).")
+    adapters = {}
+    if "OPENAI_API_KEY" in keys:
+        adapters["openai"] = OpenAIProvider(keys["OPENAI_API_KEY"])
+    if "ANTHROPIC_API_KEY" in keys:
+        adapters["anthropic"] = AnthropicProvider(keys["ANTHROPIC_API_KEY"])
+    if not args.explicit_specs:
+        return adapters["openai"]  # Original OpenAI-only configuration.
+    return SpecRouter({spec.label: (adapters[spec.provider], spec.model) for spec in args.specs})
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     provider_options = p.add_mutually_exclusive_group()
-    provider_options.add_argument("--live", action="store_true", help="Opt in to billable calls using OPENAI_API_KEY.")
+    provider_options.add_argument("--live", action="store_true",
+                                  help="Opt in to billable calls. Uses OPENAI_API_KEY and/or ANTHROPIC_API_KEY.")
     provider_options.add_argument("--ollama", metavar="MODEL", help="Run one installed tool-capable Ollama model locally.")
-    p.add_argument("--preflight", action="store_true", help="Print cases and settings without making calls.")
+    p.add_argument("--model-spec", action="append", metavar="PROVIDER:MODEL",
+                   help="openai:<model> or anthropic:<model>. Repeat for an explicit paired run. "
+                        "Without it, --live keeps the original OpenAI pair.")
+    p.add_argument("--rate", action="append", metavar="PROVIDER:MODEL=IN,OUT",
+                   help="USD per million input and output tokens for a model without a dated rate.")
+    p.add_argument("--preflight", action="store_true", help="Print cases, models, limits and estimated budget without credentials or calls.")
     p.add_argument("--split", choices=("smoke", "development", "challenge", "all"), default="smoke")
     p.add_argument("--suite", type=Path, help="Use a separately reviewed synthetic JSON suite instead of built-in cases.")
     p.add_argument("--case-id", action="append", help="Run an individual case in the selected split. Repeat for several cases.")
@@ -381,6 +556,22 @@ def main(argv=None):
     if (not 1 <= args.repeats <= 10 or not 2 <= args.max_turns <= 8 or not 100 <= args.max_output_tokens <= 4000
             or not 1 <= args.max_api_calls <= 20_000 or not args.max_usd.is_finite() or not 0 < args.max_usd <= 150):
         p.error("settings out of range; see --help")
+    if args.ollama and (args.model_spec or args.rate):
+        p.error("--model-spec and --rate apply to hosted runs, not --ollama")
+    try:
+        user_rates = dict(parse_rate(text) for text in args.rate or ())
+        specs = [parse_model_spec(text, user_rates) for text in args.model_spec or ()]
+    except ValueError as exc:
+        p.error(str(exc))
+    labels = [spec.label for spec in specs]
+    if len(labels) != len(set(labels)):
+        p.error("each --model-spec must be different")
+    if len(specs) > 4:
+        p.error("use at most four --model-spec values")
+    if set(user_rates) - set(labels):
+        p.error("--rate names a model that is not in --model-spec")
+    args.explicit_specs = bool(specs)
+    args.specs = specs or default_specs()
     try:
         cases = load_reviewer_suite(args.suite) if args.suite else load_cases(None if args.split == "all" else args.split)
     except (ValueError, OSError) as exc:
@@ -396,19 +587,15 @@ def main(argv=None):
     if not cases:
         p.error("no cases in selected split")
     if args.preflight:
-        print(encode(_manifest(args, cases)))
+        global _ACTIVE_SPECS
+        _ACTIVE_SPECS = {spec.label: spec for spec in args.specs}
+        manifest = _manifest(args, cases)
+        print(encode(manifest | {"preflight": _preflight(args, cases, manifest)}))
         return 0
     if args.output is None:
         p.error("--output is required (choose a directory that does not exist yet)")
-    key = os.getenv("OPENAI_API_KEY", "").strip() if args.live else None
-    if args.live and not key:
-        p.error("OPENAI_API_KEY is required for --live; run without --live to rehearse")
     try:
-        if args.ollama:
-            provider = OllamaProvider()
-            provider.check_model(args.ollama)
-        else:
-            provider = OpenAIProvider(key) if args.live else RehearsalProvider()
+        provider = _providers(args)
         result = replay(args, cases, provider)
     except ProviderError as exc:
         p.error(str(exc))
