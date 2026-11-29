@@ -263,6 +263,30 @@ def _show_suggestions(review, unpack_exports):
         st.rerun()
 
 
+def _show_measurements(measurements):
+    """Preliminary per-measurement evidence: population, usable and unknown records, reasons."""
+    if not measurements:
+        return
+    st.write("**Evidence for each measurement**")
+    st.caption("Preliminary checks of the supplied records. Each record counts once per measurement. "
+               "Coverage is blank when a measurement has no population.")
+    st.dataframe([{"Measurement": m["title"], "Population": m["population"], "Usable": m["usable"],
+                   "Unknown": m["unknown"],
+                   "Coverage": None if m["coverage"] is None else f"{m['coverage']:.0%}",
+                   "Main reasons": "; ".join(f"{r['reason']} ({r['count']})" for r in m["reasons"][:3]),
+                   "Basis": m["population_basis"]} for m in measurements], hide_index=True)
+    for m in measurements:
+        if m["unknown"]:
+            with st.expander(f"{m['title']}: {m['unknown']} records need evidence"):
+                st.dataframe([{"Reason": r["reason"], "Records": r["count"], "Detail": r["detail"]}
+                              for r in m["reasons"]], hide_index=True)
+                if m["by_assignment"]:
+                    st.dataframe([{"Assignment": arm, **counts} for arm, counts in m["by_assignment"].items()],
+                                 hide_index=True)
+                st.caption("Affected records: " + ", ".join(m["affected_ids"])
+                           + (" …" if m["affected_ids_truncated"] else ""))
+
+
 def _select_approved(exports):
     st.session_state["shipment_import_path"] = str(exports)
     st.session_state["shipment_source"] = "Approved company files"
@@ -352,6 +376,7 @@ def render_company_import(unpack_exports):
                 st.write("**Evidence available before evaluation**")
                 st.caption("This preview checks the supplied inputs. The evaluator reports verified metric coverage after approval.")
                 st.dataframe(review["inspection"]["capabilities"], hide_index=True)
+                _show_measurements(review["inspection"].get("measurements", ()))
                 if review["decisions"]:
                     st.dataframe(review["decisions"], hide_index=True)
                 blocks = review["inspection"]["blocking_reasons"]

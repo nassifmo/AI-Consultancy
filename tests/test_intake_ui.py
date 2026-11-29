@@ -26,6 +26,8 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual([tab.label for tab in app.tabs], ["Files received", "Mapping preview", "Review issues", "Approval"])
             approve = next(button for button in app.button if button.label == "Approve for evaluation")
             self.assertTrue(approve.proto.disabled)
+            self.assertTrue(any("Evidence for each measurement" in item.value for item in app.markdown))
+            self.assertTrue(any("Response speed" in str(frame.value) for frame in app.dataframe))
             self.assertNotIn("Approved company files", app.selectbox(key="shipment_source").options)
             next(item for item in app.text_input if item.label == "Reviewer name").set_value("Synthetic reviewer")
             next(item for item in app.text_area if item.label == "Review basis and unresolved evidence").set_value(

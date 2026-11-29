@@ -7,6 +7,8 @@ from evaluator.exports import load_exports
 from evaluator.input_quality import assess_input_quality
 from evaluator.readiness import _join_profiles, _table_profiles
 
+from .evidence import measurement_limitations, measurement_readiness
+
 
 def inspect_exports(path):
     """Describe a draft's inputs and which evidence needs a reviewer."""
@@ -48,6 +50,7 @@ def inspect_exports(path):
         "dataset_origin": data.metadata.get("dataset_origin", "unconfirmed"),
         "fields": fields, "joins": joins, "notices": notices, "input_quality": quality,
         "capabilities": capabilities, "blocking_reasons": blocks,
+        "measurements": measurement_readiness(data),
         "tracking_creation_visibility_ref": data.metadata.get("tracking_creation_visibility_ref"),
     }
 
@@ -62,4 +65,5 @@ def review_limitations(inspection):
     if counts["affected_rows"]:
         limitations.append(f"{counts['affected_rows']} exported rows have detected issues. See the review register.")
     limitations.extend(inspection["input_quality"]["review_required"]["reasons"])
+    limitations.extend(measurement_limitations(inspection.get("measurements", ())))
     return limitations
