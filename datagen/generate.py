@@ -12,6 +12,7 @@ generation fails on any issue.
 from __future__ import annotations
 
 import argparse
+import csv
 import copy
 import hashlib
 import json
@@ -102,6 +103,42 @@ def generate_all(cfg: GeneratorConfig, rules: ServiceRules | None = None) -> Gen
     return Generated(cfg, rules, world, handled, tables, clean, clean_issues)
 
 
+def experiment_files(g: Generated) -> tuple[dict, list[dict]] | None:
+    """Experiment manifest and allocator roster for a randomized synthetic design.
+
+    Every original enquiry is allocated at receipt by a fixed-probability allocator (one block,
+    the configured shares). Continuations inherit their root's assignment and are not allocated.
+    Other designs (staged, before/after) get no manifest and stay descriptive.
+    """
+    if g.cfg.design.type != "randomized_split":
+        return None
+    experiment_id = f"EXP-{g.cfg.dataset_name}"
+    start, end = g.world.period_start.isoformat(), g.world.period_end.isoformat()
+    manifest = {
+        "schema_version": "experiment-1.0",
+        "experiments": [{
+            "experiment_id": experiment_id, "status": "active",
+            "eligible_population": {"enquiry_types": ["status", "delay"],
+                                    "description": "Shipment status and delay enquiries received in the study period."},
+            "enrolment_window": [start, end],
+            "follow_up_days": 7,
+            "assignment": {"mechanism": "fixed_probability_randomization", "unit": "enquiry", "concurrent": True},
+            "blocks": [{"block_id": "B1", "region": None,
+                        "probabilities": {arm.name: str(arm.share) for arm in g.cfg.design.arms}}],
+            "policies": {arm.name: {"configuration_id": f"{arm.name}-synthetic"} for arm in g.cfg.design.arms},
+            "source_owner_review_ref": "synthetic-generator",
+        }],
+    }
+    allocations = [
+        {"allocation_id": f"ALLOC-{q.enquiry_id}", "experiment_id": experiment_id, "block_id": "B1",
+         "enquiry_id": q.enquiry_id, "assigned_policy": q.arm, "assigned_at": q.assignment_at.isoformat(),
+         "source_ref": f"synthetic-allocator#{q.enquiry_id}"}
+        for q in sorted(g.world.enquiries, key=lambda q: q.enquiry_id)
+        if q.repeat_of is None and start <= q.received_at.isoformat() < end
+    ]
+    return manifest, allocations
+
+
 def export_metadata(g: Generated) -> dict:
     """What a partner would tell us about the export (time zones, window, rule version)."""
     r = g.cfg.rendering
@@ -171,6 +208,17 @@ def run(config_path: Path, out_dir: Path | None = None) -> Path:
     shutil.copyfile(rules_src, out_dir / "exports" / "service_rules.yaml")
     (out_dir / "exports" / "export_metadata.json").write_text(json.dumps(export_metadata(g), indent=2) + "\n",
                                                               encoding="utf-8")
+    experiment = experiment_files(g)
+    if experiment is not None:
+        manifest_doc, allocations = experiment
+        (out_dir / "exports" / "experiment_manifest.json").write_text(
+            json.dumps(manifest_doc, indent=2) + "\n", encoding="utf-8")
+        with (out_dir / "exports" / "allocations.csv").open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(allocations[0]) if allocations else
+                                    ["allocation_id", "experiment_id", "block_id", "enquiry_id", "assigned_policy",
+                                     "assigned_at", "source_ref"])
+            writer.writeheader()
+            writer.writerows(allocations)
 
     manifest = {
         "dataset_name": cfg.dataset_name,

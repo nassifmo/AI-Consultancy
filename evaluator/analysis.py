@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 
 from .cohorts import ARMS, assemble_episodes, assemble_operational_roots
+from .attribution import DEFAULT_SAFETY_CONFIDENCE, build_comparison_records
 from .company_qa import compare_company_qa
 from .comparisons import compare, design_diagnostics
 from .economics import build_cost_ledger, overlapping_work_ids
@@ -27,6 +28,9 @@ DEFAULT_CONFIG = {
     "bootstrap_resamples": 2000,
     "bootstrap_seed": 20261117,
     "confidence_level": 0.95,
+    # Separate from the exploratory confidence above: a proposed one-sided safety template that a
+    # reviewer must confirm. Changing chart confidence never changes the safety result.
+    "safety_confidence": DEFAULT_SAFETY_CONFIDENCE,
     "minimum_customers_per_arm_for_interval": 50,
     "shared_fixed_cost_allocation": "ai_root_request_count",
     "comparison_pairs": [
@@ -59,6 +63,9 @@ def validate_config(analysis_config=None):
     value = config["confidence_level"]
     if type(value) not in (float, int) or not isfinite(value) or not 0 < value < 1:
         raise ValueError("confidence_level must be between zero and one.")
+    safety = config["safety_confidence"]
+    if type(safety) not in (float, int) or not isfinite(safety) or not 0.5 <= safety < 1:
+        raise ValueError("safety_confidence must be at least 0.5 and below one.")
     if config["schema_version"] != "1.0" or config["shared_fixed_cost_allocation"] != "ai_root_request_count":
         raise ValueError("Unsupported analysis version or shared fixed cost allocation.")
     pairs = config["comparison_pairs"]
@@ -182,6 +189,8 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
     groups, rows = summarize(episodes, currency, window=window, sla_minutes=config["first_reply_sla_minutes"])
     diagnostics = design_diagnostics(data, episodes, unlinked)
     comparisons = compare(groups, rows, diagnostics["comparison_status"], config, ledger)
+    comparison_records = build_comparison_records(verifier, episodes, config,
+                                                  legacy_status=diagnostics["comparison_status"])
     for row in enquiries:
         key = row["enquiry_id"]
         result = latest[key]
@@ -229,5 +238,6 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
         "input_quality": quality,
         "enquiries": list(latest.values()), "episodes": episodes, "group_metrics": groups,
         "operational_metrics": operations, "company_qa": company_qa,
-        "cost_ledger": ledger, "comparisons": comparisons, "limitations": limitations,
+        "cost_ledger": ledger, "comparisons": comparisons, "comparison_records": comparison_records,
+        "limitations": limitations,
     }
