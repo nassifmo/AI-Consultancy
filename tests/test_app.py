@@ -173,6 +173,16 @@ class InterfaceTests(unittest.TestCase):
             uploaded = analyze_exports(path, policy)
         self.assertEqual(uploaded, direct)
 
+    def test_zipped_randomized_exports_keep_the_comparison_record(self):
+        source = ROOT / "datagen" / "datasets" / "release_1" / "demo" / "exports"
+        if not (source / "experiment_manifest.json").exists():
+            self.skipTest("demo dataset with allocations not generated")
+        body = zip_bytes((f"exports/{path.name}", path.read_bytes()) for path in sorted(source.iterdir()))
+        policy = json.loads((ROOT / "evaluator" / "policy.json").read_text(encoding="utf-8"))
+        with unpack_exports(body) as path:
+            uploaded = analyze_exports(path, policy)
+        self.assertEqual(uploaded["comparison_records"], analyze_exports(source, policy)["comparison_records"])
+
     def test_unlabeled_zip_requires_the_sent_eta(self):
         source = ROOT / "datagen/datasets/scenarios/S28/exports"
         policy = json.loads((ROOT / "evaluator/policy.json").read_text(encoding="utf-8"))

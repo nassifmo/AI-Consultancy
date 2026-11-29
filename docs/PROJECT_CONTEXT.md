@@ -69,6 +69,7 @@ not in this repo yet.
 - 2026-11: Rule boundaries proposed (delay strictly > 24h; ETA tolerance, escalation, follow-up and repeat windows inclusive); pending team confirmation. See `docs/SCENARIO_REVIEW.md`.
 - 2026-11: Test datasets defined (dev 3-arm, damaged, null_effect, confounded, staged, heldout template). dev sized so the planted integrator effect is detectable (~2,500 enquiries/arm). Rollout datasets carry true causal effects from counterfactual runs.
 - 2026-11: Roles for this stage: Mohamad Nassif generates the data (datagen/) and hands it off; Bahaa Hamdan builds the evaluator. Bahaa reviews the scenario library; Mohamad creates the private heldout set and delivers exports only. Hand-off guide: `docs/DATA_HANDOFF.md`.
+- 2026-11-29: Attribution, finance and decision review implemented (comparison-1.0, finance-1.0, decision-1.0). A comparison is decision grade only with a manifest-declared concurrent randomization and a reconciled allocation roster; finance packages and decisions bind to the run bundle and comparison ID; suggested actions need recorded human review in a local, git-ignored store and never change a deployment. Hosted decision assistance is off by default and synthetic-only.
 
 
 ## Evaluator and pilot demonstration (19 November 2026)
@@ -107,3 +108,12 @@ states, interpretable KPI definitions with a descriptive operations view and com
 comparison, and opt-in OpenAI/Anthropic readers and replay. Live provider tests remain
 pending until an authorized key and billable approval exist. See `TEST_REPORT.md`.
 
+
+## Attribution, finance and decision review (29 November 2026)
+
+Implemented the continuation handoff: validated comparison records with allocation diagnostics
+and exact safety bounds, a tariff-matched cost ledger with versioned finance packages, and
+deterministic decision gates with a local append-only review store. The Streamlit app shows the
+chain "approved evidence → validated comparison → financial assessment → suggested action →
+recorded human review" with explicit actions only. Live hosted assistance remains untested
+until an authorized key and billable approval exist. See `TEST_REPORT.md`.

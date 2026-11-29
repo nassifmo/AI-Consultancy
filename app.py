@@ -24,6 +24,7 @@ from input_quality_ui import render_input_quality
 from intake_ui import IMPORTS, render_company_import
 from pilot.approval import APPROVAL_FILENAME, read_approval
 from ui_components import calculation_and_evidence, evidence_table, select_pair, select_view
+from ui_review import render_comparison_record, render_value_and_decision
 
 
 HERE = Path(__file__).resolve().parent
@@ -34,7 +35,7 @@ MAX_UPLOAD = 100 * 1024**2
 MAX_EXPANSION = 300 * 1024**2
 EXPORT_FILES = {filename for filename, _ in TABLES.values()} | {
     "export_metadata.json", "ai_invoice.csv", "staffing.csv", "rollout_log.csv",
-    "cost_parameters.json", "service_rules.yaml", APPROVAL_FILENAME,
+    "cost_parameters.json", "service_rules.yaml", "experiment_manifest.json", "allocations.csv", APPROVAL_FILENAME,
 }
 DEMONSTRATIONS = {
     "Three handling policies · clean demo": DATASETS / "release_1" / "demo" / "exports",
@@ -302,6 +303,8 @@ def _operations_and_qa(result):
 
 
 def _comparisons(result):
+    render_comparison_record(result)
+    st.divider()
     groups = result.get("group_metrics", {})
     st.caption("Verified resolutions at the comparison checkpoint")
     overview = st.columns(3)
@@ -1000,7 +1003,10 @@ def main():
         "Upgrade value": _upgrade_value, "Enquiry evidence": _enquiry_evidence, "Costs and settings": _costs,
     }
     # Only the selected view is rendered; switching views re-renders without re-running the analysis.
-    views[select_view()](result)
+    view = select_view()
+    views[view](result)
+    if view == "Upgrade value":
+        render_value_and_decision(result, policy)
     _render_downloads(result, policy)
 
 

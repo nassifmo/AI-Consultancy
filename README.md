@@ -57,6 +57,19 @@ When the more expensive option improves your chosen outcome, break-even is the e
 
 The ranges vary unknown outcomes while holding reported costs and your entered value fixed. Use the ledger to check the cost scope and avoid counting labour reductions twice. The demo uses synthetic data and the dollar amount you enter is a scenario assumption. [HM Treasury guidance on switching values](https://www.gov.uk/government/publications/the-green-book--2/the-green-book-2026#sensitivity-analysis-and-switching-values)
 
+### Validated comparison, financial assessment and decision review
+
+The **Comparison** view opens with the validated comparison for the selected policy pair (the pair is shared with **Costs and settings** and **Upgrade value**). It states whether the comparison is decision grade, descriptive or blocked, and shows design validity, evidence coverage and statistical precision separately. Expanders show planned, expected and observed allocations, exclusions and crossovers, actual handling configurations, and the one-sided exact binomial safety bounds. Unknown outcomes are shown as ranges.
+
+Under **Upgrade value**, **Financial assessment and decision** runs only on explicit actions:
+
+1. **Recalculate scenario** saves the run bundle and builds a versioned finance package bound to the bundle and the comparison ID (`finance_packages/`, git-ignored). It reports handling cost, downstream cost and the conditional break-even threshold with the calculation.
+2. **Assess decision** applies the deterministic gates to the agreed service requirements and suggests one action. Limits left blank stay open gates.
+3. **Save for review**, **Submit for review** and **Record review** append to the local decision store (`decisions/`, git-ignored). Approvals need a real evidence reference; a reviewed version that has changed is refused as stale; a newer decision supersedes the older one.
+4. **Request AI assistance** is off by default, limited to synthetic evidence, and needs a separate opt-in for one billable request. Its suggestions are labelled hypotheses and never change the record.
+
+Searching, filtering or changing views never builds, saves or calls anything. The JSON, CSV and HTML downloads for the pair carry the same scope, counts, bounds, blockers, versions and review state. No action here changes a deployment. The same steps run from the command line with `python -m evaluator.finance_package` and `python -m evaluator.decisions`; the interfaces are in [docs/INTERFACES_ATTRIBUTION_FINANCE_DECISION.md](docs/INTERFACES_ATTRIBUTION_FINANCE_DECISION.md).
+
 ### Run the command-line analysis
 
 The same analysis runs from the command line. Use `--analysis-config` with an optional JSON file to override the saved defaults.
