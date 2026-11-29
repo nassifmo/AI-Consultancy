@@ -15,7 +15,7 @@ import streamlit as st
 from evaluator.analysis import DEFAULT_CONFIG, analyze_exports
 from evaluator.claim_reader import OllamaClaimReader
 from evaluator.exports import TABLES
-from evaluator.reporting import format_measure, label, make_downloads, metric_basis, metric_rows, render_decision_brief, write_run_bundle
+from evaluator.reporting import format_measure, label, make_downloads, metric_basis, metric_evidence, metric_rows, operational_rows, render_decision_brief, write_run_bundle
 from evaluator.recommendation import VALUE_BASES, assess_recommendation, case_review_actions
 from evaluator.upgrade_value import assess_error_loss_scenario, assess_upgrade
 from evaluator.verification import _settings
@@ -226,6 +226,72 @@ def _readiness(result):
                 st.write(item.get("message", item) if isinstance(item, dict) else item)
 
 
+def _metric_table_row(row, value, basis):
+    bounds = row.get("bounds")
+    return {
+        "Group": label(row["arm"]) if row["arm"] != "all_confirmed_roots" else "All confirmed roots",
+        "Measure": row.get("label") or _metric_name(row["metric"]), "Result": value,
+        "Basis": basis, "Assessable / unknown": metric_evidence(row),
+        "Coverage": format_measure(row.get("coverage"), "fraction"),
+        "Missing-evidence bounds": (" to ".join(format_measure(bound, row["unit"]) for bound in bounds)
+                                    if bounds else ""),
+        "Definition": row.get("basis") or "",
+        "Evidence gap": label(row["reason"]) if row.get("reason") else "",
+    }
+
+
+def _operations_and_qa(result):
+    operations = result.get("operational_metrics") or {}
+    st.subheader("Descriptive operations")
+    if operations:
+        st.caption(f"{operations['population']} {operations['use_restriction']}")
+        top = st.columns(4)
+        top[0].metric("Confirmed roots", f"{operations['roots']:,}")
+        top[1].metric("Without recorded assignment", f"{operations['unassigned_roots']:,}")
+        top[2].metric("Immature at the cutoff", f"{operations['immature_roots']:,}")
+        top[3].metric("Root status to review", f"{len(operations['review']):,}")
+        st.caption(operations["window_note"] + " " + operations.get("cost_note", ""))
+        rows = [_metric_table_row(row, format_measure(row["value"], row.get("unit")), metric_basis(row))
+                for row in operational_rows(result)
+                if st.session_state.get("shipment_all_operations") or row["arm"] == "all_confirmed_roots"]
+        st.toggle("Show recorded-assignment segments", key="shipment_all_operations")
+        st.dataframe(rows, hide_index=True, height=390)
+        if operations["review"]:
+            with st.expander("Contacts whose root status needs review"):
+                st.dataframe(operations["review"], hide_index=True)
+    qa = result.get("company_qa") or {}
+    st.subheader("Company QA comparison")
+    if qa.get("status") not in {"compared", "no_comparable_pairs"}:
+        st.info(qa.get("reason") or "No company QA labels were supplied.")
+        return
+    st.caption(qa["reference"] + " " + qa["sample_coverage"]["note"])
+    counts = qa["counts"]
+    columns = st.columns(5)
+    for panel, (title, key) in zip(columns, (
+            ("Paired", "paired"), ("Agreement", "agreement"),
+            ("Company pass · evaluator fail", "company_pass_evaluator_fail"),
+            ("Company fail · evaluator pass", "company_fail_evaluator_pass"), ("Unknown", "unknown"))):
+        panel.metric(title, f"{counts[key]:,}")
+    st.caption(f"Unmatched {counts['unmatched']:,} · incompatible {counts['incompatible']:,} · "
+               f"rejected {counts['rejected']:,} · conflicting {counts['conflicting']:,}. Sample coverage "
+               f"{qa['sample_coverage']['labelled_enquiries']:,} of {qa['sample_coverage']['in_scope_enquiries']:,} "
+               "in-scope enquiries.")
+    if qa["disagreements"]:
+        st.write("**Disagreements to investigate**")
+        st.dataframe([{
+            "Enquiry": item["enquiry_id"], "Reply": item["response_id"], "Company criterion": item["criterion_key"],
+            "Company": item["company_label"], "Evaluator": item["evaluator_label"],
+            "Category": label(item["category"]), "Evaluator reason": item.get("evaluator_reason") or "",
+            "Company source": item.get("source_ref") or item["source"],
+            "Evaluator evidence": ", ".join(item.get("evaluator_refs") or []),
+        } for item in qa["disagreements"]], hide_index=True)
+    for group, title in (("unmatched", "Unmatched rows"), ("incompatible", "Incompatible rows"),
+                         ("rejected", "Rejected rows"), ("conflicting", "Conflicting ratings")):
+        if qa.get(group):
+            with st.expander(f"{title} ({len(qa[group]):,})"):
+                st.dataframe(qa[group], hide_index=True)
+
+
 def _comparisons(result):
     groups = result.get("group_metrics", {})
     st.caption("Verified resolutions at the comparison checkpoint")
@@ -245,13 +311,7 @@ def _comparisons(result):
             continue
         value = format_measure(row["value"], row.get("unit"))
         basis = metric_basis(row)
-        bounds = row.get("bounds")
-        group_rows.append({
-            "Group": label(row["arm"]), "Measure": _metric_name(row["metric"]), "Result": value,
-            "Basis": basis, "Coverage": format_measure(row.get("coverage"), "fraction"),
-            "Range with unknowns": " to ".join(format_measure(bound, row["unit"]) for bound in bounds) if bounds else "",
-            "Evidence gap": label(row["reason"]) if row.get("reason") else "",
-        })
+        group_rows.append(_metric_table_row(row, value, basis))
     st.subheader("Service quality, human effort, and costs")
     if group_rows and any(group.get("n") for group in groups.values()):
         st.dataframe(group_rows, hide_index=True, height=390)
@@ -748,8 +808,11 @@ def _render_downloads(result, policy):
                 ("Download group metrics", "group_metrics.csv", "text/csv"),
                 ("Download cost ledger", "cost_ledger.csv", "text/csv"),
                 ("Download summary", "summary.html", "text/html"),
+                ("Download operations metrics", "operational_metrics.csv", "text/csv"),
+                ("Download company QA comparison", "company_qa_comparison.csv", "text/csv"),
             ):
-                st.download_button(title, formats[filename], filename, mime, on_click="ignore")
+                if filename in formats:
+                    st.download_button(title, formats[filename], filename, mime, on_click="ignore")
         if st.button("Save run bundle"):
             try:
                 destination = write_run_bundle(RUNS, result, policy)
@@ -827,13 +890,15 @@ def main():
     else:
         st.info("Imported exports. The evidence checks below show which comparisons are supported.")
     st.caption(f"{dataset_name} · {result.get('analysis_config', {}).get('comparison_followup_days', '?')} days of comparison follow-up")
-    ready, compare, value, enquiry, costs = st.tabs([
-        "Data readiness", "Comparison", "Upgrade value", "Enquiry evidence", "Costs and settings",
+    ready, compare, operations, value, enquiry, costs = st.tabs([
+        "Data readiness", "Comparison", "Operations and QA", "Upgrade value", "Enquiry evidence", "Costs and settings",
     ])
     with ready:
         _readiness(result)
     with compare:
         _comparisons(result)
+    with operations:
+        _operations_and_qa(result)
     with value:
         _upgrade_value(result)
     with enquiry:

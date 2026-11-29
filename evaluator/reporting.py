@@ -18,14 +18,24 @@ ARM_NAMES = {
 }
 METRIC_NAMES = {
     "verified_resolution_rate": "Verified resolutions",
-    "first_answer_accuracy": "First answers matching the record",
+    "first_answer_accuracy": "First answers matching the record (legacy definition)",
+    "first_answer_success_verified": "Verified correct and relevant first answers",
+    "first_answer_factual_accuracy": "Factually correct first answers",
+    "first_answer_relevance": "First answers addressing the request",
     "critical_initial_failure_rate": "Critical initial failures",
+    "human_recovery_rate": "Human recovery after critical initial failure",
     "unknown_rate": "Unknown outcomes",
+    "time_to_first_reply_minutes": "Time to first delivered reply (median)",
+    "time_to_first_substantive_reply_minutes": "Time to first substantive reply (median)",
+    "resolution_time_minutes": "Time to verified resolution (median)",
     "human_minutes_per_request": "Active human minutes per request",
     "cost_per_request": "Cost per request",
     "cost_per_verified_resolution": "Cost per verified resolution",
 }
 SUMMARY_METRICS = tuple(METRIC_NAMES)
+METRIC_FIELDS = ("arm", "metric", "label", "value", "unit", "numerator", "denominator", "population",
+                 "assessable", "unknown", "coverage", "bounds", "bounds_kind", "basis", "window", "reason",
+                 "numerator_ids", "denominator_only_ids")
 
 
 def label(key):
@@ -148,13 +158,28 @@ def input_quality_csv(result):
                  "impact", "enquiry_ids", "source_ref", "detail", "table"))
 
 
-def metric_rows(result):
+def _rows(groups, scope):
     rows = []
-    for arm, metrics in result.get("group_metrics", {}).items():
+    for arm, metrics in groups.items():
         for key, record in metrics.items():
             if isinstance(record, dict) and "value" in record:
-                rows.append({"arm": arm, "metric": key, **record})
+                row = {"arm": arm, "metric": key, **{k: v for k, v in record.items() if k != "episode_ids"}}
+                if scope:
+                    row["scope"] = scope
+                rows.append(row)
     return rows
+
+
+def metric_rows(result):
+    """Assigned-comparison metric definitions, one row per group and metric."""
+    return _rows(result.get("group_metrics", {}), None)
+
+
+def operational_rows(result):
+    """Descriptive operations metrics (overall and sourced segments), never causal."""
+    operations = result.get("operational_metrics") or {}
+    groups = {"all_confirmed_roots": operations.get("overall", {}), **operations.get("segments", {})}
+    return _rows({key: value for key, value in groups.items() if value}, "descriptive_operations")
 
 
 def metric_basis(row):
@@ -169,6 +194,23 @@ def metric_basis(row):
     if row.get("metric") in {"cost_per_request", "cost_per_verified_resolution"}:
         return f"{numerator:,.2f} {row.get('unit', '')} / {denominator:,}"
     return f"{numerator} / {denominator}"
+
+
+def metric_evidence(row):
+    """Assessable, unknown and missing-evidence bounds for display beside a value."""
+    parts = []
+    if row.get("assessable") is not None and row.get("population") is not None:
+        parts.append(f"{row['assessable']:,} assessable of {row['population']:,}")
+    if row.get("unknown"):
+        parts.append(f"{row['unknown']:,} unknown")
+    if row.get("pending"):
+        parts.append(f"{row['pending']:,} pending")
+    if row.get("statistic") == "median" and row.get("p90") is not None:
+        parts.append(f"p90 {row['p90']:,.1f} minutes")
+    bounds = row.get("bounds")
+    if bounds and row.get("bounds_kind") == "missing_evidence":
+        parts.append("missing-evidence bounds " + " to ".join(format_measure(b, row.get("unit")) for b in bounds))
+    return "; ".join(parts)
 
 
 def _html_table(headers, rows):
@@ -195,8 +237,38 @@ def _summary_html(result):
         basis = metric_basis(row)
         summary_rows.append((
             label(row["arm"]), label(row["metric"]), format_measure(row["value"], row.get("unit")),
-            basis if basis is not None else "Unavailable", row.get("reason") or "",
+            basis if basis is not None else "Unavailable", metric_evidence(row), row.get("reason") or "",
         ))
+    operations = result.get("operational_metrics") or {}
+    operations_rows = [
+        (label(row["arm"]) if row["arm"] != "all_confirmed_roots" else "All confirmed roots", label(row["metric"]),
+         format_measure(row["value"], row.get("unit")), metric_basis(row) or "Unavailable",
+         metric_evidence(row), row.get("reason") or "")
+        for row in operational_rows(result) if row["metric"] in SUMMARY_METRICS
+    ]
+    operations_html = ""
+    if operations:
+        operations_html = (
+            "<h2>Descriptive operations (not a comparison)</h2>"
+            f"<p>{escape(operations.get('population', ''))} {escape(operations.get('use_restriction', ''))} "
+            f"Roots {operations.get('roots', 0):,}; without a recorded assignment {operations.get('unassigned_roots', 0):,}; "
+            f"immature {operations.get('immature_roots', 0):,}; needing root review {len(operations.get('review', [])):,}. "
+            f"{escape(operations.get('window_note', ''))}</p>"
+            f"<div class=\"table\">{_html_table(('Group', 'Measure', 'Result', 'Basis', 'Evidence', 'Evidence gap'), operations_rows)}</div>")
+    qa = result.get("company_qa") or {}
+    qa_html = ""
+    if qa.get("status") in {"compared", "no_comparable_pairs"}:
+        counts = qa["counts"]
+        coverage = qa["sample_coverage"]
+        qa_html = (
+            "<h2>Company QA comparison</h2>"
+            f"<p>{escape(qa['reference'])} {escape(coverage['note'])}</p>"
+            + _html_table(("Paired", "Agreement", "Company pass, evaluator fail", "Company fail, evaluator pass",
+                           "Unknown", "Unmatched", "Incompatible", "Rejected", "Conflicting", "Labelled enquiries"),
+                          [(counts["paired"], counts["agreement"], counts["company_pass_evaluator_fail"],
+                            counts["company_fail_evaluator_pass"], counts["unknown"], counts["unmatched"],
+                            counts["incompatible"], counts["rejected"], counts["conflicting"],
+                            f"{coverage['labelled_enquiries']} of {coverage['in_scope_enquiries']}")]))
 
     comparison_rows = []
     for comparison in result.get("comparisons", []):
@@ -281,7 +353,10 @@ Grading policy {escape(str(provenance.get('policy_version') or 'unavailable'))}.
 {f'<h2>Evidence readiness</h2><div class="table">{evidence_table}</div>' if evidence_table else ''}
 {quality_html}
 <h2>Service quality, human effort, and cost</h2>
-<div class="table">{_html_table(('Group', 'Measure', 'Result', 'Basis', 'Evidence gap'), summary_rows)}</div>
+<p>Bounds marked missing-evidence vary unknown outcomes only. They are not sampling intervals.</p>
+<div class="table">{_html_table(('Group', 'Measure', 'Result', 'Basis', 'Evidence', 'Evidence gap'), summary_rows)}</div>
+{operations_html}
+{qa_html}
 <h2>Deployment comparisons</h2>
 <p>Differences are treatment minus comparator. Bounds show how missing outcomes can change the difference.</p>
 <div class="table">{_html_table(comparison_headings, comparison_rows)}</div>
@@ -299,9 +374,7 @@ def make_downloads(result):
     entries = ledger.get("entries", [])
     downloads = {
         "analysis.json": _json(result),
-        "group_metrics.csv": _csv(
-            metric_rows(result), ("arm", "metric", "value", "unit", "numerator", "denominator", "coverage"),
-        ),
+        "group_metrics.csv": _csv(metric_rows(result), METRIC_FIELDS),
         "cost_ledger.csv": _csv(
             entries, ("period", "category", "currency", "amount", "root_enquiry_id", "scope", "refs"),
         ),
@@ -309,6 +382,15 @@ def make_downloads(result):
     }
     if "input_quality" in result:
         downloads["input_quality.csv"] = input_quality_csv(result)
+    if result.get("operational_metrics"):
+        downloads["operational_metrics.csv"] = _csv(operational_rows(result), ("scope", *METRIC_FIELDS))
+    qa = result.get("company_qa") or {}
+    if qa.get("status") in {"compared", "no_comparable_pairs"}:
+        from .company_qa import qa_csv_rows
+
+        downloads["company_qa_comparison.csv"] = _csv(
+            qa_csv_rows(qa), ("group", "category", "review_id", "response_id", "enquiry_id", "criterion_key",
+                              "company_label", "evaluator_label", "reason", "evaluator_reason", "source_ref"))
     return downloads
 
 

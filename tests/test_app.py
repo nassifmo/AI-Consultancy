@@ -76,7 +76,8 @@ class InterfaceTests(unittest.TestCase):
         next(button for button in app.button if button.label == "Run evaluation").click().run()
         self.assertFalse(app.exception)
         self.assertEqual([tab.label for tab in app.tabs],
-                         ["Data readiness", "Comparison", "Upgrade value", "Enquiry evidence", "Costs and settings"])
+                         ["Data readiness", "Comparison", "Operations and QA", "Upgrade value", "Enquiry evidence",
+                          "Costs and settings"])
         values = {metric.label: metric.value for metric in app.metric}
         self.assertEqual(values.get("Initial AI critical failure"), "Yes")
         self.assertEqual(values.get("Human recovery"), "Verified")
@@ -90,7 +91,8 @@ class InterfaceTests(unittest.TestCase):
         self.assertFalse(app.exception)
         downloads = [button.label for button in app.get("download_button")
                      if button.label != "Download all data issues"]
-        self.assertEqual(len(downloads), 4)
+        # Full results, group metrics, cost ledger, summary and descriptive operations metrics.
+        self.assertEqual(len(downloads), 5)
 
     def test_upgrade_view_uses_the_selected_business_outcome_and_assumed_value(self):
         app = AppTest.from_file(ROOT / "app.py", default_timeout=25).run()
