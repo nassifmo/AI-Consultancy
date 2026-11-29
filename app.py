@@ -23,6 +23,7 @@ from evaluator.grading import grade_enquiry
 from input_quality_ui import render_input_quality
 from intake_ui import IMPORTS, render_company_import
 from pilot.approval import APPROVAL_FILENAME, read_approval
+from ui_components import calculation_and_evidence, evidence_table, select_pair, select_view
 
 
 HERE = Path(__file__).resolve().parent
@@ -398,10 +399,8 @@ def _upgrade_value(result):
     followup_minutes = result["analysis_config"]["comparison_followup_days"] * 1440
     currency = result.get("cost_ledger", {}).get("currency")
     left, right = st.columns(2)
-    comparator, treatment = left.selectbox(
-        "Compare handling policies", pairs, format_func=lambda pair: f"{label(pair[1])} vs {label(pair[0])}",
-        key="upgrade_pair",
-    )
+    with left:
+        comparator, treatment = select_pair(pairs, label, key_suffix="upgrade")
     priority = right.selectbox("Business priority", tuple(priorities), format_func=priorities.get,
                                key="upgrade_priority")
     left, right = st.columns(2)
@@ -928,21 +927,12 @@ def main():
     else:
         st.info("Imported exports. The evidence checks below show which comparisons are supported.")
     st.caption(f"{dataset_name} · {result.get('analysis_config', {}).get('comparison_followup_days', '?')} days of comparison follow-up")
-    ready, compare, operations, value, enquiry, costs = st.tabs([
-        "Data readiness", "Comparison", "Operations and QA", "Upgrade value", "Enquiry evidence", "Costs and settings",
-    ])
-    with ready:
-        _readiness(result)
-    with compare:
-        _comparisons(result)
-    with operations:
-        _operations_and_qa(result)
-    with value:
-        _upgrade_value(result)
-    with enquiry:
-        _enquiry_evidence(result)
-    with costs:
-        _costs(result)
+    views = {
+        "Data readiness": _readiness, "Comparison": _comparisons, "Operations and QA": _operations_and_qa,
+        "Upgrade value": _upgrade_value, "Enquiry evidence": _enquiry_evidence, "Costs and settings": _costs,
+    }
+    # Only the selected view is rendered; switching views re-renders without re-running the analysis.
+    views[select_view()](result)
     _render_downloads(result, policy)
 
 

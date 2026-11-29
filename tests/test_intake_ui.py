@@ -39,6 +39,7 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual(app.selectbox(key="shipment_source").value, "Approved company files")
             next(button for button in app.button if button.label == "Run evaluation").click().run()
             self.assertFalse(app.exception)
+            app.radio(key="main_view").set_value("Enquiry evidence").run()
             values = {card.label: card.value for card in app.metric}
             self.assertEqual(values["Service outcome"], "Resolved")
             self.assertEqual(values["Human recovery"], "Verified")

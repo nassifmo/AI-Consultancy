@@ -29,6 +29,11 @@ def zip_bytes(entries):
     return body.getvalue()
 
 
+def show_view(app, name):
+    """Select one main view (only the selected view is rendered)."""
+    return app.radio(key="main_view").set_value(name).run()
+
+
 class InterfaceTests(unittest.TestCase):
     def test_local_reply_reader_shows_evidence_and_records_its_run(self):
         messages = []
@@ -55,8 +60,9 @@ class InterfaceTests(unittest.TestCase):
             next(button for button in app.button if button.label == "Run evaluation").click().run()
         self.assertFalse(app.exception)
         self.assertTrue(messages and all("The vessel has departed." in text for text in messages))
-        self.assertTrue(any(heading.value == "Claims in sent replies" for heading in app.subheader))
         self.assertTrue(any("Local model calls 1 of 25 allowed" in item.value for item in app.caption))
+        show_view(app, "Enquiry evidence")
+        self.assertTrue(any(heading.value == "Claims in sent replies" for heading in app.subheader))
         result, _, policy = app.session_state["shipment_analysis"]
         provenance = result["run_provenance"]["claim_extraction"]
         self.assertEqual(provenance["model"], "qwen2.5:7b-instruct")
@@ -75,9 +81,10 @@ class InterfaceTests(unittest.TestCase):
         app.selectbox[0].select("S32 · Wrong container with human recovery")
         next(button for button in app.button if button.label == "Run evaluation").click().run()
         self.assertFalse(app.exception)
-        self.assertEqual([tab.label for tab in app.tabs],
+        self.assertEqual(list(app.radio(key="main_view").options),
                          ["Data readiness", "Comparison", "Operations and QA", "Upgrade value", "Enquiry evidence",
                           "Costs and settings"])
+        show_view(app, "Enquiry evidence")
         values = {metric.label: metric.value for metric in app.metric}
         self.assertEqual(values.get("Initial AI critical failure"), "Yes")
         self.assertEqual(values.get("Human recovery"), "Verified")
@@ -85,6 +92,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertTrue(any("The error still counts against the AI." in item.value for item in app.warning))
         app.number_input[0].set_value(8)
         next(button for button in app.button if button.label == "Run evaluation").click().run()
+        show_view(app, "Data readiness")
         self.assertFalse(app.exception)
         self.assertTrue(any("8 days of comparison follow-up" in message.value for message in app.caption))
         next(button for button in app.button if button.label == "Prepare downloads").click().run()
@@ -99,6 +107,7 @@ class InterfaceTests(unittest.TestCase):
         app.number_input[1].set_value(200)
         next(button for button in app.button if button.label == "Run evaluation").click().run()
         self.assertFalse(app.exception)
+        show_view(app, "Upgrade value")
         threshold = "Break-even value per extra success"
         self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "9.73 USD")
         self.assertTrue(any("Agree on the critical failure limit" in item.value for item in app.markdown))
@@ -125,6 +134,7 @@ class InterfaceTests(unittest.TestCase):
         app = AppTest.from_file(ROOT / "app.py", default_timeout=25).run()
         app.number_input[1].set_value(200)
         next(button for button in app.button if button.label == "Run evaluation").click().run()
+        show_view(app, "Upgrade value")
 
         def get_widget(widgets, label):
             return next(item for item in widgets if item.label.startswith(label))
