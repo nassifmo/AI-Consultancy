@@ -8,7 +8,8 @@
     "routine_eta_minor_seconds": 60,
     "deadline_minor_seconds": 1,
     "port_timezones": {"NLRTM": "Europe/Amsterdam"},
-    "port_names": {"NLRTM": "Rotterdam"}
+    "port_names": {"NLRTM": "Rotterdam"},
+    "reference_patterns": []
   },
   "criteria": {
     "shipment_identity": {

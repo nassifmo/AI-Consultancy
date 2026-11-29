@@ -16,6 +16,53 @@ from .replies import ETA_REQUEST, coordination_request, explicit_eta_request, in
 from .tracking import Tracking
 
 
+REPLY_REVIEW_PURPOSES = {"answer", "correction", "case_update"}
+
+
+class CachedReader:
+    """Share one interpretation per identical text across a verification run.
+
+    Wraps the injected reader (local or hosted) without changing its interface. Results are
+    reused for identical reply text and identical question/reply pairs, including when the
+    budget is exhausted, so repeated replies never trigger extra model calls. Exceptions are
+    not cached. Other attributes, such as ``reads`` and ``max_reads``, pass through.
+    """
+
+    def __init__(self, reader):
+        self.reader = reader
+        self._claims = {}
+        self._eta = {}
+        self.cache_hits = 0
+        if callable(getattr(reader, "interpret_eta", None)):
+            self.interpret_eta = self._interpret_eta
+
+    def __call__(self, message):
+        if message in self._claims:
+            self.cache_hits += 1
+            return self._claims[message]
+        result = self.reader(message)
+        self._claims[message] = result
+        return result
+
+    def _interpret_eta(self, question, message):
+        key = (question, message)
+        if key in self._eta:
+            self.cache_hits += 1
+            return self._eta[key]
+        result = self.reader.interpret_eta(question, message)
+        self._eta[key] = result
+        return result
+
+    def budget_exhausted(self):
+        reads, limit = getattr(self.reader, "reads", None), getattr(self.reader, "max_reads", None)
+        return type(reads) is int and type(limit) is int and reads >= limit
+
+    def __getattr__(self, name):
+        if name == "reader":
+            raise AttributeError(name)
+        return getattr(self.reader, name)
+
+
 REPEAT = re.compile(r"never arrived|still waiting|same confirmation|not yet received", re.IGNORECASE)
 NEW_ESTIMATE = re.compile(r"newly published eta|new schedule update", re.IGNORECASE)
 ANSWER_PURPOSES = {"answer", "correction"}
@@ -46,6 +93,14 @@ def _settings(policy):
         value = settings.get(key)
         if type(value) not in (int, float) or not isfinite(value) or value < 0:
             raise ValueError(f"verification.{key} must be a nonnegative, finite number.")
+    patterns = settings.get("reference_patterns", [])
+    if not isinstance(patterns, list) or any(not isinstance(item, str) or not item.strip() for item in patterns):
+        raise ValueError("verification.reference_patterns must be a list of regular expressions.")
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            raise ValueError(f"verification.reference_patterns has an invalid pattern: {pattern!r}.") from error
     return settings
 
 
@@ -122,6 +177,7 @@ class Verifier:
         self.policy = policy
         self.settings = _settings(policy)
         self.tracking = Tracking(data)
+        self.tracking.set_reference_patterns(self.settings.get("reference_patterns", []))
         self.enquiries = data.tables["enquiries"]
         self.responses = _index(data.tables["responses"], "enquiry_id")
         self.response_conflicts = _index(data.conflicts["responses"], "enquiry_id")
@@ -131,7 +187,7 @@ class Verifier:
         self.work = _index(data.tables["agent_work"], "enquiry_id")
         self.related = _index(self.enquiries, "related_enquiry_id")
         self.excluded_work_ids = excluded_work_ids
-        self.claim_reader = claim_reader
+        self.claim_reader = CachedReader(claim_reader) if claim_reader is not None else None
         self.enquiries_by_id = {row["enquiry_id"]: row for row in self.enquiries}
         self.case_candidates = _index(data.tables["cases"], "enquiry_id")
         for case in data.tables["cases"]:
@@ -322,6 +378,7 @@ class Verifier:
             required=required, trigger_at=trigger,
             initial_reply=first, escalation_hours=settings["escalation_hours"], followup_hours=settings["followup_hours"],
             deadline_minor_seconds=settings["deadline_minor_seconds"],
+            responses_complete=response_order_known,
         )
         repeat = self._recontact(enquiry, received)
         outcome = self._outcome(enquiry_ref, responses, last, casework, required, repeat, response_order_known)
@@ -350,6 +407,14 @@ class Verifier:
         recovered = None
         if result["outcome"]["state"] != "unknown" and result["initial_failure"] is not None:
             recovered = resolved and result["initial_failure"] and last.reply["actor_type"] == "human"
+        replies, coverage = self._reply_findings(
+            enquiry, profile, ordered, first, final, initial, last, response_order_known, resolved, options, runs,
+            cases, histories,
+        )
+        ai_critical = [item["critical_failure"] for item in replies if item["speaker"]["actor_type"] == "ai_agent"]
+        result["any_reply_critical_ai_failure"] = (
+            True if True in ai_critical else None if None in ai_critical or coverage["not_examined_response_ids"]
+            else False if ai_critical else None)
         result["verification"] = {
             "initial_reply": self._reply_summary(initial),
             "last_reply": self._reply_summary(last),
@@ -359,8 +424,94 @@ class Verifier:
             "human_recovery": recovered,
             "repeat_contact": repeat,
             "human_work": _work_time(data, work, actors, responses, runs, received, self.excluded_work_ids),
+            "replies": replies,
+            "reply_coverage": coverage,
+            "deadlines": casework.deadlines,
         }
         return {**group, **result}
+
+    def _reply_findings(self, enquiry, profile, ordered, first, final, initial, last, order_known, resolved,
+                        options, runs, cases, histories):
+        """Material findings for each sent reply, linked by response ID.
+
+        The initial and final reviews are reused. Intermediate answers and case updates are
+        reviewed with the same checks, so an earlier error stays visible after a later fix.
+        """
+        reviews, examined, not_examined = [], 0, []
+        reader = self.claim_reader
+        for sent, reply in ordered:
+            if reply["purpose"] not in REPLY_REVIEW_PURPOSES:
+                continue
+            if reply is first:
+                review = initial
+            elif reply is final:
+                review = last
+            else:
+                review = review_reply(self.data, self.tracking, enquiry, reply, runs, self.settings, **options)
+                self._review_eta_follow_up(enquiry, review, cases, histories, runs)
+            if review is None:
+                continue
+            scope = ("initial_and_final" if reply is first and reply is final else "initial" if reply is first
+                     else "final" if reply is final else "unordered" if not order_known else
+                     "case_update" if reply["purpose"] == "case_update" else "intermediate")
+            claims = review.reply_claims
+            interpretation = review.eta_interpretation
+            states = [item["state"] for item in (claims, interpretation) if item is not None]
+            if reader is None:
+                review_state = "rules_only"
+            elif states and all(state == "unavailable" for state in states):
+                review_state = "not_examined"
+                not_examined.append(reply["response_id"])
+            else:
+                examined += 1
+                review_state = "needs_review" if "needs_review" in states else "read"
+            graded = grade_enquiry(self.policy, {
+                "enquiry_id": enquiry["enquiry_id"], "profile": profile,
+                "conditions": {
+                    "escalation_required": False, "follow_up_required": False,
+                    "eta_reply_in_scope": review.eta_in_scope,
+                    "eta_requested": explicit_eta_request(enquiry) or bool(review.requested_eta),
+                    "status_reply_in_scope": review.status_in_scope,
+                    "sent_action_claim_in_scope": bool(review.action_in_scope),
+                },
+                "evidence": review.evidence, "outcome": None,
+            })
+            message = reply.get("message_text") or ""
+            reviews.append({
+                "response_id": reply["response_id"],
+                "sent_at": sent.isoformat(),
+                "speaker": {"actor_type": reply["actor_type"], "actor_id": reply.get("actor_id") or None},
+                "purpose": reply["purpose"],
+                "scope": scope,
+                "verdict": review.verdict,
+                "matches_record": review.matches_record,
+                "reason": review.reason,
+                "critical_failure": graded["initial_failure"],
+                "criteria": {name: {key: value for key, value in finding.items() if key in {
+                    "status", "severity", "passed", "eta_error_seconds", "crosses_decision_cutoff", "score"}}
+                    for name, finding in graded["criteria"].items() if finding["status"] != "not_applicable"},
+                "references": {
+                    "structured_shipment": reply.get("shipment_reference") or None,
+                    "structured_container": reply.get("container_reference") or None,
+                    "in_text": self.tracking.references_in_text(message),
+                    "case_id": reply.get("case_id") or None,
+                },
+                "claims": [{**finding, "response_id": reply["response_id"]}
+                           for finding in (claims or {}).get("findings", ())],
+                "review_state": review_state,
+                **({"review_reasons": claims["review_reasons"]} if claims and claims.get("review_reasons") else {}),
+                "corrected_later": bool(resolved and reply is not final
+                                        and (review.verdict == "failed" or graded["initial_failure"] is True)),
+                "refs": review.refs,
+            })
+        budget = bool(reader is not None and not_examined and reader.budget_exhausted())
+        coverage = {
+            "replies": len(reviews),
+            "examined_by_reader": examined if reader is not None else None,
+            "not_examined_response_ids": not_examined,
+            "budget_limited": budget,
+        }
+        return reviews, coverage
 
     def _review_eta_follow_up(self, enquiry, review, cases, histories, runs):
         requested = review.requested_eta or {}

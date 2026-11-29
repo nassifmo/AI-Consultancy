@@ -98,7 +98,21 @@ def _distance(specification: dict, record: dict) -> dict:
 
 
 def _deadline(specification: dict, record: dict) -> dict:
-    completed, due = _instant(record.get("observed_at")), _instant(record.get("reference_at"))
+    due = _instant(record.get("reference_at"))
+    state = record.get("state")
+    if state == "missed" and due is not None:
+        # Observed through the deadline with complete logs and nothing qualifying recorded.
+        overdue = record.get("overdue_at_least_seconds")
+        overdue = float(overdue) if type(overdue) in (int, float) and isfinite(overdue) and overdue >= 0 else None
+        return {
+            "status": "unmet", "severity": _impact(record), "on_time": False, "deadline_state": "missed",
+            "delay_seconds": None, "overdue_at_least_seconds": overdue, "score": 0.0 if overdue is not None
+            and specification.get("zero_score_late_seconds") and overdue >= specification["zero_score_late_seconds"]
+            else None, "reason": "No qualifying completion was recorded by the deadline.",
+        }
+    if state == "pending":
+        return {**_unknown("The deadline had not passed at the observation checkpoint."), "deadline_state": "pending"}
+    completed = _instant(record.get("observed_at"))
     if completed is None or due is None:
         return _unknown("The completion time and deadline both need known UTC offsets.")
     overdue = max(0.0, (completed - due).total_seconds())
@@ -106,6 +120,7 @@ def _deadline(specification: dict, record: dict) -> dict:
         "status": "met" if overdue == 0 else "unmet",
         "severity": "none" if overdue == 0 else _impact(record),
         "on_time": overdue == 0,
+        "deadline_state": "on_time" if overdue == 0 else "late",
         "delay_seconds": overdue,
         "score": _linear_score(overdue, specification.get("zero_score_late_seconds")),
     }
