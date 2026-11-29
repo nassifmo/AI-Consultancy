@@ -100,7 +100,7 @@ def _failure_reviews(rows):
     return sorted(reviews.values(), key=lambda review: (-len(review["cases"]), review["criterion"])), unclassified
 
 
-def _net_uncertainty(rows, config, priority, target_hours, value):
+def _net_uncertainty(rows, config, priority, target_seconds, value):
     """Resample bounds on net value jointly with the recorded per-request costs."""
     customers = [{row.get("customer_id") for row in arm} for arm in rows]
     if any(None in ids or "" in ids for ids in customers):
@@ -109,7 +109,6 @@ def _net_uncertainty(rows, config, priority, target_hours, value):
         return None, "Too few customers in a comparison group for the configured interval."
     keys = {customer: index for index, customer in enumerate(sorted(customers[0] | customers[1]))}
     totals = np.zeros((len(keys), 7))
-    target_seconds = target_hours * 3600 if target_hours else None
     for index, arm in enumerate(rows):
         if any(type(row.get("total_cost")) not in (int, float) or not isfinite(row["total_cost"]) for row in arm):
             return None, "Comparable per-request costs are missing."
@@ -183,7 +182,7 @@ def _decision(value, risk, uncertainty, value_basis, value_evidence, input_quali
     return "continue_controlled_trial", "The uncertainty range includes zero at the supplied business value."
 
 
-def assess_recommendation(analysis, comparator, treatment, priority, *, target_hours=None,
+def assess_recommendation(analysis, comparator, treatment, priority, *, target_hours=None, target_seconds=None,
                           value_per_success=None, value_basis=None, value_evidence=None, max_critical_rate=None,
                           additional_loss_per_1000=None):
     """Suggest an action for human review and preserve the evidence and decision settings."""
@@ -194,7 +193,8 @@ def assess_recommendation(analysis, comparator, treatment, priority, *, target_h
     if value_evidence is not None and (not isinstance(value_evidence, str) or len(value_evidence) > 280):
         raise ValueError("The value evidence note must be text up to 280 characters.")
     value_evidence = (value_evidence or "").strip() or None
-    value = assess_upgrade(analysis, comparator, treatment, priority, target_hours, value_per_success)
+    value = assess_upgrade(analysis, comparator, treatment, priority, target_hours, value_per_success,
+                           target_seconds=target_seconds)
     input_quality_review = (analysis.get("input_quality") or {}).get("review_required")
     rows = tuple([row for row in analysis.get("episodes", ()) if row.get("eligible") and row.get("assigned_arm") == arm]
                  for arm in (comparator, treatment))
@@ -203,7 +203,7 @@ def assess_recommendation(analysis, comparator, treatment, priority, *, target_h
     uncertainty_gap = None
     if (value["comparison_status"] == "randomized_assignment" and value["net_value_bounds"] is not None):
         uncertainty, uncertainty_gap = _net_uncertainty(rows, analysis["analysis_config"], priority,
-                                                        value["target_hours"], value_per_success)
+                                                        value["target_seconds"], value_per_success)
     loss_scenario = None
     if additional_loss_per_1000 is not None:
         loss_scenario = assess_error_loss_scenario(value, additional_loss_per_1000)

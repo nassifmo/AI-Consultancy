@@ -421,7 +421,7 @@ def _upgrade_value(result):
     )
     assessments = {
         key: assess_upgrade(result, comparator, treatment, key,
-                            target_hours=target_minutes / 60 if key == "verified_resolution_within_target" else None,
+                            target_seconds=int(target_minutes) * 60 if key == "verified_resolution_within_target" else None,
                             value_per_success=value if key == priority else None)
         for key in priorities
     }
@@ -546,7 +546,7 @@ def _render_decision(result, assessment, decision_scope, value_scope, *, additio
                                        help="Give a short reference to the finance record or approved estimate. Leave out private details.")
     decision = assess_recommendation(
         result, assessment["comparator"], assessment["treatment"], assessment["priority"],
-        target_hours=assessment["target_hours"], value_per_success=assessment["value_per_success"],
+        target_seconds=assessment["target_seconds"], value_per_success=assessment["value_per_success"],
         value_basis=basis if assessment["value_per_success"] is not None else None,
         value_evidence=value_evidence,
         max_critical_rate=limit / 100 if limit is not None else None,

@@ -351,7 +351,8 @@ def _finance_problems(package, record, analysis, requirements):
         blocking.append(("finance_wrong_pair", "The finance package is bound to a different comparison."))
     if bindings.get("run_id") != run_id:
         blocking.append(("finance_wrong_run", "The finance package is bound to a different analysis run."))
-    if bindings.get("outcome") not in (None, requirements["outcome"]):
+    # The finance package may name the outcome by priority or by its comparison metric key.
+    if bindings.get("outcome") not in (None, requirements["outcome"], *OUTCOME_METRICS[requirements["outcome"]]):
         blocking.append(("finance_wrong_outcome", "The finance package values a different outcome."))
     review = package.get("review") or {}
     refs = review.get("evidence_refs") or []
