@@ -348,6 +348,7 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         "all_contacts": [enquiry_id] + [contact["enquiry_id"] for contact in linked_continuations],
         "outcome": outcome,
         "initial_failure": root.get("initial_failure"),
+        "any_reply_critical_ai_failure": _any_reply_critical(reviews),
         "human_recovery": recovered,
         "first_answer_correct": (details.get("initial_reply") or {}).get("matches_record"),
         "first_answer_factual": quality["factual"],
@@ -367,6 +368,20 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         "observation_seconds": (at - received).total_seconds() if at and received and at >= received else None,
         **_timing(verifier, contacts, received, at, root, quality, resolved_at),
     }
+
+
+def _any_reply_critical(reviews):
+    """Critical AI failure on any examined reply across the root and its credited continuations."""
+    ai_replies = any(item.get("speaker", {}).get("actor_type") == "ai_agent"
+                     for review in reviews for item in review.get("verification", {}).get("replies", ()))
+    flags = [review.get("any_reply_critical_ai_failure") for review in reviews if "any_reply_critical_ai_failure" in review]
+    if not ai_replies:
+        return "not_applicable"  # no AI reply was sent in this chain
+    if True in flags:
+        return True
+    if not flags or None in flags:
+        return None
+    return False
 
 
 def assemble_episodes(verifier, latest, days, overlap_ids):

@@ -411,6 +411,7 @@ class Verifier:
             enquiry, profile, ordered, first, final, initial, last, response_order_known, resolved, options, runs,
             cases, histories,
         )
+        _annotate_actor_attribution(result, replies)
         ai_critical = [item["critical_failure"] for item in replies if item["speaker"]["actor_type"] == "ai_agent"]
         result["any_reply_critical_ai_failure"] = (
             True if True in ai_critical else None if None in ai_critical or coverage["not_examined_response_ids"]
@@ -573,6 +574,25 @@ class Verifier:
         if required is True and not casework.case_ids and False in escalation.get("steps", {}).values():
             return {"state": "failed", "refs": last.refs + escalation["refs"]}
         return None
+
+
+def _annotate_actor_attribution(result, replies):
+    """Expose actor attribution of the initial reply's action claims on the graded criterion.
+
+    True when every first-person action claim is confirmed by the records, False when any is
+    contradicted, None when attribution could not be checked. Passive claims are not counted.
+    """
+    grade = result.get("criteria", {}).get("sent_action_claim")
+    initial = next((item for item in replies if item.get("scope") in {"initial", "initial_and_final"}), None)
+    if not grade or initial is None:
+        return
+    states = [claim.get("actor_attribution") for claim in initial.get("claims", ())
+              if claim.get("kind") == "action" and claim.get("actor_attribution") not in (None, "not_claimed")]
+    if not states:
+        return
+    grade["actor_confirmed"] = (False if "contradicted" in states
+                                else True if all(state == "confirmed" for state in states) else None)
+    grade["actor_attribution"] = sorted(set(states))
 
 
 def verify_exports(exports_path, policy, *, claim_reader=None):

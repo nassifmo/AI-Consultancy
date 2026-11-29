@@ -472,3 +472,19 @@ def test_missed_escalation_and_not_applicable_states():
     assert missed["criteria"]["escalation_deadline"]["status"] == "unmet"
     routine = _run(SCENARIOS / "S28" / "exports")
     assert {v["state"] for v in _deadlines(routine).values()} == {"not_applicable"}
+
+
+@pytest.mark.parametrize(("creator", "confirmed"), [("agent_v1", True), ("HUM-1", False)])
+def test_actor_attribution_reaches_the_graded_criterion_and_kpi(tmp_path, creator, confirmed):
+    from evaluator.metrics import _actor_rate
+
+    exports = _copy(tmp_path)
+    _set_reply(exports, f"{DEPARTED} {ETA} I opened case CAS-V1.")
+    _add_case(exports, creator=creator)
+    result = _run(exports, reader_for(StatusClaim("departed", "vessel", DEPARTED),
+                                      ActionClaim("opened_case", "I opened case CAS-V1.")))
+    grade = result["criteria"]["sent_action_claim"]
+    assert grade["actor_confirmed"] is confirmed
+    rate = _actor_rate([{"root_enquiry_id": "ENQ-S28", "criteria": result["criteria"]}], "fixture")
+    assert rate["value"] == (1.0 if confirmed else 0.0)
+    assert rate["denominator"] == 1

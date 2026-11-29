@@ -460,3 +460,38 @@ class CompanyQaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_any_reply_critical_failure_is_separate_from_initial_failure():
+    from evaluator.cohorts import _any_reply_critical
+    from evaluator.metrics import _assessable_rate
+
+    ai = {"speaker": {"actor_type": "ai_agent"}}
+    human = {"speaker": {"actor_type": "human"}}
+    late_error = {"any_reply_critical_ai_failure": True, "initial_failure": False,
+                  "verification": {"replies": [ai, ai]}}
+    clean = {"any_reply_critical_ai_failure": False, "verification": {"replies": [ai]}}
+    unexamined = {"any_reply_critical_ai_failure": None,
+                  "verification": {"replies": [ai], "reply_coverage": {"not_examined_response_ids": ["R2"]}}}
+    human_only = {"any_reply_critical_ai_failure": None, "verification": {"replies": [human]}}
+    assert _any_reply_critical([late_error]) is True
+    assert _any_reply_critical([clean]) is False
+    assert _any_reply_critical([clean, late_error]) is True
+    assert _any_reply_critical([unexamined]) is None
+    assert _any_reply_critical([human_only]) == "not_applicable"
+    rows = [{"root_enquiry_id": key, "any_reply_critical_ai_failure": value} for key, value in
+            (("A", True), ("B", False), ("C", None), ("D", "not_applicable"))]
+    rate = _assessable_rate("any_reply_critical_ai_failure_rate", rows, "any_reply_critical_ai_failure",
+                            basis="fixture", window="fixture")
+    assert (rate["value"], rate["denominator"], rate["unknown"]) == (0.5, 2, 1)
+
+
+def test_qa_pairs_by_response_id_even_when_send_times_tie():
+    from evaluator.company_qa import _judged_by_id
+
+    responses = {"R1": {"response_id": "R1"}, "R2": {"response_id": "R2"}}
+    verification = {"replies": [{"response_id": "R1", "scope": "initial"},
+                                {"response_id": "R2", "scope": "final"}]}
+    assert _judged_by_id(responses, verification, "first_reply")["response_id"] == "R1"
+    assert _judged_by_id(responses, verification, "final_reply")["response_id"] == "R2"
+    assert _judged_by_id(responses, {"replies": []}, "first_reply") is None

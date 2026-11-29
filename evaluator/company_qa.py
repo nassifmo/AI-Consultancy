@@ -79,6 +79,16 @@ def _judged_response(data, responses, summary):
     return matches[0] if len(matches) == 1 else None
 
 
+_SCOPES = {"first_reply": {"initial", "initial_and_final"}, "final_reply": {"final", "initial_and_final"}}
+
+
+def _judged_by_id(responses, verification, basis):
+    """The reply the evaluator judged, identified by response ID from its per-reply findings."""
+    ids = [item.get("response_id") for item in verification.get("replies") or ()
+           if item.get("scope") in _SCOPES[basis] and item.get("response_id") in responses]
+    return responses[ids[0]] if len(ids) == 1 else None
+
+
 def compare_company_qa(data, results):
     """Return the QA comparison, or a not-supplied record when no labels are present."""
     rows = data.tables.get("company_qa") or []
@@ -137,8 +147,8 @@ def compare_company_qa(data, results):
         response_id, criterion, rubric, basis = key
         result = results.get(clean["enquiry_id"])
         verification = (result or {}).get("verification") or {}
-        judged = _judged_response(data, by_enquiry_responses[clean["enquiry_id"]],
-                                  verification.get(TIME_BASES[basis]))
+        judged = _judged_by_id(responses, verification, basis) or _judged_response(
+            data, by_enquiry_responses[clean["enquiry_id"]], verification.get(TIME_BASES[basis]))
         if result is None or judged is None or judged["response_id"] != response_id:
             unmatched.append({**clean, "reason": f"The evaluator did not judge this reply as the {basis.replace('_', ' ')}."})
             continue

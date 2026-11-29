@@ -27,6 +27,7 @@ LABELS = {
     "first_answer_success_verified": "Verified correct and relevant first answers (all eligible roots)",
     "critical_initial_failure_rate": "Critical initial failures",
     "material_initial_failure_rate": "Material initial errors",
+    "any_reply_critical_ai_failure_rate": "Critical AI failure on any reply",
     "human_recovery_rate": "Human recovery after critical initial failure",
     "verified_human_corrections": "Verified human corrections of other errors",
     "repeat_contact_rate": "Repeat contact about the same unresolved request",
@@ -386,6 +387,10 @@ def summarize_group(rows, currency, *, window=None, sla_minutes=None):
         "material_initial_failure_rate", rows, "first_answer_correct", true_value=False, window=window,
         basis="First replies that did not match the record (any material error), among assessable replies. "
               "Critical failures are reported separately under the policy's critical criteria.")
+    output["any_reply_critical_ai_failure_rate"] = _assessable_rate(
+        "any_reply_critical_ai_failure_rate", rows, "any_reply_critical_ai_failure", true_value=True, window=window,
+        basis="Roots where any examined AI reply, including intermediate updates, had a critical failure, among "
+              "roots whose AI replies were all examined. Reported separately from the initial-failure KPI.")
     output["human_recovery_rate"] = _flag(rows, "human_recovery", all_roots=True)
     output["human_recovery_rate"].update(
         label=LABELS["human_recovery_rate"],
