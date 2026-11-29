@@ -49,6 +49,14 @@ _ETA_PREFIX_LOCATION = re.compile(
     r"(?P<place>[^\W\d_][\w '\-]{0,48}?)\s+ETA\b",
     re.IGNORECASE,
 )
+# Times attached to these events are not the vessel's estimated arrival, even if they match it.
+OTHER_EVENT = re.compile(r"\b(?:pick[ -]?up|appointment|slot|collection|delivery window|truck|haulage)\b",
+                         re.IGNORECASE)
+ARRIVAL_CONTEXT = re.compile(
+    rf"{ETA_MENTION.pattern}|\b(?:arriv(?:e|es|al|ing)|due|reach(?:es)?|dock(?:s|ing)?|berth(?:s|ing)?|alongside"
+    r"|expect(?:s|ed)?|in port)\b",
+    re.IGNORECASE,
+)
 _ETA_MODIFIERS = {
     "the", "our", "your", "its", "current", "latest", "updated", "revised", "new",
     "confirmed", "unconfirmed", "estimated", "expected", "requested", "recorded", "vessel",
@@ -89,7 +97,9 @@ def conflicting_eta_passage(text, port_name):
 def _unambiguous_eta_time(message, timestamp, port_name):
     sentence = next((part[0] for part in SENTENCE_TEXT.finditer(message)
                      if part.start() <= timestamp.start() < timestamp.end() <= part.end()), "")
-    return bool(sentence and not AMBIGUOUS_TIMING.search(sentence) and not conflicting_eta_passage(sentence, port_name))
+    # The time must belong to an arrival estimate, not to a pickup or appointment.
+    return bool(sentence and not AMBIGUOUS_TIMING.search(sentence) and not conflicting_eta_passage(sentence, port_name)
+                and ARRIVAL_CONTEXT.search(sentence) and not OTHER_EVENT.search(sentence))
 
 
 def _written_instant(match, sent, zone_name):

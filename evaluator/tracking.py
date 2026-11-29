@@ -28,6 +28,13 @@ _EVENT_TYPE = {
 _ETA_PRIORITY = {"PLN": 0, "EST": 1, "ACT": 2}
 _IDENTIFIER_WORD = re.compile(r"\b[A-Z0-9][A-Z0-9_-]{3,79}\b", re.IGNORECASE)
 _CONTAINER_IDENTIFIER = re.compile(r"[A-Z]{4}\d{7}", re.IGNORECASE)
+# An identifier explicitly labelled as a booking or bill of lading, e.g. "booking BKG-X99",
+# "B/L no. SBL123", "bill of lading: ABC1234". The identifier must contain a digit.
+_LABELLED_REFERENCE = re.compile(
+    r"\b(?:booking|bkg|bill of lading|b/l|bol|bl)(?![A-Za-z0-9])(?:\s+(?:no\.?|number|ref(?:erence)?))?\s*[:#]?\s*"
+    r"((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{3,39})(?![\w-])",
+    re.IGNORECASE,
+)
 
 
 def _key(value):
@@ -94,6 +101,7 @@ class Tracking:
         self.events = defaultdict(list)
         self.unscoped_events = "tracking_events" in data.unscoped
         self.creation_is_visibility = creation_time_is_visibility(data.metadata)
+        self.reference_patterns = []
         for shipment in data.tables.get("shipments", ()):
             self._index_shipment(shipment)
         for shipment in data.conflicts.get("shipments", ()):
@@ -164,12 +172,27 @@ class Tracking:
         return next((target for target in targets if target.container), targets[0])
 
     def references_in_text(self, text):
-        """Find indexed shipment aliases and container-shaped IDs in delivered text."""
-        return list(dict.fromkeys(
-            word for word in _IDENTIFIER_WORD.findall(text or "")
+        """Find shipment references in delivered text.
+
+        Includes indexed aliases, container-shaped IDs, identifiers explicitly labelled as a
+        booking or bill of lading, and matches of carrier-configured reference patterns. A
+        labelled or patterned identifier that is absent from the data is still returned, so the
+        caller treats it as an unknown reference that needs review rather than ignoring it.
+        """
+        text = text or ""
+        found = [
+            word for word in _IDENTIFIER_WORD.findall(text)
             if _key(word) in self.aliases or _key(word) in self.conflicting_aliases
             or _CONTAINER_IDENTIFIER.fullmatch(word)
-        ))
+        ]
+        found.extend(match[1] for match in _LABELLED_REFERENCE.finditer(text))
+        for pattern in self.reference_patterns:
+            found.extend(match[0] for match in pattern.finditer(text))
+        return list(dict.fromkeys(found))
+
+    def set_reference_patterns(self, patterns):
+        """Carrier-configured booking or bill-of-lading formats from the versioned policy."""
+        self.reference_patterns = [re.compile(rf"(?<![\w-])(?:{pattern})(?![\w-])") for pattern in patterns]
 
     def _through_cutoff(self, as_of):
         if as_of is None or as_of.utcoffset() is None:

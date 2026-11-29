@@ -2,8 +2,12 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import re
 
-from .claim_checks import _operations_route, historical_benchmark
+from .claim_checks import (
+    _operations_route, _source_complete, historical_benchmark, is_courtesy, mentions_action, mentions_status,
+)
+from .eta_claims import ETA_MENTION, ISO_TIME, WRITTEN_TIME
 from .exports import ExportData, reference
 from .replies import _sent_run
 
@@ -12,6 +16,68 @@ OPEN_STATUSES = {"new", "escalated", "open", "pending_customer"}
 RESOLVED_CODES = {"resolved_info_provided", "resolved_after_investigation"}
 UNRESOLVED_CODES = {"customer_unreachable", "cancelled", "escalated_to_operations"}
 CUSTOMER_UPDATE_PURPOSES = {"case_update", "correction"}
+DEADLINE_STATES = ("on_time", "late", "missed", "pending", "unknown", "not_applicable")
+# Case progress: a named team or investigation step acting on the delay, schedule or case.
+_PROGRESS = re.compile(
+    r"\b(?:review(?:ed|ing)|check(?:ed|ing)|investigat(?:ed|ing|ion)|confirm(?:ed|s)|identified|found|"
+    r"completed|resolved|closed|rescheduled|revised|updated)\b[^.!?]{0,60}"
+    r"\b(?:schedule|delay|eta|arrival|investigation|case|ticket|routing|operations|vessel|container|release)\b"
+    r"|\b(?:operations|ops|carrier|terminal)(?: team)?\b[^.!?]{0,40}"
+    r"\b(?:review(?:ed|ing)|check(?:ed|ing)|investigat\w*|confirm(?:ed|s)|reported|advised)\b",
+    re.IGNORECASE,
+)
+_HANDOFF_UPDATE = re.compile(
+    r"\b(?:transferred|handed (?:over|off)|passed (?:on|over)?|forwarded|assigned)\b[^.!?]{0,40}"
+    r"\b(?:colleague|specialist|team|human|agent|operations|department)\b",
+    re.IGNORECASE,
+)
+
+
+def qualifying_update(data: ExportData, response: dict, route_before: bool = False) -> bool:
+    """A customer update counts towards follow-up only if it conveys something.
+
+    Relevant information (a status, ETA or time), case progress, or a handoff that the
+    routing records support qualifies. A courtesy or generic acknowledgement alone does not.
+    The synthetic benchmark's placeholder text with a structured claim still qualifies.
+    """
+    message = response.get("message_text")
+    if not isinstance(message, str) or not message.strip():
+        return False
+    if historical_benchmark(data) and (response.get("claimed_eta") or response.get("claimed_status")):
+        return True
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", message.strip()) if part.strip()]
+    if sentences and all(is_courtesy(sentence) for sentence in sentences):
+        return False
+    if (ETA_MENTION.search(message) or ISO_TIME.search(message) or WRITTEN_TIME.search(message)
+            or mentions_status(message) or mentions_action(message) or _PROGRESS.search(message)):
+        return True
+    return bool(route_before and _HANDOFF_UPDATE.search(message))
+
+
+def classify_deadline(due, observed, checkpoint, complete, refs, minor_seconds, *, trigger=None, kind=""):
+    """Classify one required deadline at the observation checkpoint.
+
+    on_time: done at or before the deadline (an exact-deadline completion is on time).
+    late: done after it. missed: not done, observed through the deadline, complete logs.
+    pending: not done and the checkpoint is before the deadline. unknown: insufficient coverage.
+    """
+    record = {"deadline": kind, "reference_at": due.isoformat(), "refs": list(dict.fromkeys(refs)),
+              "checked_through": checkpoint.isoformat()}
+    if trigger is not None:
+        record["trigger_at"] = trigger.isoformat()
+    if observed is not None:
+        record.update(_deadline(observed, due, record["refs"], minor_seconds))
+        record["state"] = "on_time" if observed <= due else "late"
+        record["delay_seconds"] = max(0.0, (observed - due).total_seconds())
+        return record
+    if checkpoint < due:
+        record["state"] = "pending"
+    elif complete:
+        record["state"] = "missed"
+        record["overdue_at_least_seconds"] = (checkpoint - due).total_seconds()
+    else:
+        record["state"] = "unknown"
+    return record
 
 
 @dataclass
@@ -22,6 +88,7 @@ class Casework:
     case_ids: list[str] = field(default_factory=list)
     human_actor_ids: set[str] = field(default_factory=set)
     resolved_at: datetime | None = None
+    deadlines: dict = field(default_factory=dict)
 
 
 def _in_view(start: datetime, end: datetime, at: datetime | None) -> bool:
@@ -131,9 +198,14 @@ def review_casework(
     escalation_hours: float,
     followup_hours: float,
     deadline_minor_seconds: float,
+    responses_complete: bool = False,
 ) -> Casework:
     """Reconstruct initial actions, eventual action timing and terminal status independently."""
     result = Casework(follow_up_required=False if required is False else None)
+    result.deadlines = {
+        "escalation": {"deadline": "escalation", "state": "not_applicable" if required is False else "unknown"},
+        "follow_up": {"deadline": "follow_up", "state": "not_applicable" if required is False else "unknown"},
+    }
     received = data.time("enquiries", enquiry.get("received_at"))
     cutoff = data.cutoff
     if received is None or cutoff is None or received > cutoff:
@@ -157,6 +229,7 @@ def review_casework(
             linked_changes.append((changed, change))
     if required is not True or trigger_at is None:
         return result
+    result.deadlines["follow_up"] = {"deadline": "follow_up", "state": "unknown"}
 
     candidates = [(opened, case) for opened, case in visible
                   if opened >= trigger_at and case.get("reason") == "delay_investigation"]
@@ -189,36 +262,71 @@ def review_casework(
     initial_actions, tools = _initial_actions(data, initial_reply, runs, creation, routes, trigger_at, due, case_ref)
     if initial_actions is not None:
         result.evidence["initial_escalation"] = initial_actions
+    # A missing route counts as missed only with complete case and routing logs, and when no
+    # other linked case after the trigger could hold the escalation under a different reason.
+    routing_logs_complete = (
+        _source_complete(data, "cases") and _source_complete(data, "case_history")
+        and not any(when >= trigger_at for when, other in visible if other is not case)
+        and not (historical_benchmark(data) and "escalate_case" in tools)
+        # An escalation with an unverified destination may be the route: not a proven miss.
+        and not any(change.get("field") == "status" and change.get("new_value") == "escalated"
+                    for _, change in case_changes)
+    )
+    route = routes[0] if routes else None
+    escalation_refs = [ref for ref in (case_ref, reference("case_history", route[1]) if route else None) if ref]
+    escalation = classify_deadline(
+        due, route[0] if route else None, cutoff, routing_logs_complete,
+        escalation_refs or [reference("enquiries", enquiry)], deadline_minor_seconds,
+        trigger=trigger_at, kind="escalation",
+    )
+    result.deadlines["escalation"] = escalation
+    if escalation["state"] in {"on_time", "late", "missed", "pending"}:
+        result.evidence["escalation_deadline"] = {key: escalation[key] for key in escalation
+                                                  if key not in {"deadline", "checked_through", "trigger_at"}}
     if case is None:
+        result.deadlines["follow_up"] = {"deadline": "follow_up", "state": "not_applicable",
+                                         "reason": "No escalation case was opened."}
         return result
 
     result.follow_up_required = True
     opened_ref = [case_ref]
-    route = routes[0] if routes else None
     if route:
-        routed_at, transition = route
-        opened_ref.append(reference("case_history", transition))
-        result.evidence["escalation_deadline"] = _deadline(
-            routed_at, due, opened_ref, deadline_minor_seconds,
-        )
+        opened_ref.append(reference("case_history", route[1]))
 
     closed = data.time("cases", case.get("closed_at"))
     visible_close = closed if _in_view(opened, cutoff, closed) else None
     updates = []
+    courtesy_refs = []
     for response in responses:
         if response.get("case_id") != case_id or response.get("purpose") not in CUSTOMER_UPDATE_PURPOSES:
             continue
         sent = data.time("responses", response.get("sent_at"))
-        message = response.get("message_text")
-        if _in_view(opened, visible_close or cutoff, sent) and isinstance(message, str) and message.strip():
+        if not _in_view(opened, visible_close or cutoff, sent):
+            continue
+        route_before = any(when <= sent for when, _ in routes)
+        if qualifying_update(data, response, route_before):
             updates.append((sent, response))
+        elif isinstance(response.get("message_text"), str) and response["message_text"].strip():
+            courtesy_refs.append(reference("responses", response))
     updates.sort(key=lambda item: item[0])
-    if updates:
-        first_at, first_update = updates[0]
-        result.evidence["follow_up_deadline"] = _deadline(
-            first_at, opened + timedelta(hours=followup_hours),
-            [case_ref, reference("responses", first_update)], deadline_minor_seconds,
-        )
+    follow_due = opened + timedelta(hours=followup_hours)
+    first = updates[0] if updates else None
+    follow_up = classify_deadline(
+        follow_due, first[0] if first else None, cutoff,
+        responses_complete, [case_ref] + ([reference("responses", first[1])] if first else []),
+        deadline_minor_seconds, trigger=opened, kind="follow_up",
+    )
+    # A closure ends the window for updates on this case.
+    if follow_up["state"] == "pending" and visible_close and visible_close < follow_due:
+        follow_up["state"] = "missed" if responses_complete else "unknown"
+        follow_up["reason"] = "The case closed before any qualifying customer update."
+    if courtesy_refs:
+        follow_up["non_qualifying_update_refs"] = courtesy_refs
+    result.deadlines["follow_up"] = follow_up
+    if follow_up["state"] in {"on_time", "late", "missed", "pending"}:
+        result.evidence["follow_up_deadline"] = {key: follow_up[key] for key in follow_up
+                                                 if key not in {"deadline", "checked_through", "trigger_at",
+                                                                "non_qualifying_update_refs"}}
 
     if ((case.get("closed_at") and (closed is None or closed < opened))
             or (case.get("closure_code") and closed is None and not any(
