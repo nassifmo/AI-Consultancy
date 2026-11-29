@@ -367,6 +367,31 @@ class HostedClaimReader(BoundedClaimReader):
             raise ReaderFailure("malformed_schema", "needs_review")
         return content
 
+    def request_structured(self, message: str, prompt: str, schema: dict) -> dict:
+        """One bounded structured request outside reply reading.
+
+        Shares this reader's attempted-request cap, spend stop, accounting and failure codes.
+        Raises ReaderFailure; the caller decides what a failure means for its evidence.
+        """
+        if self.reads >= self.max_reads:
+            self.failures["budget_exhausted"] += 1
+            raise ReaderFailure("budget_exhausted", "unavailable")
+        try:
+            self._before_call((prompt, message))
+        except ReaderFailure as failure:
+            self.failures[failure.code] += 1
+            raise
+        self.reads += 1
+        try:
+            content = self._structured_chat(message, prompt, schema, num_predict=self.max_output_tokens)
+            return json.loads(content, object_pairs_hook=_unique_object)
+        except ReaderFailure as failure:
+            self.failures[failure.code] += 1
+            raise
+        except (ValueError, RecursionError) as error:
+            self.failures["malformed_schema"] += 1
+            raise ReaderFailure("malformed_schema", "needs_review") from error
+
     def _headers(self) -> dict:
         if self.provider == "openai":
             return {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
