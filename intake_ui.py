@@ -13,7 +13,14 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 import streamlit as st
 
 from input_quality_ui import render_input_quality
-from pilot.approval import approve_exports, intake_fingerprints, read_approval
+from pilot.approval import (
+    LINEAGE_LABELS,
+    approve_exports,
+    audit_approval,
+    intake_fingerprints,
+    read_approval,
+    source_fingerprints,
+)
 from pilot.inspection import inspect_exports, review_limitations
 from pilot.review import (
     apply_path_suggestion,
@@ -82,14 +89,14 @@ def _preview(payload, profile, unpack_exports):
     if profile is None:
         with unpack_exports(payload) as exports:
             return {"inspection": inspect_exports(exports), "prepared": None,
-                    "fingerprints": intake_fingerprints(exports)}
+                    "fingerprints": intake_fingerprints(exports), "source_fingerprints": source_fingerprints(exports)}
     with unpack_company_files(payload, profile) as source, TemporaryDirectory(prefix="shipment-preview-") as temp:
         prepared = import_source(source, profile, temp)
         prepared.pop("bundle_path")
         exports = prepared.pop("exports_path")
         return {
             "prepared": prepared, "inspection": inspect_exports(exports),
-            "fingerprints": intake_fingerprints(exports),
+            "fingerprints": intake_fingerprints(exports), "source_fingerprints": source_fingerprints(exports),
             "source_fields": inspect_source_fields(source, profile),
         }
 
@@ -287,6 +294,19 @@ def _show_measurements(measurements):
                            + (" …" if m["affected_ids_truncated"] else ""))
 
 
+def _show_audit(result):
+    """Show the reopened approval's lineage and source-audit status."""
+    if not result:
+        return
+    status = result["source_audit"]
+    message = (f"{result['approval_id']} · exports {result['exports']} · source audit {status.replace('_', ' ')}. "
+               f"{result['lineage_label']}")
+    (st.error if status == "failed" else st.warning if status in {"unavailable", "legacy_unverified"}
+     else st.success)(message)
+    for problem in result["problems"]:
+        st.caption(problem)
+
+
 def _select_approved(exports):
     st.session_state["shipment_import_path"] = str(exports)
     st.session_state["shipment_source"] = "Approved company files"
@@ -307,7 +327,8 @@ def _approve(review, unpack_exports, reviewer, note):
 
     def approve(path):
         return approve_exports(path, IMPORTS, reviewer=reviewer, note=note, decisions=review["decisions"],
-                               limitations=limitations, expected_files=expected_files)
+                               limitations=limitations, expected_files=expected_files,
+                               expected_sources=review.get("source_fingerprints"))
 
     if profile is None:
         with unpack_exports(payload) as exports:
@@ -354,10 +375,14 @@ def render_company_import(unpack_exports):
             saved = sorted(path.name for path in IMPORTS.glob("approved-*") if (path / "exports").is_dir())
             if saved:
                 selected = st.selectbox("Previously approved import", saved)
-                if st.button("Use approved import"):
+                use, audit = st.columns(2)
+                if use.button("Use approved import"):
                     exports = IMPORTS / selected / "exports"
                     read_approval(exports, required=True)
                     _select_approved(exports)
+                if audit.button("Reopen and audit"):
+                    st.session_state["company_audit"] = audit_approval(IMPORTS / selected / "exports")
+                _show_audit(st.session_state.get("company_audit"))
             review = st.session_state.get("company_review")
             if review is None:
                 return

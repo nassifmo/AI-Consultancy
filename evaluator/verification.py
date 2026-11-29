@@ -434,6 +434,7 @@ def verify_exports(exports_path, policy, *, claim_reader=None):
         "export_rule_version": data.metadata.get("rule_version"),
         "data_cutoff": data.cutoff.isoformat() if data.cutoff else None,
         "input_issues": data.issues,
-        **({"intake_approval": data.intake_approval} if data.intake_approval else {}),
+        **({"intake_approval": data.intake_approval, "intake_lineage": data.intake_lineage}
+           if data.intake_approval else {}),
         "enquiries": enquiries,
     }

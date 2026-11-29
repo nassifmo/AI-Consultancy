@@ -74,6 +74,7 @@ class ExportData:
     row_issues: dict[str, list[dict]] = field(default_factory=dict, repr=False)
     intake_approval: dict | None = None
     completeness: Completeness | None = None  # normalized once by the loader
+    intake_lineage: str | None = None  # prepared_source, normalized_extract or legacy_unverified
 
     def is_complete(self, table: str) -> bool:
         """Check an explicit source-owner declaration when one accompanies the export.
@@ -309,11 +310,12 @@ def load_exports(path: Path, *, analysis: bool = False, require_approval: bool =
     if analysis:
         data.cost_parameters = _load_file(root, "cost_parameters.json", "cost_parameters", data, _read_metadata)
     if require_approval:
-        from pilot.approval import read_approval
+        from pilot.approval import approval_lineage, read_approval
 
         standalone_benchmark = (data.metadata.get("dataset_origin") == "synthetic"
                                 and not data.metadata.get("preparation_id"))
         data.intake_approval = read_approval(root, required=not standalone_benchmark)
+        data.intake_lineage = approval_lineage(data.intake_approval)
         if data.intake_approval is not None:
             expected = data.intake_approval["input_files"]
             if any(info.get("sha256") != expected.get(name, {}).get("sha256")

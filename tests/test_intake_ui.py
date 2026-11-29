@@ -50,6 +50,15 @@ class IntakeTests(unittest.TestCase):
             self.assertTrue(list(Path(directory).glob("import-*/profile.json")))
             self.assertEqual(analysis["run_provenance"]["intake_approval"]["reviewer"], "Synthetic reviewer")
             self.assertTrue(list(Path(directory).glob("approved-*/exports/intake_approval.json")))
+            self.assertEqual(analysis["run_provenance"]["intake_lineage"], "prepared_source")
+            self.assertTrue(list(Path(directory).glob("approved-*/audit/audit_manifest.json")))
+            next(button for button in app.button if button.label == "Reopen and audit").click().run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("source audit verified" in item.value for item in app.success))
+            raw = next(Path(directory).glob("approved-*/audit/raw/*"))
+            raw.write_bytes(b"changed")
+            next(button for button in app.button if button.label == "Reopen and audit").click().run()
+            self.assertTrue(any("source audit failed" in item.value for item in app.error))
 
     def test_mapping_archive_accepts_missing_source_and_rejects_unlisted_files(self):
         profile = json.loads((EXAMPLE / "profile.json").read_text(encoding="utf-8"))

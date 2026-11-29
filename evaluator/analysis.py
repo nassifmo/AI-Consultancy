@@ -145,6 +145,7 @@ def _provenance(data, policy, config, claim_extraction=None):
     }
     if data.intake_approval:
         snapshot["intake_approval"] = data.intake_approval
+        snapshot["intake_lineage"] = data.intake_lineage
     if claim_extraction is not None:
         snapshot["claim_extraction"] = claim_extraction
     # Include the findings used for AI-assisted runs in the run identity.

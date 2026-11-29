@@ -327,7 +327,7 @@ def _table(root, table, specification, retained, issues, provenance):
 
 
 def _artifact_bytes(result, retained, profile):
-    files = {"profile.json": _json(profile), "preparation.json": _json({key: value for key, value in result.items() if key != "exports"})}
+    files = {"profile.json": _json(profile)}
     files.update({f"raw/{filename}": content for filename, content in retained.items()})
     for filename, records in result["exports"].items():
         if filename.endswith(".csv"):
@@ -340,6 +340,11 @@ def _artifact_bytes(result, retained, profile):
             files[f"exports/{filename}"] = text.getvalue().encode("utf-8")
         else:
             files[f"exports/{filename}"] = _json(records)
+    # Bind the input digests (source_manifest) to the digests of the normalized exports they produced.
+    export_manifest = {name[len("exports/"):]: {"sha256": sha256(content).hexdigest(), "bytes": len(content)}
+                       for name, content in sorted(files.items()) if name.startswith("exports/")}
+    preparation = {key: value for key, value in result.items() if key != "exports"}
+    files["preparation.json"] = _json({**preparation, "export_manifest": export_manifest})
     return files
 
 

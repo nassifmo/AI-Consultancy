@@ -19,3 +19,6 @@ datagen/handoff/
 .env
 .env.*
 **/.streamlit/secrets.toml
+
+# Local agent worktrees
+/.claude/
