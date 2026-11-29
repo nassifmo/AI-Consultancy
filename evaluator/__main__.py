@@ -19,7 +19,17 @@ def main() -> int:
     parser.add_argument("--analysis-config", type=Path, help="Optional JSON analysis settings.")
     parser.add_argument("--output-dir", type=Path, help="Parent directory for the immutable analysis bundle.")
     parser.add_argument("--ollama-model", metavar="MODEL", help="Use an installed local model to read questions and replies.")
-    parser.add_argument("--max-claim-reads", type=int, help="Limit local interpretation and extraction calls (default: 25).")
+    parser.add_argument("--max-claim-reads", type=int, help="Limit interpretation and extraction calls (default: 25).")
+    hosted = parser.add_argument_group("hosted reply reader (synthetic benchmarks only, billable)")
+    hosted.add_argument("--claim-provider", choices=["openai", "anthropic"],
+                        help="Read questions and replies with a hosted model. Keys come from OPENAI_API_KEY or ANTHROPIC_API_KEY.")
+    hosted.add_argument("--claim-model", help="Hosted model ID (default: gpt-6-luna or claude-haiku-5-5). No substitution.")
+    hosted.add_argument("--allow-billable-claim-reads", action="store_true", help="Required opt-in for hosted reads.")
+    hosted.add_argument("--claim-max-output-tokens", type=int, help="Output token cap per hosted call (default: 1000).")
+    hosted.add_argument("--claim-max-usd", type=str, help="Estimated local spend stop in USD (default: 0.50).")
+    hosted.add_argument("--claim-rate-card", type=Path, help="Reviewed JSON rate card replacing the bundled dated estimates.")
+    hosted.add_argument("--claim-preflight", action="store_true",
+                        help="Validate exports, key and limits and print the planned hosted run without network use.")
     options = parser.parse_args()
     if (options.enquiry is None) == (options.exports is None):
         parser.error("Supply either a normalized enquiry or --exports.")
@@ -29,13 +39,34 @@ def main() -> int:
         parser.error("--analysis-config and --output-dir require --analyze.")
     if options.ollama_model is not None and options.exports is None:
         parser.error("--ollama-model requires --exports.")
-    if options.max_claim_reads is not None and options.ollama_model is None:
-        parser.error("--max-claim-reads requires --ollama-model.")
+    hosted_options = [options.claim_model, options.claim_max_output_tokens, options.claim_max_usd,
+                      options.claim_rate_card]
+    if options.claim_provider is None and (any(value is not None for value in hosted_options)
+                                           or options.allow_billable_claim_reads or options.claim_preflight):
+        parser.error("Hosted reader options require --claim-provider.")
+    if options.claim_provider is not None and options.ollama_model is not None:
+        parser.error("Choose either --ollama-model or --claim-provider.")
+    if options.claim_provider is not None and options.exports is None:
+        parser.error("--claim-provider requires --exports.")
+    if options.max_claim_reads is not None and options.ollama_model is None and options.claim_provider is None:
+        parser.error("--max-claim-reads requires --ollama-model or --claim-provider.")
     try:
         reader = None
         if options.ollama_model is not None:
             limit = 25 if options.max_claim_reads is None else options.max_claim_reads
             reader = OllamaClaimReader(options.ollama_model, max_reads=limit)
+        elif options.claim_provider is not None:
+            from .hosted_readers import hosted_reader_for_exports, load_rate_card, preflight
+
+            settings = {
+                "model": options.claim_model, "allow_billable": options.allow_billable_claim_reads,
+                "max_reads": options.max_claim_reads, "max_output_tokens": options.claim_max_output_tokens,
+                "max_usd": options.claim_max_usd, "rate_card": load_rate_card(options.claim_rate_card),
+            }
+            if options.claim_preflight:
+                print(json.dumps(preflight(options.exports, options.claim_provider, **settings), indent=2))
+                return 0
+            reader = hosted_reader_for_exports(options.exports, options.claim_provider, **settings)
         policy = json.loads(options.policy.read_text(encoding="utf-8-sig"))
         if options.analyze:
             from .analysis import analyze_exports
@@ -53,7 +84,7 @@ def main() -> int:
         else:
             source = sys.stdin.read() if options.enquiry == "-" else Path(options.enquiry).read_text(encoding="utf-8-sig")
             result = grade_enquiry(policy, json.loads(source.lstrip("\ufeff")))
-    except (OSError, ValueError, TypeError, OverflowError) as error:
+    except (OSError, ValueError, TypeError, OverflowError, ArithmeticError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0

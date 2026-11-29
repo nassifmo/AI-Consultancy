@@ -198,7 +198,15 @@ def _readiness(result):
                 for note in approval["limitations"]:
                     st.text(note)
     extraction = provenance.get("claim_extraction")
-    if extraction:
+    if extraction and extraction.get("provider") in {"openai", "anthropic"}:
+        record = extraction.get("run_record") or {}
+        st.write(f"**Reply reader**  Hosted {extraction['provider'].title()} · {extraction['model']}")
+        st.caption(f"Hosted calls {extraction['reads']} of {extraction['max_reads']} allowed. "
+                   f"Estimated evaluator inference spend USD {record.get('estimated_spend_usd', '?')} "
+                   f"(rate card {record.get('rate_card_as_of', '?')}; the provider invoice is authoritative and this "
+                   "is separate from support deployment cost). Failures: "
+                   f"{record.get('failures') or 'none'}. Unread replies stay unknown or need review.")
+    elif extraction:
         st.write(f"**Reply reader**  Local Ollama · {extraction['model']}")
         st.caption(f"Local model calls {extraction['reads']} of {extraction['max_reads']} allowed. "
                    "Each extracted claim is checked against operational records. See Enquiry evidence for review items.")
@@ -790,6 +798,24 @@ def main():
                                         key="shipment_max_claim_reads")
             st.caption("Ollama reads the customer question and sent reply on this computer. The evaluator checks times and claims against the records. "
                        "Start with one scenario. Replies above the call limit need review.")
+        with st.expander("Read sent replies with a hosted model (synthetic demos only)"):
+            use_hosted = st.checkbox("Allow billable hosted reads", key="shipment_hosted_reader",
+                                     help="Sends the synthetic question and reply text to the selected provider.")
+            hosted_provider = st.selectbox("Provider", ["openai", "anthropic"], key="shipment_hosted_provider",
+                                           format_func={"openai": "OpenAI", "anthropic": "Anthropic"}.get)
+            hosted_model = st.text_input("Hosted model ID (blank for the default)", value="",
+                                         key="shipment_hosted_model",
+                                         help="Defaults: gpt-6-luna or claude-haiku-5-5. The ID is used as typed.")
+            hosted_cols = st.columns(3)
+            hosted_reads = hosted_cols[0].number_input("Maximum hosted calls", min_value=1, max_value=500, value=25,
+                                                       step=1, key="shipment_hosted_max_reads")
+            hosted_tokens = hosted_cols[1].number_input("Output tokens per call", min_value=16, max_value=8000,
+                                                        value=1000, step=50, key="shipment_hosted_tokens")
+            hosted_usd = hosted_cols[2].number_input("Estimated spend stop (USD)", min_value=0.01, max_value=100.0,
+                                                     value=0.50, step=0.05, key="shipment_hosted_usd")
+            st.caption("Keys are read from OPENAI_API_KEY or ANTHROPIC_API_KEY on this computer. Hosted reads are "
+                       "limited to the bundled synthetic demonstrations; approved company exports stay local. "
+                       "Each call is checked against the records like a local read. No retries are made.")
         submitted = st.form_submit_button("Run evaluation", type="primary")
     if submitted:
         st.session_state.pop("shipment_analysis", None)
@@ -802,7 +828,19 @@ def main():
             _settings(policy)
             for profile in policy.get("profiles", {}):
                 grade_enquiry(policy, {"enquiry_id": "policy-validation", "profile": profile})
+            if use_reader and use_hosted:
+                raise ValueError("Choose either the local Ollama reader or a hosted reader.")
             reader = OllamaClaimReader(model, max_reads=int(max_reads)) if use_reader else None
+            if use_hosted:
+                if dataset == UPLOAD:
+                    raise ValueError("Hosted reads are limited to the bundled synthetic demonstrations. "
+                                     "Use the local reader for approved company exports.")
+                from evaluator.hosted_readers import hosted_reader_for_exports
+
+                reader = hosted_reader_for_exports(
+                    demos[dataset], hosted_provider, model=hosted_model.strip() or None, allow_billable=True,
+                    max_reads=int(hosted_reads), max_output_tokens=int(hosted_tokens), max_usd=str(hosted_usd),
+                )
             with st.spinner("Checking records and comparing handling policies"):
                 if dataset == UPLOAD:
                     if upload is None:

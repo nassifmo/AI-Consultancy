@@ -112,6 +112,7 @@ def _claim_provenance(reader, latest, checkpoints):
         "model": getattr(reader, "model", None),
         "max_reads": getattr(reader, "max_reads", None),
         "reads": getattr(reader, "reads", None),
+        "run_record": reader.run_record() if callable(getattr(reader, "run_record", None)) else None,
         "findings_sha256": hashlib.sha256(json.dumps(assessments, sort_keys=True, allow_nan=False).encode()).hexdigest(),
     }
 
