@@ -1,5 +1,37 @@
 # Shipment evaluator meeting release verification
 
+## Attribution, financial assessment and decision review, 29 November 2026
+
+Executed on Linux with Python 3.11.18 from `requirements-lock.txt`, after regenerating the
+scenario library, the `release_1` demo and the six bulk datasets (randomized designs now ship
+`experiment_manifest.json` and `allocations.csv`). Adding `safety_confidence` to the analysis
+configuration changes run IDs.
+
+| Check | Observed result |
+| --- | --- |
+| Full suite | **665 tests and 192 subtests passed** (562 before this release), all offline. |
+| End-to-end pipeline | Demo analysis → run bundle → comparison record → finance package → decision → review store: the package binds to the comparison ID, the decision ID is stable, it never authorizes a deployment change, and the time target stays an integer number of seconds. |
+| Comparison records | Demo, tiny, dev, damaged and null-effect pairs are decision grade; confounded (before/after) and staged pairs are descriptive. Safety status is `gap` on all of them because repeated customers make enquiries dependent, so the exact one-sided bound is not reported. |
+| Memory | Peak process memory on the largest extracts was 639–692 MiB with the bootstrap working arrays capped at 64 MiB; the batched bootstrap gives identical numbers. |
+| Dictionary and fixtures | `dictionary_tools check` passed. |
+| Pilot rehearsals | `qa.pilot_readiness` passed. |
+| Clean demo package | The ZIP import reproduced the folder analysis and the bundle hashes verified (after allowing `allocations.csv` and `experiment_manifest.json` in exports ZIPs). |
+| Bulk compatibility | Same contact, eligible-root and input-issue counts and the same design status as the previous release for tiny, dev, damaged, null-effect, confounded and staged. |
+| Scripted replay | 10 of 10 trials recorded, 0 provider calls. |
+| Streamlit (AppTest) | Comparison view shows the validated record; browsing views writes nothing; Recalculate scenario writes one finance package; Assess decision writes nothing; filtering gates writes nothing; Save, then an attribution approval with an evidence reference, moves the review state from draft to approved; the AI assistance button stays disabled until opted in. |
+| Browser journey | Chromium against a local Streamlit server: run the demo, Comparison, Recalculate scenario, Assess decision (collect evidence), Save for review (draft); no exceptions or page errors. |
+
+**Demo outcome (human baseline vs agent v1).** Decision grade; verified-resolution difference
++8.2 points (95% customer-cluster bootstrap interval 1.9 to 14.6 points). Handling cost is
+modeled, downstream cost is not assessed, and the financial effect is therefore unsupported. With
+synthetic limits and no approved safety confidence, the suggested action is to collect evidence;
+the open gates are service requirements, safety in both arms, finance review, downside and
+economic direction.
+
+**Pending.** Live hosted decision assistance (needs an authorized key and billable approval),
+a company-reviewed finance package with reconciled downstream records, and real reviewer
+sign-off on company data.
+
 ## Intake, verification, KPI and hosted-provider release, 29 November 2026
 
 Executed on Linux with Python 3.11.18 from `requirements-lock.txt`, after
