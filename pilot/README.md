@@ -23,12 +23,46 @@ exercises the same workflow using shipment case S32.
    evaluation** publishes one reviewed copy and selects it for **Run evaluation**.
    A study period, evidence cutoff and identifiable enquiry are required.
 
-An approved bundle preserves the exact export files and a review record
-`exports/intake_approval.json`. That record includes the approval ID, time,
-reviewer, mapping revision when applicable, decisions, evidence limitations,
-and file fingerprints. The evaluator verifies the fingerprints before use and
-includes the review in its run provenance. Use a new approval after changing the
-data. The local review records the reviewer's attestation.
+Before approval, **Evidence for each measurement** (also in `inspect-exports` JSON
+under `measurements`) shows, for response speed, answer accuracy and relevance, case
+handling, human work, assigned comparison, costs and company QA: the population and
+its basis, usable and unknown records, coverage, affected record IDs and the reasons.
+Each record counts once per measurement. Coverage is blank when the population is
+empty, and a breakdown by valid recorded assignment is shown where allocation exists.
+These are preliminary checks; a measurement with usable evidence stays usable when
+another lacks it.
+
+### Approval records and source audit
+
+Approvals are written as **version 2** records in `exports/intake_approval.json`. The
+record holds the reviewer, note, decisions, limitations, the SHA-256 fingerprint and size
+of every export file, and a **lineage**:
+
+| Lineage | Meaning |
+| --- | --- |
+| `prepared_source` | Mapped from company files. The approval binds an audit manifest of the exact source files, mapping profile and preparation record. The preparation record binds the source digests to the normalized export digests. |
+| `normalized_extract` | A standardized extract was supplied directly. The normalized extract is the source of record. |
+| `legacy_unverified` | A version 1 approval. Export fingerprints are still checked; raw source lineage is unverified. |
+
+For prepared sources the approved bundle is `approved-<id>/exports/` plus a sibling
+`approved-<id>/audit/` holding `raw/`, `profile.json`, `preparation.json` and
+`audit_manifest.json`, with relative paths, so the whole bundle can be moved. Approval
+re-checks the reviewed fingerprints of the exports, sources, profile and preparation and
+refuses if any changed since the preview; the bundle is published atomically.
+
+Reopen an approval with **Reopen and audit** in Streamlit or:
+
+```powershell
+.venv/Scripts/python.exe -m pilot audit --source <approved-exports>
+```
+
+A changed approved export fails in every mode. The source audit reports `verified`,
+`failed` (an audit file changed, is missing or was added; the command exits 1),
+`unavailable` (an exports-only copy of a prepared approval), `not_applicable`
+(normalized extract) or `legacy_unverified`. After a failure, restore the reviewed file
+or approve a new revision before marking another run source-verified. The evaluator
+reads only `exports/`; raw files and mappings stay out of run bundles, downloads and Git.
+Run provenance records `intake_lineage` alongside the approval.
 
 The command line can review and approve exports from a prepared bundle or from
 an existing standardized extract:
@@ -96,6 +130,36 @@ The profile has `schema_version` of `1.0`, a `profile_id` and `profile_version`,
 Supply one mapping per canonical table. The available tables are the names in `evaluator/exports.py`. Each table identifies a direct filename and `csv`, `json`, or `jsonl` format. JSON may specify a `records_path` such as `data.records`. Column paths may identify a direct field or a nested path such as `ticket.account.id`. A direct key takes precedence over interpreting dots as nesting.
 
 Mappings support `string`, `datetime`, `integer`, `number`, `boolean`, `list`, and `object_list`. An `object_list` may have `items` mappings to convert each nested record, as in the agent-tool trace example. A `values` object explicitly maps enums or source booleans. Unknown mappings, invalid types and ambiguous local times are reported. A missing field remains unavailable. JSON and JSONL bodies must contain records. Structured content remains data and is never evaluated as instructions or code.
+
+### Normalization shared by intake, preview and the evaluator
+
+- **Container lists** may arrive as a JSON array, a historical JSON-array string or a
+  semicolon-separated string. One parser handles all three, writes canonical
+  semicolon-separated IDs to mapped CSV, keeps valid members and reports invalid ones
+  (`invalid_container_member`). An incomplete list never supports the single-container
+  inference, and every container lookup still checks shipment ownership.
+- **Coverage declarations** in `source_completeness` may be keyed by table name or export
+  filename. Identical declarations agree. Conflicting values make that source unknown and
+  appear in the review register; invalid values and unrecognized keys cannot establish
+  completeness. Synthetic benchmarks without declarations keep their historical fallback.
+- **CSV files** use one bounded reader for mapping, preview and loading: 100 MiB per file,
+  250,000 records, quoted multiline fields of any size within the file limit. Rows with the
+  wrong number of fields stay visible in the issue register; broken quoting or exceeded
+  limits quarantine the file because row boundaries are no longer reliable.
+
+### Company invoices
+
+`ai_invoice.csv` accepts monthly aggregates (one row per period, charge and currency) or
+company line items identified by `billing_account_id`, `invoice_id` and `invoice_line_id`.
+Exact copies of a line count once; distinct lines are kept even when their amounts match;
+conflicting versions of one line leave that billing group unverified. Each line must
+reconcile units × rate to its amount. Company costs (`dataset_origin: company`) and any
+line-item invoice need a reviewed `ai_invoice_reconciliation.csv` with `period`,
+`line_item`, `currency`, `expected_amount`, `approved_by` and `source_ref`; the group's
+decimal total must match the approved control total to the cent. A reconciled
+single-rate group feeds the cost ledger. Groups with several rates, credits or currencies
+keep a documented subtotal with their line IDs and are never treated as a complete cost.
+The ledger output lists `invoice_groups` with their grain, status and reasons.
 
 An optional `objects.cost_parameters` entry with a direct JSON `file` supplies the finance configuration object. Its field interpretation remains the cost ledger's responsibility. Missing finance files allow service evidence to be inspected. Missing allocation records and active-work measurements do not acquire inferred replacements.
 

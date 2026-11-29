@@ -28,11 +28,44 @@ The model also extracts quoted shipment status and completed action claims. The 
 
 The reader is opt-in and uses the local Ollama service. Duplicate question and reply pairs reuse their interpretation within a run. Identical replies also reuse their shipment and action extraction. Both tasks share the model-call budget, which defaults to 25 calls and can be set up to 500. Unclear or unavailable model results leave unsupported findings unknown. Use a reviewed set of replies to measure missed, misread and unsupported claims before relying on the results for a pilot. Saved analysis runs record the model and the findings used. A new local inference may produce different findings. [Ollama structured output documentation](https://docs.ollama.com/capabilities/structured-outputs)
 
-## Hosted evaluator candidates
+## Read sent replies with a hosted model (synthetic benchmarks only)
 
-The planned hosted comparison starts with GPT-6 Luna, Claude Haiku 5.5, and Gemini 3.8 Flash. Review the same shipment exchanges for missed critical errors, quotes that support each classification, appropriate deferral, and billed tokens. Dialpad's contact-center results inform the shortlist. Shipment-specific performance will come from reviewed project cases. [Contact-center comparison](https://arxiv.org/html/2611.22949v1)
+The same reader interface can call OpenAI or Anthropic instead of Ollama. Every provider passes
+through the same local checks: schema validation, exact quotes from the original question and reply,
+and the evaluator's own verification of each claim against the records. Rules-only remains the default.
 
-The evaluator currently uses Ollama for language interpretation. The hosted connection is a separate development step from the [shipment-agent replay](docs/REPLAY_QUICKSTART.md). Eligible subscriptions can fund calls through a linked API account, and the hosted evaluator will use the account's API key. Verify which provider the company approves before sending pilot transcripts. [OpenAI API credit eligibility](https://developers.openai.com/api/docs/guides/chatgpt-api-credits) · [Claude API credit eligibility](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers)
+```powershell
+$env:OPENAI_API_KEY = "<your key>"   # or ANTHROPIC_API_KEY with --claim-provider anthropic
+.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/scenarios/S28/exports --claim-provider openai --allow-billable-claim-reads --claim-preflight
+.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/scenarios/S28/exports --claim-provider openai --allow-billable-claim-reads --max-claim-reads 5
+```
+
+- **Requests.** OpenAI uses the Responses API with strict structured output (`text.format`) and
+  `store: false`; Anthropic uses the Messages API with `output_config.format`. The reader sends only
+  the synthetic question and reply text and has no tools. Fixed official endpoints, finite timeouts
+  and no automatic retries.
+- **Limits.** `--claim-model` (initial candidates `gpt-6-luna` and `claude-haiku-5-5`, no silent
+  substitution), `--max-claim-reads` (default 25, a hard cap on attempted requests),
+  `--claim-max-output-tokens` (default 1,000 per call) and `--claim-max-usd` (default $0.50
+  estimated local spend stop, from a dated rate card; `--claim-rate-card` supplies rates for another
+  model). One cache and budget per run is shared by reply extraction, ETA interpretation and
+  checkpoint re-evaluation. `--claim-preflight` validates exports, opt-in, key and limits without
+  network use. The same controls appear in Streamlit under **Read sent replies with a hosted model**.
+- **Eligibility.** Hosted reads are refused before any network use unless the exports are a standalone
+  synthetic benchmark: company or unconfirmed origin, approved intakes and prepared company mappings
+  stay local whatever their label says.
+- **Failures.** Missing key, model unavailable, refusal, truncation, malformed schema, unsupported
+  quote, timeout, rate limit, transport error, exhausted budget and unaccounted usage are reported
+  separately; the affected evidence stays unknown or needs review.
+- **Records.** The run records provider, model, prompt and schema version, read counts, usage
+  (including provider cache and reasoning tokens where reported), estimated spend and sanitized
+  failures. Unknown usage is recorded as unknown, never as zero. Keys, raw provider payloads and
+  reference answers are never logged or exported. Evaluator inference cost is reported separately
+  from the cost of the support deployment being evaluated.
+
+The live smoke test needs an authorized key and explicit billable opt-in; see the test report for
+its status. Before sending pilot transcripts to any provider, confirm which provider the company
+approves; the current release does not allow it.
 
 ## Timing score configuration
 
