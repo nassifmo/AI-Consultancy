@@ -1,5 +1,72 @@
 # Shipment evaluator meeting release verification
 
+## Intake, verification, KPI and hosted-provider release, 29 November 2026
+
+Executed on Linux with Python 3.11.18 from `requirements-lock.txt`, after
+`python -m datagen.scenario_library --write` and building the `release_1` demo. Policy
+`0.9.0-proposed` (unchanged version; `verification.reference_patterns` added, empty by default).
+
+| Check | Observed result |
+| --- | --- |
+| Baseline before changes | 387 tests and 135 subtests passed (commit `3fc8e89`). |
+| Full suite after changes | **562 tests and 192 subtests passed**, all offline. |
+| Dictionary and fixtures | `dictionary_tools check` passed. 56 scenarios, 61 expected enquiry results. |
+| Pilot rehearsals | All four synthetic intake rehearsals passed with no mismatches; approval records matched run provenance. |
+| Clean demo package | The ZIP import reproduced the folder analysis and the run bundle hashes verified. |
+| Bulk compatibility | Tiny, dev, damaged, null-effect, confounded and staged produced the same contact, eligible-root and input-issue counts as the previous release (49/32/0, 9,154/6,960/2, 9,154/6,960/11, 9,255/6,960/1, 9,767/7,316/1, 9,228/6,960/1) and the same design status. |
+| Scripted replay | 10 of 10 trials recorded, 0 provider calls. |
+| Browser journey | Chromium against a local Streamlit server: clean demo evaluation, all six result tabs including **Operations and QA**, and the intake approval view with **Evidence for each measurement**; no exceptions. Streamlit tests additionally cover approve, reopen and audit (verified, then failed after a raw-file change) and evaluation on the approved files. |
+
+**Intake.** Tests cover container lists as mapped arrays, JSON-array strings and semicolon
+strings, invalid members and the wrong owner; completeness aliases and conflicts; a
+140,000-character multiline reply between short rows through mapping, preview and loading;
+two distinct $100 invoice lines totalling $200, duplicate copies of one line counted once,
+conflicting versions and unreconciled groups; 20 blank replies out of 100 reported for
+accuracy while timing stays at 100% coverage; stale previews and changes to raw files,
+profile, preparation, exports and reviewer records; full-bundle relocation; legacy,
+normalized-only and detached approvals; the `pilot audit` CLI; and evaluator file access
+limited to `exports/`.
+
+**Verification and KPIs.** Tests cover full and cropped quotes with correct and wrong
+actors, passive wording, several actors, negation, promises, wrong and ambiguous case IDs,
+complete and partial routing, the S28 unknown booking and pickup timestamp, a reader stub
+labelling a courtesy as an action or status, a false intermediate routing claim before a
+correct final reply, S33 courtesy follow-up, S2 missed follow-up after deletion, the exact
+deadline, still due and incomplete logs; the S28 wrong-intent continuation, valid nested
+repeat, new request, ambiguous link and later human correction; an unassigned resolved
+enquiry shown descriptively but never compared; 6 correct, 2 incorrect and 2 unknown giving
+75% assessable accuracy, 60% verified accuracy and 60%-80% bounds; timestamp ties, missing
+and late replies, percentiles, S30's cutoff failure, missing work and zero denominators; and
+company QA agreement, disagreement, duplicates, missing IDs, unmatched versions and sampled
+coverage. One intentional change: S3 now reports a **missed** escalation deadline where it
+previously reported unknown; its outcome is unchanged.
+
+**Provider tests.** Both hosted readers and the Anthropic replay adapter were tested with
+mocked transports only (success, refusal, malformed output, unsupported quote, timeout, rate
+limit, missing credentials, metering, exhausted budget, company input rejected before network;
+replay with several tool calls, wrong IDs, invalid arguments and cap exhaustion). The request
+shapes follow the providers' published structured-output and tool-use documentation as
+found through search; the full pages could not be fetched in this environment.
+
+| Live test | Status |
+| --- | --- |
+| OpenAI reader (`gpt-6-luna`) | Pending: no key or billable authorization in this environment. Preflight verified. |
+| Anthropic reader (`claude-haiku-5-5`) | Pending, same reason. |
+| Paired replay R01/R02, OpenAI and Anthropic | Pending, same reason. Preflight: 4 trials, at most 16 calls, worst case $0.0256. |
+
+Commands for an authorized run:
+
+```powershell
+.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/scenarios/S28/exports --claim-provider openai --allow-billable-claim-reads --max-claim-reads 5
+.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/scenarios/S28/exports --claim-provider anthropic --allow-billable-claim-reads --max-claim-reads 5
+.venv/Scripts/python.exe -m replay --live --model-spec openai:gpt-6-luna --model-spec anthropic:claude-haiku-5-5 --case-id R01 --case-id R02 --output runs/replay-paired-smoke-01
+```
+
+Confirm model availability on the account and the dated rate cards before relying on the
+spend estimates. Carrier field meanings, QA rubric equivalence, actor mappings, timer
+behaviour, service targets, comparison design and financial evidence still need validation
+with the partner.
+
 ## Reviewed intake and tracking availability
 
 The combined repository suite passed **387 tests and 135 subtests**.

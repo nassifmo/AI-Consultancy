@@ -67,6 +67,60 @@ The live smoke test needs an authorized key and explicit billable opt-in; see th
 its status. Before sending pilot transcripts to any provider, confirm which provider the company
 approves; the current release does not allow it.
 
+## What was said, whose action it was and when it happened
+
+- **Quotes are grounded in the sent reply.** Every quote a reader returns must locate one unique clause in
+  the original sent text. The whole clause is checked (subject, action, negation, promise versus completion,
+  event type, milestone and location). A courtesy such as "Thank you for your message" never earns a status
+  or action. Unsupported wording, ambiguous clause boundaries and repeated quotes go to review. A pickup or
+  appointment time is not a vessel ETA even when the timestamps match.
+- **References in the text decide the shipment.** Labelled booking and bill-of-lading numbers are recognized
+  even when they are absent from the data (`verification.reference_patterns` in the policy adds carrier
+  formats). Another shipment's reference contradicts the claim; an unknown one needs review. Structured reply
+  fields and agent logs cannot override the reference in the sent text.
+- **Action occurrence and actor are separate.** "I opened case CAS-V1" is checked for whether the case was
+  opened and, separately, whether the sender opened it (`occurrence`, `actor_claim`, `actor_attribution`).
+  Passive wording can verify occurrence without crediting anyone. A confirmed unique creator can disprove a
+  first-person claim; partial history leaves it unknown. The graded `sent_action_claim` carries
+  `actor_confirmed`.
+- **Every reply is examined.** `verification.replies` lists each sent answer, correction and case update by
+  `response_id`, with speaker, scope, references, criteria and review state. A later fix marks the final
+  resolution and keeps the earlier error. `any_reply_critical_ai_failure` reports a critical AI failure on any
+  reply, separately from the initial-failure flag. `verification.reply_coverage` shows when a reader budget
+  left replies unexamined; identical model reads are cached within a run.
+- **Deadlines have explicit states.** `verification.deadlines` classifies the escalation and follow-up
+  deadlines as on time, late, missed, pending, unknown or not applicable from the trigger or case-opening time
+  under the versioned policy. A reply at the exact deadline is on time. Absence after the deadline in complete
+  logs is missed; before it, pending; with insufficient coverage, unknown. A courtesy or generic
+  acknowledgement does not satisfy follow-up.
+
+## Measures, populations and company QA
+
+Every group measure in JSON, CSV, HTML and Streamlit uses one definition: key, label, population, basis,
+numerator, denominator, assessable and unknown counts, coverage, missing-evidence bounds (kept separate from
+sampling intervals), the window, and source-linked episode IDs split into numerator and denominator-only
+records. An empty denominator gives null with a reason.
+
+- **Assigned comparison** keeps the original recorded policy, in-scope roots in the study period and full
+  follow-up through the checkpoint (seven days by default), with separate exclusion counts.
+- **Descriptive operations** (`operational_metrics`, Streamlit **Operations and QA**) covers confirmed
+  in-scope roots including unassigned ones, at the data cutoff. It never feeds the causal comparison, upgrade
+  valuation or recommendation.
+- **Continuations and repeat contacts** follow the validated chain and must pursue the same unresolved need on
+  the same shipment and milestone; a new question or a newly published estimate does not qualify on identity
+  alone.
+- **Measures** include factual accuracy and relevance separately, first-answer success over assessable replies
+  and over all eligible roots (legacy keys and the existing Upgrade priority are kept and labelled), case
+  opening, routing, actor confirmation and each deadline, critical AI failure on any reply, human recovery after
+  a critical initial failure, verified human corrections of other errors, time to first delivered, first
+  substantive and first verified useful answer (median and 90th percentile, linear quantiles; an optional
+  first-reply target, unset by default), resolution time, and human work and cost.
+- **Company QA** (`company_qa.csv` plus an approved `company_qa_mapping` in the export metadata) is the reference
+  for its own rubric. Rows pair with the evaluator's verdict only for the same reply (by response ID), criterion,
+  rubric and time basis; agreement, both kinds of disagreement, unknown, unmatched, incompatible and conflicting
+  rows are counted, with sample coverage. Reviewer identities and comments are never copied or sent to a model.
+  Without QA labels the evaluation runs normally.
+
 ## Timing score configuration
 
 ### Verify the sent ETA before scoring

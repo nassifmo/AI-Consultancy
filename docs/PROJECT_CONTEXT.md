@@ -98,3 +98,12 @@ and the [pilot validation plan](../pilot_prospect/INTAKE_AND_VALIDATION.md).
 
 Bahaa requested that completed repository edits be checked and pushed to the
 existing default branch as part of the same task.
+
+## Intake, verification and provider release (29 November 2026)
+
+Implemented Bahaa's implementation handoff: reliable and auditable intake (version 2
+approvals with a source audit), clause-grounded reply verification with actor and deadline
+states, interpretable KPI definitions with a descriptive operations view and company QA
+comparison, and opt-in OpenAI/Anthropic readers and replay. Live provider tests remain
+pending until an authorized key and billable approval exist. See `TEST_REPORT.md`.
+

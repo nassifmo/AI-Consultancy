@@ -24,6 +24,19 @@ Choose **Three handling policies · clean demo**, leave follow-up at **7 days**,
 
 To try AI-assisted reading of the actual sent reply, start Ollama, choose **S28 · Vessel status and ETA**, and enable **Read sent replies with local AI**. The **Enquiry evidence** tab shows which claims the tracking or case records support. See [reply reader setup and limits](EVALUATOR_GRADING.md#read-sent-replies-with-local-ai).
 
+### What changed in the 29 November release
+
+- **Intake:** shared normalization of container lists, coverage declarations, long CSV transcripts and company
+  invoice lines; per-measurement evidence before approval; version 2 approvals bound to the exact source files
+  with a reopen/audit step (`python -m pilot audit --source <approved-exports>`). See the [intake guide](pilot/README.md).
+- **Verification:** quotes grounded in one clause of the sent reply, references read from the text, action
+  occurrence separated from actor, findings for every reply and explicit deadline states.
+- **Measures:** one definition for every KPI with population, numerator, denominator, coverage and bounds; a
+  descriptive operations view; intent-aware continuations and repeats; company QA comparison. See the
+  [grading guide](EVALUATOR_GRADING.md#measures-populations-and-company-qa).
+- **Providers:** opt-in OpenAI and Anthropic reply readers for synthetic benchmarks and an Anthropic adapter
+  for agent replay. Live runs need an authorized key. See the [test report](TEST_REPORT.md).
+
 ### Prepare for a company pilot
 
 Start with the [client one-pager](pilot_prospect/PILOT_ONE_PAGER.html), the [five-minute pilot demo](pilot_prospect/FIVE_MINUTE_DEMO.md) and the [sample decision brief](pilot_prospect/DEMO_DECISION.html). Use the [intake and validation plan](pilot_prospect/INTAKE_AND_VALIDATION.md) and [independent review sheet](pilot_prospect/INDEPENDENT_REVIEW_SHEET.md) to scope a first authorized sample. The [synthetic pilot rehearsal](qa/pilot_readiness.md) reproduces the full preparation and analysis path on complete and damaged inputs.
