@@ -96,9 +96,53 @@ def _meter(run):
     }
 
 
-def _invoice_lines(data, issues):
-    """Read a single rate and amount per monthly billing category and currency."""
-    lines = defaultdict(list)
+def _signed_decimal(value):
+    """Like _decimal but keeps credits (negative amounts) so they can be documented."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number.is_finite() and abs(number) <= Decimal("1e18") else None
+
+
+def invoice_grain(row):
+    return "line_items" if row.get("invoice_line_id") not in (None, "") else "monthly_aggregate"
+
+
+def _reconciliation_controls(data, issues):
+    controls, conflicted = {}, set()
+    for row in data.conflicts.get("ai_invoice_reconciliation", ()):
+        conflicted.add((row.get("period"), row.get("line_item"), row.get("currency")))
+    for row in data.tables.get("ai_invoice_reconciliation", ()):
+        key = (_period(row.get("period")), row.get("line_item"), _currency(row.get("currency")))
+        expected = _signed_decimal(row.get("expected_amount"))
+        approver = (row.get("approved_by") or "").strip()
+        ref = (row.get("source_ref") or "").strip()
+        if None in key or expected is None or not approver or not ref:
+            issues.append({"code": "invalid_invoice_reconciliation", "period": row.get("period"),
+                           "line_item": row.get("line_item"), "currency": row.get("currency")})
+            continue
+        controls[key] = {"expected_amount": expected, "approved_by": approver, "source_ref": ref}
+    return controls, conflicted
+
+
+def _invoice_lines(data, issues, groups_out=None):
+    """Read billed amounts per monthly category and currency.
+
+    Synthetic benchmarks supply one monthly aggregate per category. Company invoices may supply
+    identified line items (billing_account_id, invoice_id, invoice_line_id). Each line must
+    reconcile units x rate to its amount; the group must reconcile to an approved finance
+    control total (ai_invoice_reconciliation.csv) before company costs count as complete.
+    A single-rate, reconciled group feeds the ledger. Groups with several rates, credits or
+    unresolved identities keep a documented subtotal with their source IDs and never fall
+    back to an estimate labelled as complete.
+    """
+    groups_out = groups_out if groups_out is not None else []
+    company = data.metadata.get("dataset_origin") == "company"
+    controls, control_conflicts = _reconciliation_controls(data, issues)
+    rows_by_key = defaultdict(list)
     blocked = set()
     for row in data.tables.get("ai_invoice", ()):
         period, item, currency = _period(row.get("period")), row.get("line_item"), _currency(row.get("currency"))
@@ -109,31 +153,84 @@ def _invoice_lines(data, issues):
             if period is not None and item in INVOICE_ITEMS:
                 blocked.add((period, item))
             continue
-        key = (period, item, currency)
-        values = tuple(_decimal(row.get(field)) for field in ("quantity", "unit_price", "amount"))
-        if values not in lines[key]:
-            lines[key].append(values)
+        if row not in rows_by_key[period, item, currency]:  # exact copies count once
+            rows_by_key[period, item, currency].append(row)
 
+    conflicted_groups = set()
     for row in data.conflicts.get("ai_invoice", ()):
         blocked.add((row.get("period"), row.get("line_item")))
+        conflicted_groups.add((row.get("period"), row.get("line_item"), row.get("currency")))
         issues.append({"code": "conflicting_invoice_row", "period": row.get("period"),
                        "line_item": row.get("line_item"), "currency": row.get("currency"),
-                       "amount": _number(_decimal(row.get("amount")))})
+                       "amount": _number(_decimal(row.get("amount"))),
+                       "invoice_line": "|".join(str(row.get(k) or "") for k in
+                                                ("billing_account_id", "invoice_id", "invoice_line_id")) or None})
 
     parsed = {}
-    for (period, item, currency), values in sorted(lines.items()):
+    for (period, item, currency), rows in sorted(rows_by_key.items()):
         key = (period, item)
+        grains = {invoice_grain(row) for row in rows}
+        grain = grains.pop() if len(grains) == 1 else "mixed"
+        line_ids = sorted("|".join(str(row.get(k)) for k in ("billing_account_id", "invoice_id", "invoice_line_id"))
+                          for row in rows if invoice_grain(row) == "line_items")
         source = _ref("ai_invoice.csv", f"{period}/{item}/{currency}")
-        if len(values) != 1 or None in values[0] or key in blocked or key in parsed:
+        group = {"period": period, "line_item": item, "currency": currency, "grain": grain,
+                 "line_ids": line_ids, "source": source, "status": None, "subtotal": None,
+                 "reconciliation": None, "reasons": []}
+        groups_out.append(group)
+        values = []
+        for row in rows:
+            quantity, rate, amount = (_signed_decimal(row.get(f)) for f in ("quantity", "unit_price", "amount"))
+            if None in (quantity, rate, amount) or abs(quantity * rate - amount) > CENT:
+                group["reasons"].append("line_amount_does_not_match_units")
+            values.append((quantity, rate, amount))
+        known_amounts = [amount for _, _, amount in values if amount is not None]
+        subtotal = sum(known_amounts, ZERO) if len(known_amounts) == len(values) else None
+        group["subtotal"] = _number(subtotal)
+        rates = {rate for _, rate, _ in values}
+        if grain == "mixed":
+            group["reasons"].append("mixed_line_and_aggregate_rows")
+        if grain == "monthly_aggregate" and len(values) != 1:
+            group["reasons"].append("conflicting_or_invalid_invoice")
+        if any(amount is not None and amount < ZERO for _, _, amount in values):
+            group["reasons"].append("credit_line")
+        if len(rates) > 1:
+            group["reasons"].append("multiple_rates")
+        if (period, item, currency) in conflicted_groups:
+            group["reasons"].append("conflicting_line_versions")
+        if key in parsed or any(g is not group and g["period"] == period and g["line_item"] == item
+                                for g in groups_out[:-1]):
+            group["reasons"].append("multiple_currencies")
+        control = controls.get((period, item, currency))
+        if (period, item, currency) in control_conflicts:
+            group["reasons"].append("conflicting_reconciliation")
+        elif control is not None:
+            group["reconciliation"] = {"expected_amount": _number(control["expected_amount"]),
+                                       "approved_by": control["approved_by"], "source_ref": control["source_ref"]}
+            if subtotal is None or abs(subtotal - control["expected_amount"]) > CENT:
+                group["reasons"].append("reconciliation_mismatch")
+        elif company or grain != "monthly_aggregate":
+            # Company costs, and any identified invoice lines, count as a complete total only
+            # against an approved finance control total for the period, category and currency.
+            group["reasons"].append("finance_reconciliation_missing")
+
+        if group["reasons"]:
             blocked.add(key)
-            issues.append({"code": "conflicting_or_invalid_invoice", "source": source})
+            documentable = subtotal is not None and set(group["reasons"]) <= {
+                "multiple_rates", "credit_line", "finance_reconciliation_missing", "multiple_currencies"}
+            group["status"] = "documented_subtotal" if documentable else "unverified"
+            code = ("invoice_amount_does_not_match_units"
+                    if "line_amount_does_not_match_units" in group["reasons"] and grain == "monthly_aggregate"
+                    else "conflicting_or_invalid_invoice"
+                    if group["reasons"] == ["conflicting_or_invalid_invoice"] else "unverified_invoice_group")
+            issues.append({"code": code, "source": source, "reasons": list(group["reasons"]),
+                           "subtotal": group["subtotal"]})
+            parsed.pop(key, None)
             continue
-        quantity, rate, amount = values[0]
-        if abs(quantity * rate - amount) > CENT:
-            blocked.add(key)
-            issues.append({"code": "invoice_amount_does_not_match_units", "source": source})
-            continue
-        parsed[key] = {"quantity": quantity, "rate": rate, "amount": amount, "source": source, "currency": currency}
+        quantity = sum((q for q, _, _ in values), ZERO)
+        group["status"] = "reconciled" if control is not None else "single_rate"
+        parsed[key] = {"quantity": quantity, "rate": rates.pop(), "amount": subtotal, "source": source,
+                       "currency": currency, "line_ids": line_ids}
     return {key: line for key, line in parsed.items() if key not in blocked}, blocked
 
 
@@ -148,7 +245,8 @@ class _CostLedger:
         self.labor_currency = _currency(self.params.get("currency"))
         self.labor_rate = _rate(self.params, "labor_rate_per_hour")
         self.valid_from = _day(self.params.get("valid_from"))
-        self.rates, self.blocked_invoice_keys = _invoice_lines(data, self.issues)
+        self.invoice_groups = []
+        self.rates, self.blocked_invoice_keys = _invoice_lines(data, self.issues, self.invoice_groups)
         self.unrecognized_bill_periods = {
             _period(issue.get("period")) for issue in self.issues
             if issue["code"] == "unsupported_invoice_row"
@@ -482,6 +580,8 @@ class _CostLedger:
             "entries": self.entries,
             "per_episode": per_episode,
             "reconciliation": self.reconciliation,
+            "invoice_groups": self.invoice_groups,
+            "invoice_grain": sorted({group["grain"] for group in self.invoice_groups}),
             "issues": self.issues,
             "staffing": self.data.tables.get("staffing", []),
             "realized_cash_savings": None,

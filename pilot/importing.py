@@ -11,13 +11,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from evaluator.exports import ANALYSIS_KEYS, ANALYSIS_TABLES, TABLES, finite_json_float
+from evaluator.exports import ANALYSIS_TABLES, TABLES, finite_json_float, record_identity
+from evaluator.sources import MAX_FILE_BYTES, MAX_ROWS, MAX_TOTAL_BYTES, parse_container_refs, read_csv_records
 
 
 SCHEMA_VERSION = "1.0"
-MAX_FILE_BYTES = 100 * 1024 * 1024
-MAX_TOTAL_BYTES = 300 * 1024 * 1024
-MAX_ROWS = 250_000
 TABLE_DEFINITIONS = TABLES | ANALYSIS_TABLES
 FORMATS = {"csv", "json", "jsonl"}
 TYPES = {"string", "datetime", "integer", "number", "boolean", "list", "object_list"}
@@ -244,16 +242,10 @@ def _source_rows(content, specification):
     text = content.decode("utf-8-sig")
     kind = specification["format"]
     if kind == "csv":
-        reader = csv.DictReader(StringIO(text, newline=""), strict=True)
-        header = reader.fieldnames or []
-        if not header or not all(header) or len(set(header)) != len(header):
-            raise ValueError("CSV needs unique, nonempty column names.")
-        rows = []
-        for record in reader:
-            if len(rows) == MAX_ROWS:
-                raise ValueError("The source table exceeds the 250,000 record preparation limit.")
-            rows.append(record)
-        return rows
+        read = read_csv_records(text, max_rows=MAX_ROWS)
+        if not read.ok:
+            raise ValueError(read.quarantined)
+        return read.rows
     if kind == "jsonl":
         rows = []
         for line in text.split("\n"):
@@ -302,11 +294,18 @@ def _table(root, table, specification, retained, issues, provenance):
         row = _mapped_row(record, specification["columns"], issues, current)
         for field in required:
             row.setdefault(field, None)
+        if table == "shipments" and row.get("container_refs") not in (None, ""):
+            # One canonical encoding for every consumer; invalid members are reported here and
+            # the original evidence stays in the retained raw file and row provenance.
+            refs = parse_container_refs(row["container_refs"])
+            if refs.invalid:
+                issues.append({**current, "field": "container_refs", "code": "invalid_container_member",
+                               "detail": f"{len(refs.invalid)} unreadable member(s); {len(refs.valid)} valid kept."})
+            row["container_refs"] = refs.canonical() if filename.endswith(".csv") else list(refs.valid)
         if filename.endswith(".csv"):
             row = {key: "" if value is None else json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict))
                    else str(value).lower() if isinstance(value, bool) else str(value) for key, value in row.items()}
-        identity_fields = ANALYSIS_KEYS.get(table, (required[0],))
-        identity = "|".join(str(row.get(key) or "") for key in identity_fields)
+        identity = record_identity(table, row) or ""
         signature = _json(row)
         if identity in identifiers:
             if signature in identifiers[identity]:
@@ -422,7 +421,8 @@ def import_source(source_path, profile, output_dir=None):
     # Carry diagnostic locations, without the original field values. Rejected
     # rows cannot otherwise be listed after the mapped exports are loaded.
     preparation_kinds = {"source_unavailable", "malformed_source_row", "missing_source_field",
-                         "conversion_failed", "unmapped_required_field", "missing_required_value"}
+                         "conversion_failed", "unmapped_required_field", "missing_required_value",
+                         "invalid_container_member"}
     by_table = {}
     for problem in issues:
         if problem["table"] in summaries and problem["code"] in preparation_kinds:

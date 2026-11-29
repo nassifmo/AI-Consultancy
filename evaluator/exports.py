@@ -4,11 +4,12 @@ import csv
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import hashlib
-import io
 import json
 from math import isfinite
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .sources import MAX_FILE_BYTES, MAX_ROWS, Completeness, normalize_completeness, read_csv_records
 
 
 # The first column is the stable record ID used for deduplication.
@@ -28,11 +29,30 @@ TABLES = {
 }
 ANALYSIS_TABLES = {
     "ai_invoice": ("ai_invoice.csv", ("period", "line_item", "quantity", "unit_price", "amount", "currency")),
+    "ai_invoice_reconciliation": (
+        "ai_invoice_reconciliation.csv",
+        ("period", "line_item", "currency", "expected_amount", "approved_by", "source_ref"),
+    ),
     "rollout_log": ("rollout_log.csv", ("date", "agent_version", "arm_assignment_rule")),
     "staffing": ("staffing.csv", ("month", "support_headcount")),
 }
 ANALYSIS_KEYS = {"ai_invoice": ("period", "line_item", "currency"),
+                 "ai_invoice_reconciliation": ("period", "line_item", "currency"),
                  "rollout_log": ("date", "agent_version", "region")}
+# Company invoices identify each billed line; monthly aggregates use ANALYSIS_KEYS.
+INVOICE_LINE_KEYS = ("billing_account_id", "invoice_id", "invoice_line_id")
+
+
+def record_identity(table: str, row: dict) -> str | None:
+    """The stable identity used for deduplication and conflict detection, shared with intake."""
+    if table == "ai_invoice" and any(row.get(key) not in (None, "") for key in INVOICE_LINE_KEYS):
+        if all(isinstance(row.get(key), str) and row[key].strip() for key in INVOICE_LINE_KEYS):
+            return "line:" + "|".join(row[key].strip() for key in INVOICE_LINE_KEYS)
+        return None  # A partial line identity cannot be deduplicated safely.
+    if table in ANALYSIS_KEYS:
+        return "|".join(str(row.get(column) or "") for column in ANALYSIS_KEYS[table])
+    record_id = row.get((TABLES | ANALYSIS_TABLES)[table][1][0])
+    return record_id if isinstance(record_id, str) and record_id.strip() else None
 EXPORT_FILENAMES = frozenset(filename for filename, _ in (TABLES | ANALYSIS_TABLES).values()) | {
     "export_metadata.json", "cost_parameters.json"
 }
@@ -53,18 +73,28 @@ class ExportData:
     input_rows: dict[str, list] = field(default_factory=dict, repr=False)
     row_issues: dict[str, list[dict]] = field(default_factory=dict, repr=False)
     intake_approval: dict | None = None
+    completeness: Completeness | None = None  # normalized once by the loader
 
     def is_complete(self, table: str) -> bool:
         """Check an explicit source-owner declaration when one accompanies the export.
 
         Historical synthetic benchmarks predate completeness declarations.
-        Other exports require explicitly confirmed coverage.
+        Other exports require explicitly confirmed coverage. Declarations are normalized by
+        the loader: table-name and export-filename keys agree, conflicts and invalid values
+        are unknown.
         """
-        declarations = self.metadata.get("source_completeness")
         if "source_completeness" not in self.metadata:
             return table in self.available
-        return (isinstance(declarations, dict) and declarations.get(table) == "complete"
-                and table in self.available)
+        states = self.completeness.states if self.completeness is not None else (
+            normalize_completeness(self.metadata.get("source_completeness"), _FILENAMES).states)
+        return states.get(table) == "complete" and table in self.available
+
+    def completeness_state(self, table: str) -> str:
+        """complete, partial, unknown, or unspecified when no declaration covers the table."""
+        if "source_completeness" not in self.metadata:
+            return "unspecified"
+        states = self.completeness.states if self.completeness is not None else {}
+        return states.get(table, "unspecified")
 
     def time(self, table: str, value: object) -> datetime | None:
         """Return a UTC instant when the export provides an unambiguous time."""
@@ -88,6 +118,9 @@ class ExportData:
             return timestamp.astimezone(UTC)
         except (ValueError, OverflowError, ZoneInfoNotFoundError):
             return None
+
+
+_FILENAMES = {table: filename for table, (filename, _) in (TABLES | ANALYSIS_TABLES).items()}
 
 
 def reference(table: str, row: dict) -> str:
@@ -133,11 +166,10 @@ def _read_rows(source: str, filename: str, columns: tuple[str, ...]) -> list:
         if not isinstance(rows, list):
             raise ValueError("Expected a JSON array of records.")
         return rows
-    reader = csv.DictReader(io.StringIO(source, newline=""), strict=True)
-    header = reader.fieldnames or []
-    if len(set(header)) != len(header) or not all(header) or not set(columns).issubset(header):
-        raise ValueError(f"Expected a CSV header containing {', '.join(columns)}.")
-    return list(reader)
+    read = read_csv_records(source, max_rows=MAX_ROWS, required=columns)
+    if not read.ok:
+        raise ValueError(read.quarantined)
+    return read.rows
 
 
 def _load_file(root: Path, filename: str, table: str, data: ExportData, reader):
@@ -149,6 +181,8 @@ def _load_file(root: Path, filename: str, table: str, data: ExportData, reader):
         resolved = path.resolve(strict=True)
         if resolved.parent != root or resolved.name != filename or not resolved.is_file():
             raise ValueError("Expected a regular file inside the exports directory.")
+        if filename.endswith(".csv") and resolved.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError("The CSV exceeds the 100 MiB preparation limit.")
         contents = resolved.read_bytes()
         info["sha256"] = hashlib.sha256(contents).hexdigest()
         parsed = reader(contents.decode("utf-8-sig"))
@@ -183,14 +217,13 @@ def _read_table(data: ExportData, table: str, rows: list, columns: tuple[str, ..
             data.issues.append({"table": table, "code": "malformed_row", "row": index})
             data.unscoped.add(table)
             continue
-        record_id = row.get(id_key)
-        if not isinstance(record_id, str) or not record_id.strip():
-            issue("missing_record_id", index, fields=(id_key,))
+        record_id = record_identity(table, row)
+        if record_id is None:
+            fields = INVOICE_LINE_KEYS if table == "ai_invoice" and row.get(id_key) else (id_key,)
+            issue("missing_record_id", index, fields=fields)
             data.issues.append({"table": table, "code": "missing_record_id", "row": index})
             data.unscoped.add(table)
             continue
-        if table in ANALYSIS_KEYS:
-            record_id = "|".join(str(row.get(column) or "") for column in ANALYSIS_KEYS[table])
         copies = seen.setdefault(record_id, [])
         if any(row == prior for prior in copies):
             issue("exact_duplicate", index, record_id)
@@ -253,8 +286,14 @@ def load_exports(path: Path, *, analysis: bool = False, require_approval: bool =
         if metadata.get("dataset_origin") != "synthetic":
             # Successfully reading a file only proves the supplied rows could be read.
             metadata.setdefault("source_completeness", {})
-        if "source_completeness" in metadata and not isinstance(metadata["source_completeness"], dict):
-            metadata["source_completeness"] = {}
+        if "source_completeness" in metadata:
+            # Normalize once: every consumer (intake, verification, readiness, KPIs) reads the
+            # same canonical states. The declaration as received stays available for review.
+            data.completeness = normalize_completeness(metadata["source_completeness"], _FILENAMES)
+            metadata["source_completeness_as_declared"] = metadata["source_completeness"]
+            metadata["source_completeness"] = dict(data.completeness.states)
+            for item in data.completeness.review():
+                data.issues.append({"table": "export_metadata", **item})
         data.cutoff = data.time("export_metadata", metadata.get("data_cutoff"))
         if data.cutoff is not None:
             data.available.add("export_metadata")

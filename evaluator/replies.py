@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .claim_checks import action_terms, historical_benchmark, mentions_action, mentions_status, review_claims, status_terms
 from .eta_claims import conflicting_eta_passage, quoted_eta, requested_eta_response, sent_eta
 from .exports import reference
+from .sources import parse_container_refs
 
 
 ETA_REQUEST = re.compile(r"\beta\b|arrival (?:estimate|time)|when .*arriv|(?:what time|expected to) .*arriv", re.IGNORECASE)
@@ -148,7 +149,8 @@ def _identity(tracking, target, reply: dict, run: dict | None, text_targets) -> 
         return sent_container is not None and sent_container.container == target.container
     if target.container and any(match.container == target.container for match in sent_targets + [m for m in tool_targets if m]):
         return True
-    if target.container and len(str(target.shipment.get("container_refs") or "").split(";")) > 1:
+    refs = parse_container_refs(target.shipment.get("container_refs"))
+    if target.container and (len(refs.valid) > 1 or not refs.complete):
         return None
     return True if sent_targets or tool_identities else None
 

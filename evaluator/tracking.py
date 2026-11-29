@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import re
 
 from .exports import reference
+from .sources import parse_container_refs
 
 
 _STATUS = {
@@ -34,10 +35,13 @@ def _key(value):
 
 
 def _containers(shipment):
-    value = shipment.get("container_refs")
-    if isinstance(value, str):
-        return tuple(ref.strip() for ref in value.split(";") if ref.strip())
-    return ()
+    """Valid container members, from any supported encoding (see evaluator.sources)."""
+    return parse_container_refs(shipment.get("container_refs")).valid
+
+
+def container_list_complete(shipment):
+    """False when the shipment's container list contains members we could not read."""
+    return parse_container_refs(shipment.get("container_refs")).complete
 
 
 def creation_time_is_visibility(metadata):
@@ -195,7 +199,7 @@ class Tracking:
         booking = _key(target.shipment["booking_ref"])
         allowed_containers = {_key(target.container)} if target.container else set()
         booking_containers = _containers(target.shipment)
-        if not allowed_containers and len(booking_containers) == 1:
+        if not allowed_containers and len(booking_containers) == 1 and container_list_complete(target.shipment):
             allowed_containers.add(_key(booking_containers[0]))
         for event in self.events.get(booking, ()):
             container = _key(event.row.get("container_ref"))

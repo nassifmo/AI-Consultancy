@@ -4,6 +4,7 @@ from collections import defaultdict
 from math import isfinite
 
 from .exports import ANALYSIS_KEYS, ANALYSIS_TABLES, MEASURED_WORK_METHODS, TABLES
+from .sources import parse_container_refs
 from .readiness import JOIN_FIELDS, TIME_FIELDS, _present
 from .tracking import creation_time_is_visibility
 
@@ -16,6 +17,10 @@ METER_FIELDS = {"tokens_in", "tokens_out", "voice_seconds", "model_rate", "input
 STAMP = {"responses": "sent_at", "tracking_events": "event_created_datetime", "agent_runs": "started_at",
          "cases": "opened_at", "case_history": "changed_at"}
 MESSAGES = {
+    "invalid_container_member": "The container list contains a member that is not a usable identifier. Valid members remain usable; the list is incomplete.",
+    "conflicting_completeness": "The table name and the export filename declare different coverage. Coverage is treated as unknown.",
+    "invalid_completeness_value": "The coverage declaration is not complete, partial or unknown, so it cannot establish completeness.",
+    "unrecognized_completeness_key": "The coverage declaration names an unrecognized table or file. It cannot establish completeness.",
     "exact_duplicate": "A repeated copy of the same record. It is not counted twice.",
     "conflicting_record_id": "The same ID has different values. Neither version is used as verified evidence.",
     "malformed_row": "A row could not be accepted as a valid record.",
@@ -106,7 +111,7 @@ def assess_input_quality(data, verified, overlap_ids, episodes=()):
                 if case and enquiry:
                     cases[case].add(enquiry)
             elif booking := _text(row.get("booking_ref")):
-                aliases = [booking, _text(row.get("bl_ref")), *str(row.get("container_refs") or "").split(";")]
+                aliases = [booking, _text(row.get("bl_ref")), *parse_container_refs(row.get("container_refs")).valid]
                 booking_aliases[booking].update(a.strip().upper() for a in aliases if a and a.strip())
     for row in raw_enquiries:
         if isinstance(row, dict) and (identifier := _text(row.get("enquiry_id"))):
@@ -193,6 +198,9 @@ def assess_input_quality(data, verified, overlap_ids, episodes=()):
             add("invalid_cutoff")
         elif table in DEFINITIONS and completeness in {"partial", "unknown", "unspecified"}:
             add("source_partial" if completeness == "partial" else "source_unconfirmed")
+        if table == "export_metadata" and data.completeness is not None:
+            for item in data.completeness.review():
+                add(item["code"], key=item.get("table") or item.get("key"))
 
         for number, row in enumerate(rows, start=1):
             if not isinstance(row, dict):
@@ -203,6 +211,8 @@ def assess_input_quality(data, verified, overlap_ids, episodes=()):
             for key in TIME_FIELDS.get(table, ()):
                 if _present(row.get(key)) and data.time(table, row.get(key)) is None:
                     add("uninterpretable_timestamp", number, row, identifier, key)
+            if table == "shipments" and parse_container_refs(row.get("container_refs")).invalid:
+                add("invalid_container_member", number, row, identifier, "container_refs")
             if table == "tracking_events":
                 key = "event_available_datetime"
                 value = row.get(key)
