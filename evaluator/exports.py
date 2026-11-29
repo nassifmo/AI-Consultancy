@@ -35,6 +35,8 @@ ANALYSIS_TABLES = {
     ),
     "rollout_log": ("rollout_log.csv", ("date", "agent_version", "arm_assignment_rule")),
     "staffing": ("staffing.csv", ("month", "support_headcount")),
+    "company_qa": ("company_qa.csv", ("review_id", "response_id", "enquiry_id", "criterion_key",
+                                      "rubric_version", "label")),
 }
 ANALYSIS_KEYS = {"ai_invoice": ("period", "line_item", "currency"),
                  "ai_invoice_reconciliation": ("period", "line_item", "currency"),

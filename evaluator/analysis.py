@@ -8,12 +8,13 @@ from math import isfinite
 from pathlib import Path
 import platform
 
-from .cohorts import ARMS, assemble_episodes
+from .cohorts import ARMS, assemble_episodes, assemble_operational_roots
+from .company_qa import compare_company_qa
 from .comparisons import compare, design_diagnostics
 from .economics import build_cost_ledger, overlapping_work_ids
 from .exports import load_exports, reference
 from .input_quality import assess_input_quality
-from .metrics import summarize
+from .metrics import summarize, summarize_operations
 from .readiness import assess_readiness
 from .verification import Verifier
 
@@ -21,6 +22,8 @@ from .verification import Verifier
 DEFAULT_CONFIG = {
     "schema_version": "1.0",
     "comparison_followup_days": 7,
+    # Optional first-reply target in minutes. Unset by default: no SLA is assumed.
+    "first_reply_sla_minutes": None,
     "bootstrap_resamples": 2000,
     "bootstrap_seed": 20261117,
     "confidence_level": 0.95,
@@ -50,6 +53,9 @@ def validate_config(analysis_config=None):
         value = config[key]
         if type(value) is not int or not minimum <= value <= maximum:
             raise ValueError(f"{key} must be an integer from {minimum} to {maximum}.")
+    sla = config["first_reply_sla_minutes"]
+    if sla is not None and (type(sla) not in (int, float) or not isfinite(sla) or not 0 < sla <= 10080):
+        raise ValueError("first_reply_sla_minutes must be empty or a number of minutes from 0 to 10,080.")
     value = config["confidence_level"]
     if type(value) not in (float, int) or not isfinite(value) or not 0 < value < 1:
         raise ValueError("confidence_level must be between zero and one.")
@@ -171,7 +177,9 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
         row.update(total_cost=cost.get("total_cost"), known_cost=cost.get("known_cost"),
                    cost_estimated=cost.get("estimated"))
     currency = ledger.get("currency") or "currency/request"
-    groups, rows = summarize(episodes, currency)
+    window = {"basis": "comparison_checkpoint", "comparison_followup_days": config["comparison_followup_days"],
+              "repeat_window_days": verifier.settings["repeat_window_days"]}
+    groups, rows = summarize(episodes, currency, window=window, sla_minutes=config["first_reply_sla_minutes"])
     diagnostics = design_diagnostics(data, episodes, unlinked)
     comparisons = compare(groups, rows, diagnostics["comparison_status"], config, ledger)
     for row in enquiries:
@@ -196,6 +204,13 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
         limitations.append("The historical generator labels and applied verifier policy use different rules.")
     if diagnostics["comparison_status"] != "randomized_assignment":
         limitations.append("A randomized causal comparison is unsupported for this export.")
+    operational_rows, review = assemble_operational_roots(verifier, latest, overlaps,
+                                                          config["comparison_followup_days"])
+    operations = summarize_operations(operational_rows, currency,
+                                      cutoff=data.cutoff.isoformat() if data.cutoff else None,
+                                      followup_days=config["comparison_followup_days"], review=review,
+                                      sla_minutes=config["first_reply_sla_minutes"])
+    company_qa = compare_company_qa(data, latest.values())
     readiness = assess_readiness(data, policy, verified=latest.values(), episodes=episodes,
                                  ledger=ledger, diagnostics=diagnostics)
     quality = assess_input_quality(data, latest.values(), overlaps, episodes)
@@ -213,5 +228,6 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
         "readiness_assessment": readiness,
         "input_quality": quality,
         "enquiries": list(latest.values()), "episodes": episodes, "group_metrics": groups,
+        "operational_metrics": operations, "company_qa": company_qa,
         "cost_ledger": ledger, "comparisons": comparisons, "limitations": limitations,
     }
