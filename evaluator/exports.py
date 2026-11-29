@@ -37,12 +37,15 @@ ANALYSIS_TABLES = {
     "staffing": ("staffing.csv", ("month", "support_headcount")),
     "company_qa": ("company_qa.csv", ("review_id", "response_id", "enquiry_id", "criterion_key",
                                       "rubric_version", "label")),
+    # Independent allocator events for a declared experiment (see evaluator/attribution.py).
+    "allocations": ("allocations.csv", ("allocation_id", "experiment_id", "block_id", "enquiry_id",
+                                        "assigned_policy", "assigned_at", "source_ref")),
 }
 ANALYSIS_KEYS = {"ai_invoice": ("period", "line_item", "currency"),
                  "ai_invoice_reconciliation": ("period", "line_item", "currency"),
                  "rollout_log": ("date", "agent_version", "region")}
 # Optional inputs: their absence is normal and is not an input issue.
-OPTIONAL_TABLES = frozenset({"ai_invoice_reconciliation", "company_qa"})
+OPTIONAL_TABLES = frozenset({"ai_invoice_reconciliation", "company_qa", "allocations", "experiment_manifest"})
 # Company invoices identify each billed line; monthly aggregates use ANALYSIS_KEYS.
 INVOICE_LINE_KEYS = ("billing_account_id", "invoice_id", "invoice_line_id")
 
@@ -58,7 +61,7 @@ def record_identity(table: str, row: dict) -> str | None:
     record_id = row.get((TABLES | ANALYSIS_TABLES)[table][1][0])
     return record_id if isinstance(record_id, str) and record_id.strip() else None
 EXPORT_FILENAMES = frozenset(filename for filename, _ in (TABLES | ANALYSIS_TABLES).values()) | {
-    "export_metadata.json", "cost_parameters.json"
+    "export_metadata.json", "cost_parameters.json", "experiment_manifest.json"
 }
 MEASURED_WORK_METHODS = frozenset({"logged", "timed"})
 
@@ -73,6 +76,7 @@ class ExportData:
     unscoped: set[str] = field(default_factory=set)
     cutoff: datetime | None = None
     cost_parameters: dict | None = None
+    experiment_manifest: dict | None = None  # optional, versioned experiment design
     files: dict = field(default_factory=dict)
     input_rows: dict[str, list] = field(default_factory=dict, repr=False)
     row_issues: dict[str, list[dict]] = field(default_factory=dict, repr=False)
@@ -316,6 +320,8 @@ def load_exports(path: Path, *, analysis: bool = False, require_approval: bool =
                 data.files[filename]["status"] = "partially_valid"
     if analysis:
         data.cost_parameters = _load_file(root, "cost_parameters.json", "cost_parameters", data, _read_metadata)
+        data.experiment_manifest = _load_file(root, "experiment_manifest.json", "experiment_manifest", data,
+                                              _read_metadata)
     if require_approval:
         from pilot.approval import approval_lineage, read_approval
 

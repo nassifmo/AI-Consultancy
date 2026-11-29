@@ -16,8 +16,45 @@ METRICS = {
 }
 
 
+MAX_BATCH_BYTES = 64 * 1024**2  # cap on one batch of the customer weight matrix
+BOOTSTRAP_METHOD = "customer_cluster_bootstrap"
+
+
 def cluster_weights(n_clusters, n_resamples, seed):
+    """Full weight matrix (legacy helper, kept for compatibility on small inputs)."""
     return np.random.default_rng(seed).multinomial(n_clusters, np.full(n_clusters, 1 / n_clusters), size=n_resamples)
+
+
+def batch_rows(n_clusters):
+    """Rows per batch so that one int64 weight batch stays within MAX_BATCH_BYTES."""
+    return max(1, MAX_BATCH_BYTES // (8 * max(1, n_clusters)))
+
+
+def cluster_weight_batches(n_clusters, n_resamples, seed):
+    """Yield the same multinomial draws as ``cluster_weights`` in bounded batches.
+
+    The draws come from one seeded generator in order, so the concatenated batches equal
+    the single full matrix exactly while never holding more than one batch in memory.
+    """
+    rng = np.random.default_rng(seed)
+    probabilities = np.full(n_clusters, 1 / n_clusters)
+    size = batch_rows(n_clusters)
+    done = 0
+    while done < n_resamples:
+        rows = min(size, n_resamples - done)
+        yield rng.multinomial(n_clusters, probabilities, size=rows)
+        done += rows
+
+
+def resample_totals(totals, n_resamples, seed):
+    """Resampled column sums of per-customer totals, drawn once and shared by every column.
+
+    ``totals`` has one row per customer (accumulated once) and one column per quantity, so
+    outcomes and costs evaluated jointly use the same customer draws.
+    """
+    totals = np.asarray(totals, dtype=float)
+    parts = [weights @ totals for weights in cluster_weight_batches(len(totals), n_resamples, seed)]
+    return np.vstack(parts) if parts else np.zeros((0, totals.shape[1]))
 
 
 def percentile_difference(totals, weights, confidence):
@@ -49,20 +86,10 @@ def _value(row, metric):
     return row["total_cost"]
 
 
-def _estimate(metric, comparator, treatment, left, right, groups, customers, weights, config, status, currency):
-    unit, scale = METRICS[metric]
-    base = groups[comparator][metric]
-    ai = groups[treatment][metric]
-    bounds = None
-    if metric == "verified_resolution_rate" and base["bounds"] and ai["bounds"]:
-        bounds = [(ai["bounds"][0] - base["bounds"][1]) * scale, (ai["bounds"][1] - base["bounds"][0]) * scale]
-    delta = ((ai["value"] - base["value"]) * scale
-             if base["value"] is not None and ai["value"] is not None else None)
-    interval = None
-    resamples = 0
-    reason = None
-    cluster_counts = []
+def _metric_totals(metric, left, right, customers, scale):
+    """Per-customer [comparator sum, comparator n, treatment sum, treatment n] for one metric."""
     totals = np.zeros((len(customers), 4))
+    cluster_counts = []
     for index, rows in enumerate((left, right)):
         represented = set()
         for row in rows:
@@ -75,14 +102,32 @@ def _estimate(metric, comparator, treatment, left, right, groups, customers, wei
             totals[location, index * 2] += value * scale
             totals[location, index * 2 + 1] += 1
         cluster_counts.append(len(represented))
+    return totals, cluster_counts
+
+
+def _estimate(metric, comparator, treatment, left, right, groups, customers, samples, config, status, currency,
+              totals=None, cluster_counts=None):
+    unit, scale = METRICS[metric]
+    base = groups[comparator][metric]
+    ai = groups[treatment][metric]
+    bounds = None
+    if metric == "verified_resolution_rate" and base["bounds"] and ai["bounds"]:
+        bounds = [(ai["bounds"][0] - base["bounds"][1]) * scale, (ai["bounds"][1] - base["bounds"][0]) * scale]
+    delta = ((ai["value"] - base["value"]) * scale
+             if base["value"] is not None and ai["value"] is not None else None)
+    interval = None
+    resamples = 0
+    reason = None
+    if totals is None:
+        totals, cluster_counts = _metric_totals(metric, left, right, customers, scale)
     if delta is None:
         reason = "missing_or_incomplete_metric"
     elif status != "randomized_assignment":
         reason = status
-    elif weights is None or min(cluster_counts) < config["minimum_customers_per_arm_for_interval"]:
+    elif samples is None or min(cluster_counts) < config["minimum_customers_per_arm_for_interval"]:
         reason = "too_few_assessable_customers"
     else:
-        interval, resamples, reason = percentile_difference(totals, weights, config["confidence_level"])
+        interval, resamples, reason = interval_from_samples(samples, config["confidence_level"])
     complete = base["coverage"] == ai["coverage"] == 1
     if metric == "verified_resolution_rate":
         complete = complete and bounds is not None and abs(bounds[1] - bounds[0]) < 1e-12
@@ -111,13 +156,18 @@ def compare(groups, group_rows, status, config, ledger):
     for comparator, treatment in config["comparison_pairs"]:
         left, right = group_rows[comparator], group_rows[treatment]
         customers = {customer: i for i, customer in enumerate(sorted({row["customer_id"] for row in left + right}))}
-        weights = (cluster_weights(len(customers), config["bootstrap_resamples"], config["bootstrap_seed"])
-                   if status == "randomized_assignment" and len(customers) >= config["minimum_customers_per_arm_for_interval"]
-                   else None)
+        # Accumulate per-customer totals once for every metric, then draw the customers once
+        # (in bounded batches) and share those draws across outcomes and costs.
+        prepared = {metric: _metric_totals(metric, left, right, customers, METRICS[metric][1]) for metric in METRICS}
+        samples = None
+        if status == "randomized_assignment" and len(customers) >= config["minimum_customers_per_arm_for_interval"]:
+            joint = np.hstack([prepared[metric][0] for metric in METRICS])
+            samples = resample_totals(joint, config["bootstrap_resamples"], config["bootstrap_seed"])
         metrics = {
-            metric: _estimate(metric, comparator, treatment, left, right, groups, customers, weights,
-                              config, status, currency)
-            for metric in METRICS
+            metric: _estimate(metric, comparator, treatment, left, right, groups, customers,
+                              samples[:, 4 * index:4 * index + 4] if samples is not None else None,
+                              config, status, currency, *prepared[metric])
+            for index, metric in enumerate(METRICS)
         }
         work = metrics["human_minutes_per_request"]
         capacity = -work["estimate"] * 1000 / 60 if work["estimate"] is not None else None
