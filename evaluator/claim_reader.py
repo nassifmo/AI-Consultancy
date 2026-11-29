@@ -1,6 +1,12 @@
-"""Read shipment support questions and sent replies using a local model."""
+"""Read shipment support questions and sent replies with a language model.
 
+The shared base class owns caching, the call budget and all local validation. Providers
+(local Ollama here, hosted OpenAI and Anthropic in ``hosted_readers``) only move text.
+"""
+
+from collections import Counter
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import re
 from typing import Annotated, Literal
@@ -154,6 +160,10 @@ _ETA_PROMPT = (
     'Customer: "I have the ETA. Has the vessel left?" Reply: "She left yesterday." '
     '-> other, unknown, request_quote "Has the vessel left?", reply_quote null.\n'
 )
+PROMPT_VERSION = "2026-11-29.1"
+PROMPT_SCHEMA_SHA256 = sha256(json.dumps(
+    [_PROMPT, _SCHEMA, _ETA_PROMPT, _ETA_SCHEMA], sort_keys=True, ensure_ascii=False,
+).encode("utf-8")).hexdigest()
 _MODEL_NAME = re.compile(r"[\w.-]{1,128}(?::[\w.-]{1,128})?", re.ASCII)
 _CLOUD_TAG = re.compile(r"(?:^|[-_.:])cloud(?:$|[-_.:])", re.IGNORECASE)
 _MAX_MESSAGE_CHARS = 6_000
@@ -183,23 +193,42 @@ def _unique_object(fields: list[tuple]) -> dict:
     return result
 
 
-class OllamaClaimReader:
-    """A bounded reader that sends customer-facing text to local Ollama."""
+class ReaderFailure(Exception):
+    """A classified failure that leaves the affected evidence unknown or in review."""
 
-    provider = "ollama"
+    def __init__(self, code: str, state: str, detail: str = ""):
+        super().__init__(code)
+        self.code = code
+        self.state = state  # "unavailable" or "needs_review"
+        self.detail = detail
+
+
+FAILURE_CODES = (
+    "missing_key", "model_unavailable", "refusal", "truncation", "malformed_schema", "quote_failure",
+    "transport_error", "timeout", "rate_limited", "budget_exhausted", "usage_unaccounted",
+)
+
+
+class BoundedClaimReader:
+    """Shared reading rules for every provider.
+
+    One instance serves a whole run. Its cache and call budget are shared by reply-claim
+    extraction, ETA interpretation and checkpoint re-evaluation. Every model output passes the
+    same local schema and exact-quote validation, whichever provider produced it.
+    """
+
+    provider = "unspecified"
 
     def __init__(self, model: str, *, max_reads: int = 25):
-        if not _MODEL_NAME.fullmatch(model) or _CLOUD_TAG.search(model):
-            raise ValueError("Use an installed local Ollama model name or tag.")
         if type(max_reads) is not int or not 1 <= max_reads <= 500:
             raise ValueError("max_reads must be an integer between 1 and 500.")
         self.model = model
         self.max_reads = max_reads
         self.reads = 0
         self._cache: dict[tuple[str, ...], ReplyClaims | EtaReading] = {}
-        self._model_ready: bool | None = None
-        self._session = requests.Session()
-        self._session.trust_env = False
+        self.failures: Counter = Counter()
+        self.cache_hits = 0
+        self.skipped_reads = 0
 
     def __call__(self, message: str) -> ReplyClaims:
         if not message.strip() or len(message) > _MAX_MESSAGE_CHARS:
@@ -212,21 +241,110 @@ class OllamaClaimReader:
             return EtaReading(state="needs_review")
         return self._read_cached((question, message), self._read_eta, EtaReading)
 
+    def _ready(self) -> bool:
+        return True
+
+    def _before_call(self, texts) -> None:
+        """Raise ReaderFailure to stop a call before it is made (for example, a spend limit)."""
+
     def _read_cached(self, texts, read, result_type):
         if texts in self._cache:
+            self.cache_hits += 1
             return self._cache[texts]
-        if self.reads >= self.max_reads or not self._local_model_is_ready():
+        if self.reads >= self.max_reads:
+            self.failures["budget_exhausted"] += 1
+            self.skipped_reads += 1
             return result_type(state="unavailable")
+        if not self._ready():
+            self.skipped_reads += 1
+            return result_type(state="unavailable")
+        try:
+            self._before_call(texts)
+        except ReaderFailure as failure:
+            self.failures[failure.code] += 1
+            self.skipped_reads += 1
+            return result_type(state=failure.state)
         self.reads += 1
         try:
             result = read(*texts)
+        except ReaderFailure as failure:
+            self.failures[failure.code] += 1
+            result = result_type(state=failure.state)
         except requests.RequestException:
-            self._model_ready = False
+            self.failures["transport_error"] += 1
+            self._transport_failed()
             result = result_type(state="unavailable")
         except (ValueError, RecursionError):
+            self.failures["malformed_schema"] += 1
             result = result_type(state="needs_review")
         self._cache[texts] = result
         return result
+
+    def _transport_failed(self) -> None:
+        """Hook for providers that stop after a transport failure."""
+
+    def _quote_failure(self, result):
+        self.failures["quote_failure"] += 1
+        return result
+
+    def _read(self, message: str) -> ReplyClaims:
+        claims = _CLAIMS.validate_json(self._structured_chat(message, _PROMPT, _SCHEMA, num_predict=1000))
+        if claims.state != "extracted":
+            return _NEEDS_REVIEW
+        if any(not _grounded(claim.quote, claim.reference, message) for claim in claims.status_claims):
+            return self._quote_failure(_NEEDS_REVIEW)
+        if any(not _grounded(claim.quote, claim.case_id, message) for claim in claims.action_claims):
+            return self._quote_failure(_NEEDS_REVIEW)
+        return claims
+
+    def _read_eta(self, question: str, message: str) -> EtaReading:
+        text = json.dumps({"customer_question": question, "sent_reply": message}, ensure_ascii=False)
+        reading = _ETA_READING.validate_json(self._structured_chat(text, _ETA_PROMPT, _ETA_SCHEMA, num_predict=360))
+        if reading.state != "classified":
+            return EtaReading(state="needs_review")
+        if reading.intent != "unknown" and reading.request_quote is None:
+            return EtaReading(state="needs_review")
+        if reading.response != "unknown" and (reading.intent != "arrival_time" or reading.reply_quote is None):
+            return EtaReading(state="needs_review")
+        if reading.request_quote is not None and not _grounded(reading.request_quote, None, question):
+            return self._quote_failure(EtaReading(state="needs_review"))
+        if reading.reply_quote is not None and not _grounded(reading.reply_quote, None, message):
+            return self._quote_failure(EtaReading(state="needs_review"))
+        if reading.response == "provided" and _ETA_FOLLOW_UP_PROMISE.search(reading.reply_quote):
+            return EtaReading(state="needs_review")
+        return reading
+
+    def _structured_chat(self, message, prompt, schema, *, num_predict) -> str:
+        raise NotImplementedError
+
+    def run_record(self) -> dict:
+        """Sanitized accounting for run provenance. Never contains keys, prompts or replies."""
+        return {
+            "provider": self.provider, "model": self.model, "prompt_version": PROMPT_VERSION,
+            "prompt_schema_sha256": PROMPT_SCHEMA_SHA256, "max_reads": self.max_reads,
+            "attempted_requests": self.reads, "cache_hits": self.cache_hits,
+            "skipped_reads": self.skipped_reads, "failures": dict(sorted(self.failures.items())),
+        }
+
+
+class OllamaClaimReader(BoundedClaimReader):
+    """A bounded reader that sends customer-facing text to local Ollama."""
+
+    provider = "ollama"
+
+    def __init__(self, model: str, *, max_reads: int = 25):
+        if not _MODEL_NAME.fullmatch(model) or _CLOUD_TAG.search(model):
+            raise ValueError("Use an installed local Ollama model name or tag.")
+        super().__init__(model, max_reads=max_reads)
+        self._model_ready: bool | None = None
+        self._session = requests.Session()
+        self._session.trust_env = False
+
+    def _ready(self) -> bool:
+        return self._local_model_is_ready()
+
+    def _transport_failed(self) -> None:
+        self._model_ready = False
 
     def _local_model_is_ready(self) -> bool:
         if self._model_ready is None:
@@ -240,33 +358,6 @@ class OllamaClaimReader:
             except (requests.RequestException, ValueError, RecursionError):
                 self._model_ready = False
         return self._model_ready
-
-    def _read(self, message: str) -> ReplyClaims:
-        claims = _CLAIMS.validate_json(self._structured_chat(message, _PROMPT, _SCHEMA, num_predict=1000))
-        if claims.state != "extracted":
-            return _NEEDS_REVIEW
-        if any(not _grounded(claim.quote, claim.reference, message) for claim in claims.status_claims):
-            return _NEEDS_REVIEW
-        if any(not _grounded(claim.quote, claim.case_id, message) for claim in claims.action_claims):
-            return _NEEDS_REVIEW
-        return claims
-
-    def _read_eta(self, question: str, message: str) -> EtaReading:
-        text = json.dumps({"customer_question": question, "sent_reply": message}, ensure_ascii=False)
-        reading = _ETA_READING.validate_json(self._structured_chat(text, _ETA_PROMPT, _ETA_SCHEMA, num_predict=360))
-        if reading.state != "classified":
-            return EtaReading(state="needs_review")
-        if reading.intent != "unknown" and reading.request_quote is None:
-            return EtaReading(state="needs_review")
-        if reading.response != "unknown" and (reading.intent != "arrival_time" or reading.reply_quote is None):
-            return EtaReading(state="needs_review")
-        if reading.request_quote is not None and not _grounded(reading.request_quote, None, question):
-            return EtaReading(state="needs_review")
-        if reading.reply_quote is not None and not _grounded(reading.reply_quote, None, message):
-            return EtaReading(state="needs_review")
-        if reading.response == "provided" and _ETA_FOLLOW_UP_PROMISE.search(reading.reply_quote):
-            return EtaReading(state="needs_review")
-        return reading
 
     def _structured_chat(self, message, prompt, schema, *, num_predict):
         payload = self._post("chat", {
