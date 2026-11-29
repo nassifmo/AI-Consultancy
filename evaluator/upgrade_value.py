@@ -104,11 +104,14 @@ def assess_error_loss_scenario(assessment, additional_loss_per_1000):
     }
 
 
-def assess_upgrade(analysis, comparator, treatment, priority, target_hours=None, value_per_success=None):
+def assess_upgrade(analysis, comparator, treatment, priority, target_hours=None, value_per_success=None, *,
+                   target_seconds=None):
     """Return a conditional comparison of cost and the selected service outcome.
 
     All eligible requests remain in the denominator. Bounds vary the status of
     requests with missing evidence. They do not capture sampling uncertainty.
+    The time target is a whole number of seconds and is inclusive; legacy hour
+    inputs are converted to the nearest second.
     """
     if comparator not in ARMS or treatment not in ARMS or comparator == treatment:
         raise ValueError("Choose two different handling groups.")
@@ -117,13 +120,17 @@ def assess_upgrade(analysis, comparator, treatment, priority, target_hours=None,
     if value_per_success is not None and not _nonnegative_number(value_per_success):
         raise ValueError("The assumed value per success must be a finite nonnegative number.")
     if priority == "verified_resolution_within_target":
+        if target_seconds is not None and target_hours is not None:
+            raise ValueError("Give the time target in seconds or in hours, not both.")
+        if target_seconds is None and _nonnegative_number(target_hours):
+            target_seconds = round(target_hours * 3600)
         followup_days = analysis.get("analysis_config", {}).get("comparison_followup_days")
-        if (not _nonnegative_number(followup_days) or not _nonnegative_number(target_hours)
-                or not 0 < target_hours <= followup_days * 24):
+        if (not _nonnegative_number(followup_days) or type(target_seconds) is not int
+                or not 0 < target_seconds <= followup_days * 86400):
             raise ValueError("Choose a positive time target within the comparison follow-up window.")
     else:
-        target_hours = None
-    target_seconds = target_hours * 3600 if target_hours is not None else None
+        target_seconds = None
+    target_hours = target_seconds / 3600 if target_seconds is not None else None
 
     currency = analysis.get("cost_ledger", {}).get("currency")
     metrics = {}
@@ -140,6 +147,7 @@ def assess_upgrade(analysis, comparator, treatment, priority, target_hours=None,
         "priority": priority,
         "comparator": comparator,
         "treatment": treatment,
+        "target_seconds": target_seconds,
         "target_hours": target_hours,
         "value_per_success": value_per_success,
         "currency": currency,

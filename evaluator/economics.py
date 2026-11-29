@@ -10,8 +10,16 @@ from .exports import MEASURED_WORK_METHODS
 
 
 AI_ARMS = {"agent_v1", "agent_v2"}
-USAGE_ITEMS = ("voice_minutes", "llm_tokens_in", "llm_tokens_out", "runs")
+# Billable meters. Optional provider-native meters appear only when the run reports them.
+USAGE_ITEMS = ("voice_minutes", "llm_tokens_in", "llm_tokens_out", "runs",
+               "llm_cached_tokens_in", "llm_cache_write_tokens", "tool_calls")
+BASE_USAGE_ITEMS = ("voice_minutes", "llm_tokens_in", "llm_tokens_out", "runs")
+FIXED_ITEMS = ("platform_fee", "maintenance", "oversight", "amortized_setup")
 INVOICE_ITEMS = (*USAGE_ITEMS, "platform_fee")
+# Invoice rows may identify what they bill for; production-agent usage is allocated to enquiries,
+# replay and evaluator inference are reported separately and never allocated.
+COST_PURPOSES = ("production_agent", "replay", "evaluator_inference")
+TARIFF_FIELDS = ("provider", "account_id", "billed_model")
 COST_PARAMETERS = "cost_parameters.json"
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
@@ -50,6 +58,11 @@ def _number(value):
     return float(value) if value is not None else None
 
 
+def _exact(value):
+    """Decimal as a plain string for exact downstream arithmetic; rounding is for display only."""
+    return format(value.normalize(), "f") if isinstance(value, Decimal) else None
+
+
 def _ref(filename, key):
     return f"{filename}#{key}"
 
@@ -86,14 +99,48 @@ def overlapping_work_ids(data):
     return overlapping
 
 
+def tariff_key(row):
+    """Provider, account/project and billed model or configuration, as one comparable key.
+
+    An empty key means the row does not say which tariff it uses (legacy or blended)."""
+    model = row.get("billed_model") or row.get("model")
+    account = row.get("account_id") or row.get("project_id")
+    values = [row.get("provider"), account, model]
+    if not any(isinstance(value, str) and value.strip() for value in values):
+        return ""
+    return "|".join(value.strip() if isinstance(value, str) else "" for value in values)
+
+
 def _meter(run):
+    """Billable quantities for one run, following the provider's usage semantics.
+
+    OpenAI reports cached input tokens inside ``input_tokens``; they are billed separately, so the
+    uncached input meter is the difference. Anthropic reports cache reads and writes separately
+    from ``input_tokens``. Reasoning tokens are already part of the output total and are never
+    added again. Billed retries are runs and are metered like any other run.
+    """
     voice = _decimal(run.get("voice_seconds"))
-    return {
+    provider = (run.get("provider") or "").strip().lower()
+    tokens_in = _decimal(run.get("tokens_in"))
+    meters = {
         "voice_minutes": voice / 60 if voice is not None else None,
-        "llm_tokens_in": _decimal(run.get("tokens_in")),
+        "llm_tokens_in": tokens_in,
         "llm_tokens_out": _decimal(run.get("tokens_out")),
         "runs": Decimal(1),
     }
+    if provider == "openai" and run.get("cached_input_tokens") not in (None, ""):
+        cached = _decimal(run.get("cached_input_tokens"))
+        meters["llm_cached_tokens_in"] = cached
+        meters["llm_tokens_in"] = (tokens_in - cached if tokens_in is not None and cached is not None
+                                   and cached <= tokens_in else None)
+    elif provider == "anthropic":
+        for field, item in (("cache_read_input_tokens", "llm_cached_tokens_in"),
+                            ("cache_creation_input_tokens", "llm_cache_write_tokens")):
+            if run.get(field) not in (None, ""):
+                meters[item] = _decimal(run.get(field))
+    if run.get("tool_calls") not in (None, ""):
+        meters["tool_calls"] = _decimal(run.get("tool_calls"))
+    return meters
 
 
 def _signed_decimal(value):
@@ -128,7 +175,7 @@ def _reconciliation_controls(data, issues):
     return controls, conflicted
 
 
-def _invoice_lines(data, issues, groups_out=None):
+def _invoice_lines(data, issues, groups_out=None, rows=None, conflicts=None):
     """Read billed amounts per monthly category and currency.
 
     Synthetic benchmarks supply one monthly aggregate per category. Company invoices may supply
@@ -144,7 +191,9 @@ def _invoice_lines(data, issues, groups_out=None):
     controls, control_conflicts = _reconciliation_controls(data, issues)
     rows_by_key = defaultdict(list)
     blocked = set()
-    for row in data.tables.get("ai_invoice", ()):
+    rows = data.tables.get("ai_invoice", ()) if rows is None else rows
+    conflicts = data.conflicts.get("ai_invoice", ()) if conflicts is None else conflicts
+    for row in rows:
         period, item, currency = _period(row.get("period")), row.get("line_item"), _currency(row.get("currency"))
         if period is None or item not in INVOICE_ITEMS or currency is None:
             issues.append({"code": "unsupported_invoice_row", "period": row.get("period"),
@@ -153,11 +202,12 @@ def _invoice_lines(data, issues, groups_out=None):
             if period is not None and item in INVOICE_ITEMS:
                 blocked.add((period, item))
             continue
-        if row not in rows_by_key[period, item, currency]:  # exact copies count once
-            rows_by_key[period, item, currency].append(row)
+        tariff = tariff_key(row)
+        if row not in rows_by_key[period, item, currency, tariff]:  # exact copies count once
+            rows_by_key[period, item, currency, tariff].append(row)
 
     conflicted_groups = set()
-    for row in data.conflicts.get("ai_invoice", ()):
+    for row in conflicts:
         blocked.add((row.get("period"), row.get("line_item")))
         conflicted_groups.add((row.get("period"), row.get("line_item"), row.get("currency")))
         issues.append({"code": "conflicting_invoice_row", "period": row.get("period"),
@@ -166,17 +216,16 @@ def _invoice_lines(data, issues, groups_out=None):
                        "invoice_line": "|".join(str(row.get(k) or "") for k in
                                                 ("billing_account_id", "invoice_id", "invoice_line_id")) or None})
 
-    parsed = {}
-    for (period, item, currency), rows in sorted(rows_by_key.items()):
-        key = (period, item)
+    staged = []
+    for (period, item, currency, tariff), rows in sorted(rows_by_key.items()):
         grains = {invoice_grain(row) for row in rows}
         grain = grains.pop() if len(grains) == 1 else "mixed"
         line_ids = sorted("|".join(str(row.get(k)) for k in ("billing_account_id", "invoice_id", "invoice_line_id"))
                           for row in rows if invoice_grain(row) == "line_items")
-        source = _ref("ai_invoice.csv", f"{period}/{item}/{currency}")
-        group = {"period": period, "line_item": item, "currency": currency, "grain": grain,
-                 "line_ids": line_ids, "source": source, "status": None, "subtotal": None,
-                 "reconciliation": None, "reasons": []}
+        source = _ref("ai_invoice.csv", f"{period}/{item}/{currency}" + (f"/{tariff}" if tariff else ""))
+        group = {"period": period, "line_item": item, "currency": currency, "tariff": tariff or None,
+                 "grain": grain, "line_ids": line_ids, "source": source, "status": None, "subtotal": None,
+                 "subtotal_exact": None, "reconciliation": None, "reasons": []}
         groups_out.append(group)
         values = []
         for row in rows:
@@ -187,6 +236,7 @@ def _invoice_lines(data, issues, groups_out=None):
         known_amounts = [amount for _, _, amount in values if amount is not None]
         subtotal = sum(known_amounts, ZERO) if len(known_amounts) == len(values) else None
         group["subtotal"] = _number(subtotal)
+        group["subtotal_exact"] = str(subtotal) if subtotal is not None else None
         rates = {rate for _, rate, _ in values}
         if grain == "mixed":
             group["reasons"].append("mixed_line_and_aggregate_rows")
@@ -198,40 +248,60 @@ def _invoice_lines(data, issues, groups_out=None):
             group["reasons"].append("multiple_rates")
         if (period, item, currency) in conflicted_groups:
             group["reasons"].append("conflicting_line_versions")
-        if key in parsed or any(g is not group and g["period"] == period and g["line_item"] == item
-                                for g in groups_out[:-1]):
+        if any(g is not group and g["period"] == period and g["line_item"] == item
+               and g["currency"] != currency for g in groups_out[:-1]):
             group["reasons"].append("multiple_currencies")
-        control = controls.get((period, item, currency))
-        if (period, item, currency) in control_conflicts:
+        if any(g is not group and g["period"] == period and g["line_item"] == item and g["currency"] == currency
+               and bool(g["tariff"]) != bool(tariff) for g in groups_out[:-1]):
+            group["reasons"].append("mixed_tariffed_and_untariffed_rows")
+        staged.append((group, values, subtotal, rates))
+
+    # A finance control total covers the period, category and currency across all tariffs.
+    totals = defaultdict(lambda: ZERO)
+    unknown_total = set()
+    for group, _, subtotal, _ in staged:
+        key3 = (group["period"], group["line_item"], group["currency"])
+        if subtotal is None:
+            unknown_total.add(key3)
+        else:
+            totals[key3] += subtotal
+    parsed = {}
+    for group, values, subtotal, rates in staged:
+        period, item, currency, tariff = group["period"], group["line_item"], group["currency"], group["tariff"] or ""
+        key3 = (period, item, currency)
+        control = controls.get(key3)
+        if key3 in control_conflicts:
             group["reasons"].append("conflicting_reconciliation")
         elif control is not None:
             group["reconciliation"] = {"expected_amount": _number(control["expected_amount"]),
+                                       "expected_amount_exact": str(control["expected_amount"]),
                                        "approved_by": control["approved_by"], "source_ref": control["source_ref"]}
-            if subtotal is None or abs(subtotal - control["expected_amount"]) > CENT:
+            if key3 in unknown_total or abs(totals[key3] - control["expected_amount"]) > CENT:
                 group["reasons"].append("reconciliation_mismatch")
-        elif company or grain != "monthly_aggregate":
+        elif company or group["grain"] != "monthly_aggregate":
             # Company costs, and any identified invoice lines, count as a complete total only
             # against an approved finance control total for the period, category and currency.
             group["reasons"].append("finance_reconciliation_missing")
-
         if group["reasons"]:
-            blocked.add(key)
+            blocked.add((period, item))
             documentable = subtotal is not None and set(group["reasons"]) <= {
                 "multiple_rates", "credit_line", "finance_reconciliation_missing", "multiple_currencies"}
             group["status"] = "documented_subtotal" if documentable else "unverified"
             code = ("invoice_amount_does_not_match_units"
-                    if "line_amount_does_not_match_units" in group["reasons"] and grain == "monthly_aggregate"
+                    if "line_amount_does_not_match_units" in group["reasons"] and group["grain"] == "monthly_aggregate"
                     else "conflicting_or_invalid_invoice"
                     if group["reasons"] == ["conflicting_or_invalid_invoice"] else "unverified_invoice_group")
-            issues.append({"code": code, "source": source, "reasons": list(group["reasons"]),
+            issues.append({"code": code, "source": group["source"], "reasons": list(group["reasons"]),
                            "subtotal": group["subtotal"]})
-            parsed.pop(key, None)
             continue
         quantity = sum((q for q, _, _ in values), ZERO)
         group["status"] = "reconciled" if control is not None else "single_rate"
-        parsed[key] = {"quantity": quantity, "rate": rates.pop(), "amount": subtotal, "source": source,
-                       "currency": currency, "line_ids": line_ids}
-    return {key: line for key, line in parsed.items() if key not in blocked}, blocked
+        rate = next(iter(rates))
+        parsed[(period, item, tariff)] = {
+            "quantity": quantity, "rate": rate, "amount": subtotal, "source": group["source"],
+            "currency": currency, "line_ids": group["line_ids"], "tariff": tariff or None,
+            "billing_period": period}
+    return {key: line for key, line in parsed.items() if key[:2] not in blocked}, blocked
 
 
 class _CostLedger:
@@ -245,22 +315,11 @@ class _CostLedger:
         self.labor_currency = _currency(self.params.get("currency"))
         self.labor_rate = _rate(self.params, "labor_rate_per_hour")
         self.valid_from = _day(self.params.get("valid_from"))
+        self.company = data.metadata.get("dataset_origin") == "company"
+        rule = self.params.get("billing_period_rule")
+        self.billing_rule = rule if isinstance(rule, dict) and rule.get("approved_ref") else {}
         self.invoice_groups = []
-        self.rates, self.blocked_invoice_keys = _invoice_lines(data, self.issues, self.invoice_groups)
-        self.unrecognized_bill_periods = {
-            _period(issue.get("period")) for issue in self.issues
-            if issue["code"] == "unsupported_invoice_row"
-        }
-        currencies = {
-            _currency(row.get("currency"))
-            for rows in (data.tables.get("ai_invoice", ()), data.conflicts.get("ai_invoice", ()))
-            for row in rows
-        } - {None}
-        if self.labor_currency:
-            currencies.add(self.labor_currency)
-        self.currency = next(iter(currencies)) if len(currencies) == 1 else None
-        if len(currencies) > 1:
-            self.issues.append({"code": "mixed_currencies", "currencies": sorted(currencies)})
+        self.shared_costs = []
         self.known = defaultdict(lambda: ZERO)
         self.known_categories = defaultdict(lambda: defaultdict(lambda: ZERO))
         self.reasons = defaultdict(set)
@@ -303,6 +362,101 @@ class _CostLedger:
             row["enquiry_id"]: data.time("enquiries", row.get("received_at"))
             for row in data.tables.get("enquiries", ())
         }
+        # Scope the billing evidence (payer, account, period, purpose) before consolidating currencies.
+        in_scope, in_conflicts, self.scope_summary = self.scope_invoices()
+        self.rates, self.blocked_invoice_keys = _invoice_lines(data, self.issues, self.invoice_groups,
+                                                               rows=in_scope, conflicts=in_conflicts)
+        self.unrecognized_bill_periods = {
+            _period(issue.get("period")) for issue in self.issues
+            if issue["code"] in {"unsupported_invoice_row", "unrecognized_cost_purpose"}
+        }
+        currencies = {_currency(row.get("currency")) for row in (*in_scope, *in_conflicts)} - {None}
+        if self.labor_currency:
+            currencies.add(self.labor_currency)
+        self.currency = next(iter(currencies)) if len(currencies) == 1 else None
+        if len(currencies) > 1:
+            self.issues.append({"code": "mixed_currencies", "currencies": sorted(currencies)})
+
+    def analysis_months(self):
+        """Billing months the analysis can touch: each root's receipt through its checkpoint,
+        plus the months of usage linked to an analysed root. None when nothing is analysed."""
+        if not self.episodes:
+            return None
+        months = set()
+        for root in self.episodes:
+            start, end = self.received.get(root), self.checkpoints.get(root)
+            if start is None:
+                continue
+            cursor = self.local_date(start)
+            last = self.local_date(end) if end is not None and end >= start else cursor
+            if cursor is None or last is None:
+                continue
+            year, month = cursor.year, cursor.month
+            while (year, month) <= (last.year, last.month):
+                months.add(f"{year:04d}-{month:02d}")
+                year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        for run in self.data.tables.get("agent_runs", ()):
+            if self.contacts.get(run.get("enquiry_id")) is not None:
+                month = self.month(self.data.time("agent_runs", run.get("started_at")))
+                if month:
+                    months.add(month)
+        return months
+
+    def scope_invoices(self):
+        scope = self.params.get("cost_scope") or self.data.metadata.get("cost_scope") or {}
+        payer = scope.get("payer") if isinstance(scope, dict) else None
+        accounts = set(scope.get("accounts") or ()) if isinstance(scope, dict) else set()
+        months = self.analysis_months()
+        summary = {"payer": payer, "accounts": sorted(accounts),
+                   "periods": sorted(months) if months is not None else None,
+                   "excluded_rows": [], "separately_identified": defaultdict(lambda: defaultdict(lambda: ZERO)),
+                   "in_scope_currency_subtotals": defaultdict(lambda: ZERO),
+                   "out_of_scope_currency_subtotals": defaultdict(lambda: ZERO)}
+
+        def reason(row):
+            purpose = row.get("cost_purpose") or "production_agent"
+            if purpose not in COST_PURPOSES:
+                self.issues.append({"code": "unrecognized_cost_purpose", "period": row.get("period"),
+                                    "line_item": row.get("line_item"), "cost_purpose": purpose})
+                return None  # Unknown purposes stay in scope and keep affected costs incomplete.
+            if purpose != "production_agent":
+                return purpose
+            if payer and row.get("payer") and row.get("payer") != payer:
+                return "other_payer"
+            account = row.get("billing_account_id") or row.get("account_id")
+            if accounts and account and account not in accounts:
+                return "other_account"
+            if months is not None and _period(row.get("period")) and row["period"] not in months:
+                return "outside_analysis_periods"
+            return None
+
+        kept, kept_conflicts = [], []
+        for rows, target in ((self.data.tables.get("ai_invoice", ()), kept),
+                             (self.data.conflicts.get("ai_invoice", ()), kept_conflicts)):
+            for row in rows:
+                why = reason(row)
+                amount = _signed_decimal(row.get("amount"))
+                currency = _currency(row.get("currency")) or str(row.get("currency"))
+                if why is None:
+                    target.append(row)
+                    if amount is not None and target is kept:
+                        summary["in_scope_currency_subtotals"][currency] += amount
+                    continue
+                summary["excluded_rows"].append({
+                    "period": row.get("period"), "line_item": row.get("line_item"), "currency": currency,
+                    "amount_exact": _exact(amount), "reason": why, "tariff": tariff_key(row) or None,
+                    "source": _ref("ai_invoice.csv", "|".join(str(row.get(k) or "") for k in
+                                                              ("period", "line_item", "currency", "invoice_line_id")))})
+                if amount is not None:
+                    if why in COST_PURPOSES:
+                        summary["separately_identified"][why][currency] += amount
+                    else:
+                        summary["out_of_scope_currency_subtotals"][currency] += amount
+        summary["separately_identified"] = {purpose: {cur: _exact(v) for cur, v in by.items()}
+                                            for purpose, by in summary["separately_identified"].items()}
+        for key in ("in_scope_currency_subtotals", "out_of_scope_currency_subtotals"):
+            summary[key] = {cur: _exact(v) for cur, v in sorted(summary[key].items())}
+        return kept, kept_conflicts, summary
 
     def local_date(self, when):
         return when.astimezone(self.zone).date() if when is not None and self.zone is not None else None
@@ -311,11 +465,13 @@ class _CostLedger:
         day = self.local_date(when)
         return day.isoformat()[:7] if day is not None else None
 
-    def entry(self, category, period, amount, currency, refs, root, scope, allocation_rule, *, estimated=False):
+    def entry(self, category, period, amount, currency, refs, root, scope, allocation_rule, *, estimated=False,
+              tariff=None):
         self.entries.append({
-            "category": category, "period": period, "amount": _number(amount), "currency": currency,
-            "root_enquiry_id": root, "scope": scope, "allocation_rule": allocation_rule,
-            "refs": refs, "estimated": estimated,
+            "category": category, "period": period, "amount": _number(amount), "amount_exact": _exact(amount),
+            "currency": currency, "root_enquiry_id": root, "scope": scope, "allocation_rule": allocation_rule,
+            "refs": refs, "estimated": estimated, "tariff": tariff,
+            "cost_purpose": "production_agent" if category in USAGE_ITEMS else None,
         })
         if root is not None and scope in {"included", "excluded"} and self.currency is not None and currency == self.currency:
             self.known[root] += amount
@@ -331,13 +487,16 @@ class _CostLedger:
     def reconcile(self, category, period, amount, currency, source, known, *, estimated=False, **details):
         included = known.get("included", ZERO)
         excluded = known.get("excluded", ZERO) + known.get("outside_checkpoint", ZERO)
-        unallocated = amount - included - excluded
+        documented = known.get("documented_excluded", ZERO)
+        unallocated = amount - included - excluded - documented
         if abs(unallocated) < DECIMAL_DIVISION_RESIDUE:
             unallocated = ZERO
         self.reconciliation.append({
             "category": category, "period": period, "currency": currency, "source": source,
             "amount": _number(amount), "included": _number(included), "excluded": _number(excluded),
-            "unallocated": _number(unallocated), "estimated": estimated, **details,
+            "unallocated": _number(unallocated), "estimated": estimated,
+            "amount_exact": _exact(amount), "included_exact": _exact(included), "excluded_exact": _exact(excluded),
+            "documented_excluded_exact": _exact(documented), "unallocated_exact": _exact(unallocated), **details,
         })
         return unallocated
 
@@ -377,17 +536,30 @@ class _CostLedger:
             if active is not None and measured != active:
                 self.reasons[root].add("human_effort_without_matching_records")
 
+    def run_period(self, run, started, ended):
+        """Billing period of a run. Company data needs an approved rule for runs crossing periods."""
+        start_period, end_period = self.month(started), self.month(ended)
+        rule = self.billing_rule.get("cross_period_runs")
+        if start_period == end_period or rule == "start_period":
+            return start_period, None
+        if rule == "end_period":
+            return end_period, None
+        if self.company:
+            return start_period, "cross_period_run_unconfirmed"
+        return start_period, None
+
     def usage(self):
         meters = defaultdict(list)
         crossing = set()
         run_contacts = set()
         analysis_periods = set()
+        known_enquiries = {row.get("enquiry_id") for row in self.data.tables.get("enquiries", ())}
         for run in sorted(self.data.tables.get("agent_runs", ()), key=lambda row: row["run_id"]):
             contact = run.get("enquiry_id")
             root = self.contacts.get(contact)
             started = self.data.time("agent_runs", run.get("started_at"))
             ended = self.data.time("agent_runs", run.get("ended_at"))
-            period = self.month(started)
+            period, period_problem = self.run_period(run, started, ended) if started and ended else (None, None)
             cp = self.checkpoints.get(root)
             begin = self.contact_received.get(contact) or self.received.get(root)
             scope = self.scope(root)
@@ -396,7 +568,16 @@ class _CostLedger:
                 if root is not None:
                     self.reasons[root].add("incomplete_ai_metering")
                 continue
-            if root is not None and (begin is None or started < begin):
+            if period_problem and root is not None:
+                self.reasons[root].add(period_problem)
+            if root is None and contact not in self.contacts:
+                # Second reconciliation link: is this billed usage tied to an in-scope enquiry?
+                documented = run.get("usage_scope") == "excluded" and bool(run.get("usage_exclusion_ref"))
+                if contact in known_enquiries or documented:
+                    scope = "documented_excluded"  # a known enquiry outside the population, or a documented exclusion
+                else:
+                    scope = "orphan"  # potentially in scope; leaves affected costs incomplete
+            elif root is not None and (begin is None or started < begin):
                 scope = "unallocated"
                 self.reasons[root].add("invalid_run_episode_link")
             elif root is not None and (cp is None or ended > cp):
@@ -407,53 +588,29 @@ class _CostLedger:
                 run_contacts.add(root)
                 analysis_periods.add((period, root))
             source = _ref("agent_runs.json", run["run_id"])
+            tariff = tariff_key(run)
             for item, quantity in _meter(run).items():
-                meters[period, item].append((root, scope, source, quantity))
+                meters[period, item].append((root, scope, source, quantity, tariff))
 
-        for key in sorted(set(meters) | {key for key in self.rates if key[1] in USAGE_ITEMS}):
-            period, item = key
-            records = meters[key]
-            line = self.rates.get(key)
-            groups = defaultdict(lambda: ZERO)
-            known_quantity = sum((quantity for _, _, _, quantity in records if quantity is not None), ZERO)
-            missing_units = sum(quantity is None for _, _, _, quantity in records)
-            quantity_tolerance = CENT if item == "voice_minutes" else ZERO
-            mismatch = line is not None and bool(
-                missing_units or abs(known_quantity - line["quantity"]) > quantity_tolerance
-                or abs(known_quantity * line["rate"] - line["amount"]) > CENT
-                or known_quantity == ZERO and line["amount"] != ZERO
-            )
-            remaining = line["amount"] if line is not None else ZERO
-            remaining_quantity = known_quantity
-            for root, scope, source, quantity in records:
-                attributable = root is not None and scope in {"included", "excluded"}
-                if line is None and key in self.blocked_invoice_keys:
-                    if attributable:
-                        self.reasons[root].add("invalid_ai_usage_invoice")
-                    continue
-                if quantity is None or (line is None and quantity != ZERO):
-                    if attributable:
-                        self.reasons[root].add("missing_ai_meter_or_rate")
-                    continue
-                if line is None:
-                    continue
-                amount = quantity * line["rate"]
-                if not mismatch and quantity != ZERO:
-                    amount = remaining if quantity == remaining_quantity else line["amount"] * quantity / known_quantity
-                    remaining -= amount
-                    remaining_quantity -= quantity
-                groups[scope] += amount
-                basis = "unreconciled_meter_estimate" if mismatch else "metered_units_with_invoice_rounding"
-                self.entry(item, period, amount, line["currency"], [source, line["source"]],
-                           root, scope, basis, estimated=mismatch)
-                if mismatch and attributable:
-                    self.reasons[root].add("ai_usage_invoice_mismatch")
-            if line is not None:
-                self.reconcile(item, period, line["amount"], line["currency"], line["source"], {} if mismatch else groups,
-                               billed_quantity=_number(line["quantity"]), matched_meter_quantity=_number(known_quantity),
-                               known_unlinked_meter_cost=_number(groups["unallocated"]),
-                               modelled_meter_cost=_number(sum(groups.values(), ZERO)),
-                               missing_meter_count=missing_units, matched=not mismatch)
+        keys = set(meters) | {key[:2] for key in self.rates if key[1] in USAGE_ITEMS}
+        for period, item in sorted(keys):
+            records = meters[period, item]
+            lines = {key[2]: line for key, line in self.rates.items() if key[:2] == (period, item)}
+            run_tariffs = {record[4] for record in records if record[4]}
+            if set(lines) == {""}:
+                # One untariffed (blended) line proves the overall charge; it cannot split arms that
+                # used different tariffs.
+                matches = [("", lines[""], records, len(run_tariffs) > 1 and lines[""]["amount"] != ZERO)]
+            elif lines:
+                matches = [(tariff, line, [r for r in records if r[4] == tariff], False)
+                           for tariff, line in sorted(lines.items())]
+                for record in records:
+                    if record[4] not in lines and record[0] is not None and record[1] in {"included", "excluded"}:
+                        self.reasons[record[0]].add("usage_without_matching_tariff")
+            else:
+                matches = [("", None, records, False)]
+            for tariff, line, group_records, blended in matches:
+                self.price_usage(period, item, tariff, line, group_records, blended)
 
         bad_run_roots = {
             self.contacts.get(row.get("enquiry_id")) for row in self.data.conflicts.get("agent_runs", ())
@@ -468,6 +625,64 @@ class _CostLedger:
                     self.reasons[root].add("zero_ai_usage_unverified")
         return analysis_periods
 
+    def price_usage(self, period, item, tariff, line, records, blended):
+        key = (period, item)
+        groups = defaultdict(lambda: ZERO)
+        known_quantity = sum((record[3] for record in records if record[3] is not None), ZERO)
+        missing_units = sum(record[3] is None for record in records)
+        quantity_tolerance = CENT if item == "voice_minutes" else ZERO
+        mismatch = line is not None and bool(
+            missing_units or abs(known_quantity - line["quantity"]) > quantity_tolerance
+            or abs(known_quantity * line["rate"] - line["amount"]) > CENT
+            or known_quantity == ZERO and line["amount"] != ZERO
+        )
+        orphan_quantity = sum((r[3] for r in records if r[1] == "orphan" and r[3] is not None), ZERO)
+        excluded_quantity = sum((r[3] for r in records if r[1] == "documented_excluded" and r[3] is not None), ZERO)
+        remaining = line["amount"] if line is not None else ZERO
+        remaining_quantity = known_quantity
+        for root, scope, source, quantity, _ in records:
+            attributable = root is not None and scope in {"included", "excluded"}
+            if line is None and key in self.blocked_invoice_keys:
+                if attributable:
+                    self.reasons[root].add("invalid_ai_usage_invoice")
+                continue
+            if quantity is None or (line is None and quantity != ZERO):
+                if attributable:
+                    self.reasons[root].add("missing_ai_meter_or_rate")
+                continue
+            if line is None:
+                continue
+            amount = quantity * line["rate"]
+            if not mismatch and quantity != ZERO:
+                amount = remaining if quantity == remaining_quantity else line["amount"] * quantity / known_quantity
+                remaining -= amount
+                remaining_quantity -= quantity
+            groups[scope] += amount
+            basis = ("blended_rate_split_unverified" if blended else
+                     "unreconciled_meter_estimate" if mismatch else "metered_units_with_invoice_rounding")
+            self.entry(item, period, amount, line["currency"], [source, line["source"]],
+                       root, scope, basis, estimated=mismatch or blended, tariff=tariff or None)
+            if attributable and mismatch:
+                self.reasons[root].add("ai_usage_invoice_mismatch")
+            if attributable and blended:
+                self.reasons[root].add("blended_tariff_split_unverified")
+            if attributable and orphan_quantity:
+                self.reasons[root].add("in_scope_orphan_usage")
+        if line is not None:
+            self.reconcile(item, period, line["amount"], line["currency"], line["source"],
+                           {} if mismatch else groups,
+                           tariff=tariff or None, billed_quantity=_number(line["quantity"]),
+                           matched_meter_quantity=_number(known_quantity),
+                           known_unlinked_meter_cost=_number(groups["unallocated"] + groups["orphan"]),
+                           modelled_meter_cost=_number(sum(groups.values(), ZERO)),
+                           missing_meter_count=missing_units, matched=not mismatch,
+                           link_meters_to_invoice="matched" if not mismatch else "mismatch",
+                           link_meters_to_enquiries=("orphan_usage" if orphan_quantity else "complete"),
+                           orphan_meter_quantity=_number(orphan_quantity),
+                           documented_excluded_quantity=_number(excluded_quantity),
+                           documented_excluded_cost=_number(groups["documented_excluded"]),
+                           blended_tariff=blended)
+
     def fixed_costs(self, analysis_periods):
         ai_roots = defaultdict(list)
         roots_with_usage = defaultdict(set)
@@ -481,13 +696,19 @@ class _CostLedger:
             if period in self.unrecognized_bill_periods or None in self.unrecognized_bill_periods:
                 self.reasons[root].add("unsupported_invoice_charge")
         # Include months with charges or attributable follow-up even if no newly assigned root exists.
-        billed = {period for period, item in self.rates if item == "platform_fee"}
+        billed = {key[0] for key in self.rates if key[1] == "platform_fee"}
         blocked = {period for period, item in self.blocked_invoice_keys if item == "platform_fee" and _period(period)}
         months = sorted(set(ai_roots) | billed | blocked | {period for period, _ in analysis_periods})
         for period in months:
             roots = sorted(ai_roots[period])
             affected_roots = roots or roots_with_usage[period]
-            platform = self.rates.get((period, "platform_fee"))
+            platform_lines = [line for key, line in self.rates.items() if key[:2] == (period, "platform_fee")]
+            platform = None
+            if platform_lines:
+                platform = {"amount": sum((line["amount"] for line in platform_lines), ZERO),
+                            "currency": platform_lines[0]["currency"],
+                            "source": platform_lines[0]["source"] if len(platform_lines) == 1
+                            else _ref("ai_invoice.csv", f"{period}/platform_fee")}
             maintenance, setup = self.fixed_parameters(period)
             items = [
                 ("platform_fee", platform["amount"] if platform else _rate(self.params, "platform_fee_month"),
@@ -496,6 +717,9 @@ class _CostLedger:
                 ("maintenance", maintenance, self.labor_currency, _ref(COST_PARAMETERS, "maintenance_month"), True),
                 ("amortized_setup", setup, self.labor_currency, _ref(COST_PARAMETERS, "setup_cost"), True),
             ]
+            if "oversight_month" in self.params:  # human oversight of the agent, when the client supplies it
+                items.append(("oversight", _rate(self.params, "oversight_month"), self.labor_currency,
+                              _ref(COST_PARAMETERS, "oversight_month"), True))
             for category, amount, currency, source, estimated in items:
                 if category == "platform_fee" and period in blocked:
                     # An absent invoice can use the disclosed estimate. Contradictions need review.
@@ -542,8 +766,23 @@ class _CostLedger:
         elif amount:
             self.entry(category, period, amount, currency, [source], None, "unallocated",
                        "no_ai_root_volume_for_billing_month", estimated=estimated)
-        self.reconcile(category, period, amount, currency, source, by_scope, estimated=estimated,
-                       allocation_population=len(roots))
+        unallocated = self.reconcile(category, period, amount, currency, source, by_scope, estimated=estimated,
+                                     allocation_population=len(roots))
+        periods = ("approved" if self.billing_rule else "unapproved" if self.company else "modeled_calendar_month")
+        if self.company and not self.billing_rule:
+            for root in roots:
+                self.reasons[root].add("shared_cost_billing_periods_unapproved")
+        self.shared_costs.append({
+            "period": period, "category": category, "currency": currency, "amount_exact": _exact(amount),
+            "effective_from": (self.valid_from.isoformat() if estimated and self.valid_from else period + "-01"),
+            "basis": "modeled" if estimated else "invoiced",
+            "included_scope": "AI-assigned root requests received in the billing month",
+            "allocation_rule": "equal share per AI root request" if roots else "no allocation population",
+            "allocation_denominator": len(roots),
+            "allocated_exact": _exact(sum(by_scope.values(), ZERO)), "unallocated_exact": _exact(unallocated),
+            "billing_periods": periods, "billing_period_rule_ref": self.billing_rule.get("approved_ref"),
+            "source": source,
+        })
 
     def result(self):
         self.labor()
@@ -566,9 +805,14 @@ class _CostLedger:
             if self.currency is None:
                 self.reasons[root].add("consolidated_currency_unavailable")
             reasons = sorted(self.reasons[root])
+            known = self.currency and (root in self.known_categories or not reasons)
             per_episode[root] = {
                 "total_cost": _number(self.known[root]) if not reasons else None,
-                "known_cost": _number(self.known[root]) if self.currency and (root in self.known_categories or not reasons) else None,
+                "known_cost": _number(self.known[root]) if known else None,
+                "total_cost_exact": _exact(self.known[root]) if not reasons else None,
+                "known_cost_exact": _exact(self.known[root]) if known else None,
+                "by_category_exact": {category: _exact(amount)
+                                      for category, amount in sorted(self.known_categories[root].items())},
                 "complete": not reasons,
                 "estimated": root in self.estimated,
                 "unknown_reasons": reasons,
@@ -582,6 +826,10 @@ class _CostLedger:
             "reconciliation": self.reconciliation,
             "invoice_groups": self.invoice_groups,
             "invoice_grain": sorted({group["grain"] for group in self.invoice_groups}),
+            "scope": self.scope_summary,
+            "shared_costs": self.shared_costs,
+            "arithmetic": "Money and durations are calculated as decimals; *_exact fields carry the unrounded "
+                          "values and numeric fields are rounded for display.",
             "issues": self.issues,
             "staffing": self.data.tables.get("staffing", []),
             "realized_cash_savings": None,

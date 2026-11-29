@@ -48,6 +48,7 @@ ANALYSIS_KEYS = {"ai_invoice": ("period", "line_item", "currency"),
 OPTIONAL_TABLES = frozenset({"ai_invoice_reconciliation", "company_qa", "allocations", "experiment_manifest"})
 # Company invoices identify each billed line; monthly aggregates use ANALYSIS_KEYS.
 INVOICE_LINE_KEYS = ("billing_account_id", "invoice_id", "invoice_line_id")
+TARIFF_IDENTITY_KEYS = ("provider", "account_id", "billed_model")
 
 
 def record_identity(table: str, row: dict) -> str | None:
@@ -57,7 +58,10 @@ def record_identity(table: str, row: dict) -> str | None:
             return "line:" + "|".join(row[key].strip() for key in INVOICE_LINE_KEYS)
         return None  # A partial line identity cannot be deduplicated safely.
     if table in ANALYSIS_KEYS:
-        return "|".join(str(row.get(column) or "") for column in ANALYSIS_KEYS[table])
+        identity = "|".join(str(row.get(column) or "") for column in ANALYSIS_KEYS[table])
+        tariff = [str(row.get(column) or "") for column in TARIFF_IDENTITY_KEYS]
+        # Aggregates billed under separate tariffs (provider, account, billed model) are distinct records.
+        return identity + "|" + "|".join(tariff) if table == "ai_invoice" and any(tariff) else identity
     record_id = row.get((TABLES | ANALYSIS_TABLES)[table][1][0])
     return record_id if isinstance(record_id, str) and record_id.strip() else None
 EXPORT_FILENAMES = frozenset(filename for filename, _ in (TABLES | ANALYSIS_TABLES).values()) | {

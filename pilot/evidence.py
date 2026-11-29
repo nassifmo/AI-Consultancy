@@ -143,7 +143,7 @@ def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
         events[(row.get("booking_ref") or "").strip().upper()].append(row)
     labour_rate = _decimal((data.cost_parameters or {}).get("labor_rate_per_hour"))
     rates, _ = _invoice_lines(data, [])
-    verified_periods = {period for period, _ in rates}
+    verified_periods = {key[0] for key in rates}
 
     basis = ("In-scope (status, delay) enquiries received inside the study period; "
              "recorded continuations of an earlier enquiry are excluded.")

@@ -74,6 +74,18 @@ class UpgradeValueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "within the comparison follow-up"):
             assess_upgrade(analysis, BASE, UPGRADE, "verified_resolution_within_target", target_hours=168.1)
 
+    def test_integer_second_target_is_inclusive_and_legacy_hours_round_to_seconds(self):
+        analysis = _analysis([("resolved", True, 3900), ("resolved", True, 3901)], [PASS])
+        result = assess_upgrade(analysis, BASE, UPGRADE, "verified_resolution_within_target", target_seconds=65 * 60)
+        self.assertEqual((result["target_seconds"], result["metrics"][BASE]["successes"]), (3900, 1))
+        legacy = assess_upgrade(analysis, BASE, UPGRADE, "verified_resolution_within_target", target_hours=65 / 60)
+        self.assertEqual((legacy["target_seconds"], legacy["metrics"][BASE]["successes"]), (3900, 1))
+        for bad in (3900.5, 0, True):
+            with self.assertRaisesRegex(ValueError, "time target"):
+                assess_upgrade(analysis, BASE, UPGRADE, "verified_resolution_within_target", target_seconds=bad)
+        with self.assertRaisesRegex(ValueError, "not both"):
+            assess_upgrade(analysis, BASE, UPGRADE, "verified_resolution_within_target", 1, target_seconds=3600)
+
     def test_lower_cost_lower_success_has_a_loss_threshold(self):
         analysis = _analysis([PASS, PASS], [PASS, FAIL], base_cost=1.5, upgrade_cost=1)
         result = assess_upgrade(analysis, BASE, UPGRADE, "verified_resolution", value_per_success=1)

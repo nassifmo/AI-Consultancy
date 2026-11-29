@@ -191,23 +191,33 @@ def _service(evidence: PilotEvidence) -> dict:
     }
 
 
-def _break_even(handling_delta: Decimal | None, service: dict) -> dict:
-    gain = service["verified_timely_correct_rate_difference"]
-    bounds = service["timely_correct_rate_difference_bounds"]
-    result = {"status": "unavailable", "point_price_per_extra_timely_resolution": None,
-              "price_range": None, "excludes_downstream_and_capacity": True}
-    if handling_delta is None or gain is None or bounds is None:
+def break_even_thresholds(cost_delta: Decimal | None, gain: Decimal | None,
+                          bounds: tuple[Decimal, Decimal] | None) -> dict:
+    """Price per extra success at which a cost increase breaks even.
+
+    ``cost_delta`` is the candidate's extra cost per enquiry, ``gain`` the extra successes per
+    enquiry and ``bounds`` their range. The worst-case threshold is unbounded (None) when the
+    lower bound of the gain is not positive. Shared by the pilot assessment and the finance package.
+    """
+    result = {"status": "unavailable", "point": None, "range": None}
+    if cost_delta is None or gain is None or bounds is None:
         return result
-    if handling_delta <= 0:
+    if cost_delta <= 0:
         return {**result, "status": "no_positive_handling_premium"}
     if bounds[1] <= 0:
         return {**result, "status": "no_positive_gain_on_selected_metric"}
     return {
-        **result,
         "status": "conditional_range" if bounds[0] > 0 else "no_finite_worst_case_threshold",
-        "point_price_per_extra_timely_resolution": handling_delta / gain if gain > 0 else None,
-        "price_range": (handling_delta / bounds[1], handling_delta / bounds[0] if bounds[0] > 0 else None),
+        "point": cost_delta / gain if gain > 0 else None,
+        "range": (cost_delta / bounds[1], cost_delta / bounds[0] if bounds[0] > 0 else None),
     }
+
+
+def _break_even(handling_delta: Decimal | None, service: dict) -> dict:
+    shared = break_even_thresholds(handling_delta, service["verified_timely_correct_rate_difference"],
+                                   service["timely_correct_rate_difference_bounds"])
+    return {"status": shared["status"], "point_price_per_extra_timely_resolution": shared["point"],
+            "price_range": shared["range"], "excludes_downstream_and_capacity": True}
 
 
 def assess_pilot_economics(data: PilotEvidence | dict) -> dict:
