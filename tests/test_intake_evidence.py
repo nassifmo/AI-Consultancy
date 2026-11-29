@@ -97,6 +97,27 @@ class MeasurementReadinessTests(unittest.TestCase):
         self.assertIn("tracking_availability_unknown", reasons)
         self.assertIn("work_coverage_unconfirmed", {r["reason"] for r in results["human_work"]["reasons"]})
 
+    def test_company_qa_records_check_responses_and_approved_mapping(self):
+        with TemporaryDirectory() as temporary:
+            exports = build(temporary, total=3)
+            meta = json.loads((exports / "export_metadata.json").read_text())
+            meta["company_qa_mapping"] = {"approved_by": "QA lead", "criteria": {"accuracy": {
+                "evaluator_criterion": "eta_accuracy", "rubric_version": "QA-1",
+                "labels": {"Pass": "pass", "Fail": "fail"}}}}
+            (exports / "export_metadata.json").write_text(json.dumps(meta))
+            base = {"enquiry_id": "E000", "criterion_key": "accuracy", "rubric_version": "QA-1", "label": "Pass",
+                    "reviewed_at": "2026-03-06T09:00:00+00:00", "scope_ref": "sample-1", "source_ref": "qa.xlsx"}
+            write_csv(exports / "company_qa.csv", [
+                {**base, "review_id": "Q1", "response_id": "R000"},
+                {**base, "review_id": "Q2", "response_id": "R999"},
+                {**base, "review_id": "Q3", "response_id": "R001", "enquiry_id": "E001", "rubric_version": "QA-2"},
+                {**base, "review_id": "Q4", "response_id": "R002", "enquiry_id": "E002", "criterion_key": "tone"},
+            ])
+            qa = by_key(measurement_readiness(load_exports(exports, analysis=True)))["company_qa"]
+        self.assertEqual((qa["population"], qa["usable"]), (4, 1))
+        self.assertEqual({r["reason"] for r in qa["reasons"]},
+                         {"qa_response_unmatched", "qa_rubric_mismatch", "qa_criterion_unmapped"})
+
     def test_inspection_reports_measurements_and_limitations(self):
         with TemporaryDirectory() as temporary:
             inspection = inspect_exports(build(temporary, blank_replies=5, total=10))

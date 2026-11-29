@@ -13,6 +13,7 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from evaluator.cohorts import ARMS, METHODS
+from evaluator.company_qa import _mapping as qa_mapping
 from evaluator.economics import _invoice_lines
 from evaluator.exports import MEASURED_WORK_METHODS
 from evaluator.tracking import Tracking, creation_time_is_visibility
@@ -49,6 +50,10 @@ REASONS = {
     "qa_response_unmatched": "The QA review names a response that is not in the approved exports.",
     "qa_enquiry_mismatch": "The QA review's enquiry does not match the response's recorded enquiry.",
     "qa_field_missing": "The QA review lacks a criterion, rubric version, label or scope reference.",
+    "qa_criterion_mapping_missing": "No approved criterion mapping is supplied (export_metadata.json company_qa_mapping).",
+    "qa_criterion_unmapped": "The QA criterion has no approved mapping to an evaluator criterion.",
+    "qa_rubric_mismatch": "The QA rubric version differs from the approved mapping's rubric.",
+    "qa_label_unmapped": "The QA label has no approved mapping to pass, fail, unknown or not applicable.",
 }
 
 
@@ -252,8 +257,19 @@ def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
         qa = _Measurement("company_qa", "Company QA reference",
                           "Each supplied company QA review record.", ["company_qa.csv", "responses.csv"])
         by_response = {r.get("response_id"): r.get("enquiry_id") for r in tables.get("responses", ())}
+        mapping, _ = qa_mapping(data.metadata)
         for row in qa_rows:
             reasons = []
+            spec = (mapping or {}).get("criteria", {}).get(row.get("criterion_key"))
+            if mapping is None:
+                reasons.append("qa_criterion_mapping_missing")
+            elif spec is None:
+                reasons.append("qa_criterion_unmapped")
+            else:
+                if row.get("rubric_version") != spec["rubric_version"]:
+                    reasons.append("qa_rubric_mismatch")
+                if row.get("label") not in spec["labels"]:
+                    reasons.append("qa_label_unmapped")
             response = row.get("response_id")
             if response not in by_response:
                 reasons.append("qa_response_unmatched")
