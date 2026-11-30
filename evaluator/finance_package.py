@@ -465,6 +465,37 @@ def _capacity(analysis, arms):
             "note": "Released active hours are capacity, not cash; they are not added to financial totals."}
 
 
+def _assumption_sensitivity(cost_delta, gain, bounds, interval):
+    """Break-even under the largest evidence assumptions: the gain's point, sampling and unknown-outcome limits."""
+    if cost_delta is None:
+        return []
+    cases = [("Observed difference (point estimate)", gain)]
+    if isinstance(interval, dict):
+        level = f"{Decimal(str(interval.get('confidence', 0.95))) * 100:.0f}%"
+        cases += [(f"Lower limit of the {level} sampling interval", _optional_decimal(interval.get("lower"))),
+                  (f"Upper limit of the {level} sampling interval", _optional_decimal(interval.get("upper")))]
+    if bounds:
+        cases += [("Unknown outcomes least favourable", bounds[0]),
+                  ("Unknown outcomes most favourable", bounds[1])]
+    rows = []
+    for assumption, value in cases:
+        if value is None:
+            continue
+        if cost_delta == 0:
+            threshold, reading = "0.00", "same handling cost: the service difference decides"
+        elif value > 0:
+            threshold = money(cost_delta / value) if cost_delta > 0 else "0.00"
+            reading = "break-even value per extra success" if cost_delta > 0 else "cheaper and better: no threshold"
+        elif cost_delta < 0:
+            threshold = money(cost_delta / value) if value < 0 else "0.00"
+            reading = "value per lost success that cancels the saving" if value < 0 else "cheaper with no loss"
+        else:
+            threshold, reading = "unbounded", "no gain: no price recovers the extra cost"
+        rows.append({"assumption": assumption, "extra_successes_per_enquiry": _number_text(value),
+                     "threshold": threshold, "reading": reading})
+    return rows
+
+
 def _scenario(record, outcome, cost_delta, basis, values):
     metric = (record.get("metrics") or {}).get(outcome)
     if not metric:
@@ -500,6 +531,7 @@ def _scenario(record, outcome, cost_delta, basis, values):
     return {
         "status": "conditional" if cost_delta is not None and gain is not None else "unavailable",
         "basis": basis, "threshold_status": shared["status"],
+        "assumption_sensitivity": _assumption_sensitivity(cost_delta, gain, bounds, difference.get("interval")),
         "break_even_per_extra_success": money(shared["point"]),
         "worst_case": worst, "best_case": money(shared["range"][0]) if shared["range"] else None,
         "sensitivity": sensitivity, "explanation": explanation,

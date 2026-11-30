@@ -9,13 +9,15 @@ and "Request AI assistance". Nothing here changes a deployment.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+import json
 from pathlib import Path
 
 import streamlit as st
 
 from evaluator.attribution import get_comparison
-from evaluator.decision_store import DecisionStore
+from evaluator.decision_store import SERVICE_OWNER_TERMS, DecisionStore
 from evaluator.decisions import REVIEW_SCOPES, assess_decision
 from evaluator.finance_package import build_finance_package
 from evaluator.reporting import label, write_run_bundle
@@ -25,6 +27,8 @@ from ui_components import evidence_table, select_pair
 HERE = Path(__file__).resolve().parent
 RUNS = HERE / "runs"
 DECISIONS = HERE / "decisions"
+DOWNSTREAM_EXAMPLE = HERE / "qa" / "fixtures" / "downstream_demo.json"
+MAX_DOWNSTREAM_BYTES = 5 * 1024**2
 STATUS_TEXT = {
     "decision_grade": "Decision grade: randomized, reconciled and adequately sized",
     "descriptive": "Descriptive only: the design does not support a causal reading",
@@ -99,6 +103,8 @@ def render_comparison_record(result):
                    + (", ".join(f"{label(key)} {value}" for key, value in (counts.get("excluded") or {}).items()) or "none"))
         if (record.get("handling_breakdown") or {}).get("note"):
             st.caption(record["handling_breakdown"]["note"])
+    with st.expander("Assignment and handling timeline by enquiry"):
+        _assignment_timeline(result, record)
     safety = record.get("safety") or {}
     with st.expander("Safety bounds", expanded=safety.get("status") == "gap"):
         st.write(f"{safety.get('confidence', 0):.0%} {safety.get('sided', '')}-sided "
@@ -111,10 +117,103 @@ def render_comparison_record(result):
     return record
 
 
+def _seconds_after(start, seconds):
+    if not start or seconds is None:
+        return None
+    return (datetime.fromisoformat(start) + timedelta(seconds=seconds)).isoformat()
+
+
+def _assignment_timeline(result, record):
+    """Per-enquiry assignment against handling, for the pair's population (including exclusions)."""
+    arms = (record["comparator"], record["candidate"])
+    allocation = {row.split("#", 1)[1]: row for row in record.get("refs", ()) if row.startswith("allocations.csv#")}
+    rows = []
+    for episode in result.get("episodes", ()):
+        if episode.get("assigned_arm") not in arms:
+            continue
+        received, assigned = episode.get("received_at"), episode.get("assignment_at")
+        order = ("not recorded" if not assigned else
+                 "before receipt" if assigned < received else "at receipt" if assigned == received else "after receipt")
+        rows.append({
+            "Enquiry": episode["root_enquiry_id"], "Assigned policy": episode["assigned_arm"],
+            "Customer": episode.get("customer_id"), "Eligible": "yes" if episode.get("eligible") else "no",
+            "Exclusions": ", ".join(episode.get("exclusion_reasons") or ()),
+            "Received": received, "Assigned at": assigned, "Assignment vs receipt": order,
+            "Method": episode.get("assignment_method"),
+            "Allocation record": episode.get("assignment_ref") or allocation.get(f"ALLOC-{episode['root_enquiry_id']}", ""),
+            "Handling": "AI only" if episode.get("ai_only_handling") else "human involved",
+            "Human recovery": "yes" if episode.get("human_recovery") else "",
+            "First reply": _seconds_after(received, episode.get("first_reply_seconds")),
+            "Resolved": episode.get("resolved_at"), "Outcome": episode.get("outcome"),
+        })
+    selected = evidence_table(rows, key=f"timeline:{record['comparison_id']}", title="Enquiries in the pair",
+                              filters=("Assigned policy", "Eligible", "Handling", "Assignment vs receipt"))
+    if selected:
+        st.write(f"**{selected['Enquiry']}** · assigned to {selected['Assigned policy']} "
+                 f"({selected['Method'] or 'method not recorded'})")
+        events = [("Received", selected["Received"]), ("Assigned", selected["Assigned at"]),
+                  ("First reply", selected["First reply"]), ("Resolved", selected["Resolved"])]
+        for name, at in sorted((event for event in events if event[1]), key=lambda event: event[1]):
+            st.text(f"{at}  {name}")
+        st.caption("Assigned groups stay intact: fallbacks, human rescues and crossovers count in the assigned group. "
+                   f"Allocation record: {selected['Allocation record'] or 'none'}.")
+
+
+# ------------------------------------------------------------------ downstream expense trail
+
+def downstream_rows(package):
+    """Included and excluded downstream items of one finance package, as table rows."""
+    view = package["views"]["downstream"]
+    return [{"Item": item.get("item_id"), "Enquiry": item.get("root_enquiry_id") or "",
+             "Arm": item.get("arm") or "", "Kind": item.get("kind", ""),
+             "Reverses": item.get("reverses") or "", "Net": item.get("net") or item.get("amount"),
+             "Settlement": item.get("settlement", ""), "Payer": item.get("payer", ""),
+             "Bucket": item.get("bucket_id", ""), "Source": item.get("source", ""),
+             "Posted": item.get("posted_at", ""), "Status": status}
+            for item, status in [*((i, "included") for i in view.get("items", ())),
+                                 *((i, f"excluded: {i.get('reason')}") for i in view.get("excluded_items", ()))]]
+
+
+def session_downstream_items():
+    """Downstream items from the finance packages built in this session (no new calculation)."""
+    rows, seen = [], set()
+    for key, held in list(st.session_state.items()):
+        if not str(key).startswith("review:finance:") or not isinstance(held, dict):
+            continue
+        for row in downstream_rows(held["package"]):
+            identity = (row["Item"], row["Enquiry"], row["Status"])
+            if identity not in seen:
+                seen.add(identity)
+                rows.append(row)
+    return rows
+
+
+def render_downstream_trail(rows, *, key, title="Downstream incidents, expenses and credits"):
+    """incident → expense → credit, from the finance package's reconciled downstream items."""
+    selected = evidence_table(rows, key=key, title=title, filters=("Arm", "Kind", "Payer", "Settlement", "Status"),
+                              empty_reason="No downstream records are in a finance package built in this session.")
+    if selected:
+        original = selected["Reverses"] or selected["Item"]
+        chain = [row for row in rows if row["Item"] == original or row["Reverses"] == original]
+        st.write("**Trace**")
+        st.text(f"Enquiry  : {selected['Enquiry'] or 'none'} · arm {selected['Arm'] or 'not compared'}")
+        for row in chain:
+            st.text(f"{row['Kind']:<8} : {row['Item']} {row['Net']} · {row['Settlement']} · payer {row['Payer']} · "
+                    f"{row['Source']} · {row['Status']}")
+        net = sum((Decimal(str(row["Net"])) for row in chain if row["Status"] == "included" and row["Net"]),
+                  Decimal(0))
+        st.caption(f"Net counted for this incident: {money(net)}. Each source document line counts once.")
+
+
 # ------------------------------------------------------------------ finance package
+
+def _refs(text):
+    return [ref.strip() for ref in text.split(",") if ref.strip()]
+
 
 def _finance_form(result, record):
     ledger = result.get("cost_ledger", {})
+    synthetic = (result.get("data_readiness") or {}).get("dataset_origin") == "synthetic"
     period = (result.get("data_readiness") or {}).get("study_period") or record["scope"].get("enrolment_window") or []
     start = str(period[0])[:7] if period else date.today().strftime("%Y-%m")
     with st.form(f"finance_inputs:{record['comparison_id']}"):
@@ -128,26 +227,62 @@ def _finance_form(result, record):
         freeze = third.text_input("Ledger freeze (ISO time)", value=f"{date.today().isoformat()}T00:00:00+00:00")
         review_ref = first.text_input("Interval review reference", value="",
                                       help="Reference to the review of the comparison interval. Leave blank to omit.")
-        downstream = second.selectbox("Downstream costs", ["not_assessed", "out_of_scope"], format_func=label)
-        values = third.text_input("Values per extra success (comma separated)", value="",
-                                  help="Sensitivity values only; the break-even threshold is always shown.")
+        values = second.text_input("Values per extra success (comma separated)", value="",
+                                   help="Optional values to test. Break-even under the largest assumptions is always shown.")
+        statuses = ["illustrative"] if synthetic else ["illustrative", "company_reviewed"]
+        evidence_status = third.selectbox("Evidence status", statuses, format_func=label,
+                                          help="Synthetic data stays illustrative.")
+        st.write("**Downstream incidents and expenses**")
+        scope_col, file_col = st.columns([1, 2])
+        downstream = scope_col.selectbox("Downstream scope", ["not_assessed", "out_of_scope", "included"],
+                                         format_func=label)
+        upload = file_col.file_uploader("Downstream records (JSON with buckets and records)", type=["json"],
+                                        help="Fields are listed in docs/INTERFACES_ATTRIBUTION_FINANCE_DECISION.md.")
+        example = file_col.checkbox("Use the synthetic demo records (qa/fixtures/downstream_demo.json)",
+                                    value=False, disabled=not synthetic)
+        st.write("**Finance review**")
+        review_col, reviewer_col, refs_col = st.columns(3)
+        review_state = review_col.selectbox("Package review", ["draft", "reviewed"], format_func=label)
+        reviewer = reviewer_col.text_input("Finance reviewer")
+        review_refs = refs_col.text_input("Finance evidence references (comma separated)")
         submitted = st.form_submit_button("Recalculate scenario")
     if not submitted:
         return None
     inputs = {"outcome": OUTCOMES[outcome], "payer": payer.strip(), "currency": currency.strip().upper(),
               "horizon": [horizon_start.strip(), horizon_end.strip()], "ledger_freeze": freeze.strip(),
-              "downstream": {"scope": downstream}, "evidence_status": "illustrative"}
+              "downstream": {"scope": downstream}, "evidence_status": evidence_status}
+    if downstream == "included":
+        if upload is not None:
+            if upload.size > MAX_DOWNSTREAM_BYTES:
+                raise ValueError("The downstream records file exceeds 5 MiB.")
+            spec = json.loads(upload.getvalue().decode("utf-8-sig"))
+        elif example:
+            spec = json.loads(DOWNSTREAM_EXAMPLE.read_text(encoding="utf-8"))
+        else:
+            raise ValueError("Upload downstream records or choose another downstream scope.")
+        if not isinstance(spec, dict):
+            raise ValueError("Downstream records must be a JSON object.")
+        inputs["downstream"] = {key: value for key, value in spec.items()
+                                if key in ("scope", "buckets", "records", "required_buckets")}
+        inputs["downstream"]["scope"] = "included"
     if review_ref.strip():
         inputs["uncertainty"] = {"source": "comparison_record", "review_ref": review_ref.strip()}
     if values.strip():
-        inputs["scenario"] = {"values_per_success": [value.strip() for value in values.split(",") if value.strip()]}
+        inputs["scenario"] = {"values_per_success": _refs(values)}
+    if review_state == "reviewed" or reviewer.strip() or review_refs.strip():
+        inputs["review"] = {"state": review_state, "reviewer": reviewer.strip() or None,
+                            "evidence_refs": _refs(review_refs)}
     return inputs
 
 
 def render_finance(result, policy, record):
     st.subheader("Financial assessment")
     key = _state("finance", record["comparison_id"])
-    inputs = _finance_form(result, record)
+    try:
+        inputs = _finance_form(result, record)
+    except (ValueError, UnicodeDecodeError) as error:
+        st.error(str(error))
+        inputs = None
     if inputs is not None:
         try:
             bundle = write_run_bundle(RUNS, result, policy)
@@ -181,9 +316,26 @@ def render_finance(result, policy, record):
         for line in scenario.get("explanation", ()):
             st.text(line)
         st.text(f"Worst case: {scenario.get('worst_case')} · best case: {money(scenario.get('best_case'))}")
+        for reason in downstream.get("reasons", ()):
+            st.text(f"Downstream: {label(reason['code'])} {reason.get('detail') or ''}")
         capacity = package.get("capacity") or {}
         st.text(f"Active hours released per 1,000 enquiries: {money(capacity.get('active_hours_released_per_1000'))} "
                 f"({capacity.get('note', '')})")
+    if scenario.get("assumption_sensitivity"):
+        st.write("**Sensitivity to the largest assumptions**")
+        st.dataframe([{"Assumption": row["assumption"],
+                       "Extra successes per 1,000": f"{Decimal(row['extra_successes_per_enquiry']) * 1000:,.1f}",
+                       "Threshold": money(row["threshold"]) if row["threshold"] != "unbounded" else "unbounded",
+                       "Reading": row["reading"]} for row in scenario["assumption_sensitivity"]], hide_index=True)
+    if scenario.get("sensitivity"):
+        st.dataframe([{"Value per success": row["value_per_success"],
+                       "Net value per enquiry": money(row["net_value_per_enquiry"]),
+                       "Range with unknown outcomes": " to ".join(map(money, row["net_value_bounds"] or ())) or "n/a"}
+                      for row in scenario["sensitivity"]], hide_index=True)
+    if downstream.get("scope") == "included":
+        with st.expander("Downstream buckets and items", expanded=downstream["status"] != "reconciled"):
+            st.dataframe(downstream.get("buckets", []), hide_index=True)
+            render_downstream_trail(downstream_rows(package), key=f"downstream:{package['package_id']}")
     return package, held["bundle"]
 
 
@@ -245,6 +397,7 @@ def render_decision(result, record, package, bundle):
                 st.error(str(error))
     if saved is not None:
         _review_record(store, saved)
+    render_decision_history(store, decision["lineage_key"], current_id=decision["decision_id"])
     return decision, saved
 
 
@@ -279,14 +432,62 @@ def _review_record(store, saved):
         disposition = first.selectbox("Disposition", ["approve", "reject"])
         refs = second.text_input("Evidence references (comma separated)")
         notes = st.text_area("Notes", max_chars=4000)
+        terms = None
+        if saved["suggested_action"] == "propose_monitored_expansion":
+            st.caption("Service owner approval of an expansion also records these terms.")
+            term_cols = st.columns(4)
+            terms = {key: column.text_input(label(key), key=f"terms:{decision_id}:{key}")
+                     for column, key in zip(term_cols, SERVICE_OWNER_TERMS)}
         if st.form_submit_button("Record review"):
             try:
                 store.review(decision_id, reviewer=reviewer, role=role, scope=scope, disposition=disposition,
-                             notes=notes, evidence_refs=[ref.strip() for ref in refs.split(",") if ref.strip()],
-                             fingerprint=saved["decision_fingerprint"])
+                             notes=notes, evidence_refs=_refs(refs), fingerprint=saved["decision_fingerprint"],
+                             service_owner_terms=terms)
                 st.rerun()
             except (OSError, ValueError) as error:
                 st.error(str(error))
+    with st.form(f"company_approval:{decision_id}"):
+        st.write("**Formal company approval** (records the company's own approval reference; changes no deployment)")
+        first, second = st.columns(2)
+        reference = first.text_input("Company approval reference")
+        recorded_by = second.text_input("Recorded by")
+        if st.form_submit_button("Record company approval"):
+            try:
+                store.record_company_approval(decision_id, reference=reference, recorded_by=recorded_by,
+                                              fingerprint=saved["decision_fingerprint"])
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(str(error))
+
+
+def render_decision_history(store, lineage_key, *, current_id=None):
+    """Earlier decision versions for the same pair, comparison, outcome and run; select one to reopen it."""
+    try:
+        identifiers = store.history(lineage_key)
+    except (OSError, ValueError) as error:
+        st.error(f"The decision history could not be read: {error}")
+        return
+    rows = []
+    for identifier in identifiers:
+        try:
+            opened = store.open(identifier, verify_artifacts=False)
+        except (OSError, ValueError) as error:
+            rows.append({"Decision": identifier, "Action": "", "State": f"unreadable: {error}", "Created": "",
+                         "Finance package": "", "Current": ""})
+            continue
+        created = next((event["at"] for event in opened["events"] if event["kind"] == "created"), "")
+        rows.append({"Decision": identifier, "Action": opened["suggested_action"], "State": opened["approval_state"],
+                     "Created": created,
+                     "Finance package": ((opened.get("bindings") or {}).get("finance") or {}).get("package_id", ""),
+                     "Current": "yes" if identifier == current_id else ""})
+    selected = evidence_table(rows, key=f"history:{lineage_key}", title="Decision versions",
+                              filters=("State", "Action"), empty_reason="No decision has been saved for this pair yet.")
+    if selected and selected["Decision"] != current_id and not selected["State"].startswith("unreadable"):
+        st.write(f"**Reopened {selected['Decision']}**")
+        try:
+            _review_record(store, store.open(selected["Decision"]))
+        except (OSError, ValueError) as error:
+            st.error(f"The saved decision failed verification: {error}")
 
 
 def render_assistance(result, decision):

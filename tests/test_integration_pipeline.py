@@ -73,3 +73,18 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(by_seconds["value_assessment"]["target_seconds"], 3900)
         self.assertEqual(json.dumps(by_seconds, sort_keys=True, default=str),
                          json.dumps(by_hours, sort_keys=True, default=str))
+
+
+@unittest.skipUnless((DEMO / "experiment_manifest.json").exists(), "demo dataset with allocations not generated")
+class SensitivityTests(unittest.TestCase):
+    def test_break_even_is_shown_under_the_largest_assumptions(self):
+        from evaluator.finance_package import _assumption_sensitivity
+        from decimal import Decimal
+
+        rows = _assumption_sensitivity(Decimal("4"), Decimal("0.1"), (Decimal("-0.3"), Decimal("0.2")),
+                                       {"confidence": 0.95, "lower": 0.05, "upper": 0.15})
+        by_name = {row["assumption"]: row["threshold"] for row in rows}
+        self.assertEqual(by_name["Observed difference (point estimate)"], "40.00")
+        self.assertEqual(by_name["Lower limit of the 95% sampling interval"], "80.00")
+        self.assertEqual(by_name["Unknown outcomes least favourable"], "unbounded")
+        self.assertEqual(by_name["Unknown outcomes most favourable"], "20.00")

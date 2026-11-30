@@ -78,6 +78,21 @@ versioned artifact stored beside, not inside, the run bundle; it never changes t
 }
 ```
 
+Downstream input (`inputs["downstream"]`, also the JSON uploaded in the app):
+
+```json
+{"scope": "included",
+ "buckets": [{"bucket_id": "CLAIMS", "linkage_ref": "...", "verified_empty_ref": "... (optional)"}],
+ "required_buckets": ["CLAIMS"],
+ "records": [{"item_id": "...", "bucket_id": "CLAIMS", "source_document": "...", "source_line": "1",
+              "kind": "charge | credit | reversal", "amount": "120.00", "currency": "USD", "payer": "carrier",
+              "incurred_at": "iso", "posted_at": "iso", "settlement": "settled | pending",
+              "root_enquiry_id": "... (or allocations: [{root_enquiry_id, amount}])", "reverses": "item_id"}]}
+```
+
+`views.scenario.assumption_sensitivity` lists the break-even threshold under the point estimate, the
+sampling interval limits and the unknown-outcome limits of the valued metric.
+
 ## 3. Decision and review (Component 6 → Streamlit)
 
 `evaluator.decisions.assess_decision(analysis, comparison_record, finance_package, requirements)`

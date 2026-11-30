@@ -117,3 +117,8 @@ deterministic decision gates with a local append-only review store. The Streamli
 chain "approved evidence → validated comparison → financial assessment → suggested action →
 recorded human review" with explicit actions only. Live hosted assistance remains untested
 until an authorized key and billable approval exist. See `TEST_REPORT.md`.
+
+Follow-up (30 November 2026): the app now covers downstream records and the incident → expense →
+credit trail, payer/provider/model cost filters, per-enquiry assignment timelines, a failed
+allocation-check fixture, break-even sensitivity, finance review inputs, service-owner terms,
+formal company approval references and reopening earlier decision versions.

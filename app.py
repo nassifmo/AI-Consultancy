@@ -24,7 +24,8 @@ from input_quality_ui import render_input_quality
 from intake_ui import IMPORTS, render_company_import
 from pilot.approval import APPROVAL_FILENAME, read_approval
 from ui_components import calculation_and_evidence, evidence_table, select_pair, select_view
-from ui_review import render_comparison_record, render_value_and_decision
+from ui_review import (render_comparison_record, render_downstream_trail, render_value_and_decision,
+                       session_downstream_items)
 
 
 HERE = Path(__file__).resolve().parent
@@ -45,6 +46,7 @@ DEMONSTRATIONS = {
     "Identical agent policies": DATASETS / "release_1" / "null_effect" / "exports",
     "Before and after rollout": DATASETS / "release_1" / "confounded" / "exports",
     "Staged regional rollout": DATASETS / "release_1" / "staged" / "exports",
+    "Allocation mismatch (declared split differs)": DATASETS / "release_1" / "allocation_mismatch" / "exports",
     "S28 · Vessel status and ETA": DATASETS / "scenarios" / "S28" / "exports",
     "S32 · Wrong container with human recovery": DATASETS / "scenarios" / "S32" / "exports",
     "S33 · Missed escalation with human recovery": DATASETS / "scenarios" / "S33" / "exports",
@@ -772,6 +774,21 @@ def _enquiry_evidence(result):
         if work.get("unmeasured_refs"):
             st.caption("These records do not establish active time. They are excluded from measured effort and labour cost. "
                        + ", ".join(work["unmeasured_refs"]))
+    root = episode["root_enquiry_id"] if episode else selected
+    ledger_rows = [{"Category": label(entry.get("category") or "unclassified"), "Period": entry.get("period"),
+                    "Amount": entry.get("amount"), "Currency": entry.get("currency"),
+                    "Allocation": entry.get("allocation_rule"), "Estimated": "Yes" if entry.get("estimated") else "",
+                    "Sources": ", ".join(entry.get("refs") or [])}
+                   for entry in result.get("cost_ledger", {}).get("entries", []) if entry.get("root_enquiry_id") == root]
+    expenses = [row for row in session_downstream_items() if row["Enquiry"] == root]
+    if ledger_rows or expenses:
+        st.subheader("Linked cost and expense evidence")
+        st.caption(f"Handling costs and downstream expenses allocated to initial enquiry {root}.")
+        evidence_table(ledger_rows, key=f"enquiry_costs:{root}", title="Handling cost entries",
+                       empty_reason="No handling cost entries are allocated to this enquiry.")
+        if expenses:
+            render_downstream_trail(expenses, key=f"enquiry_downstream:{root}",
+                                    title="Downstream incidents, expenses and credits")
     timeline = assessment.get("timeline") or (record.get("timeline") if scope != "Comparison checkpoint" else None)
     if timeline is None and episode and episode.get("checkpoint"):
         boundary = episode["checkpoint"]
@@ -818,16 +835,25 @@ def _costs(result):
                  "Amount": entry.get("amount"), "Currency": entry.get("currency"), "Scope": entry.get("scope"),
                  "Arm": arms.get(entry.get("root_enquiry_id")) or "unallocated",
                  "Enquiry": entry.get("root_enquiry_id") or "", "Allocation": entry.get("allocation_rule"),
-                 "Estimated": "Yes" if entry.get("estimated") else "", "Sources": ", ".join(entry.get("refs") or [])}
+                 "Estimated": "Yes" if entry.get("estimated") else "", "Sources": ", ".join(entry.get("refs") or []),
+                 "Payer": (entry.get("tariff") or {}).get("payer") or (ledger.get("scope") or {}).get("payer")
+                 or "not recorded",
+                 "Provider": (entry.get("tariff") or {}).get("provider") or "not recorded",
+                 "Model": (entry.get("tariff") or {}).get("billed_model") or "not recorded"}
                 for entry in entries]
         if pair:
             in_pair = st.toggle("Only the selected policy pair", value=False, key="costs_pair_only")
             if in_pair:
                 rows = [row for row in rows if row["Arm"] in pair]
         selected = evidence_table(rows, key="cost_entries", title="Ledger entries",
-                                  filters=("Arm", "Category", "Currency", "Period", "Scope"))
+                                  filters=("Arm", "Category", "Currency", "Period", "Scope", "Payer", "Provider",
+                                           "Model"))
         if selected:
             _cost_trace(selected, ledger, result)
+        downstream = session_downstream_items()
+        if pair and in_pair:
+            downstream = [row for row in downstream if row["Arm"] in pair]
+        render_downstream_trail(downstream, key="costs_downstream")
     else:
         st.info("No attributable costs could be calculated from this input.")
     if ledger.get("reconciliation"):

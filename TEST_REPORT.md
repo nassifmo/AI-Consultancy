@@ -1,5 +1,24 @@
 # Shipment evaluator meeting release verification
 
+## Evidence drill-down completion, 30 November 2026
+
+Closes the Streamlit gaps left after the 29 November release. Same environment and policy.
+
+| Check | Observed result |
+| --- | --- |
+| Full suite | **669 tests and 192 subtests passed**, all offline. |
+| New app paths (AppTest) | Downstream records (synthetic fixture) give a reconciled downstream view and reach **Costs and settings** (5 items; filters include payer, provider and model) and **Enquiry evidence** (linked cost and expense evidence). A changed assumption creates finance revision 2 and a new decision; the history lists the older version as superseded and the new one as draft. A formal company approval reference is recorded as an event. |
+| Failed allocation check | `python -m qa.allocation_mismatch` (declared 0.90/0.05/0.05 against the demo roster) blocks every pair with `allocation_mismatch`; the test also builds it in a temporary folder. |
+| Sensitivity | Break-even under the point estimate, interval limits and unknown-outcome limits; a $4 premium with a 0.1 gain gives $40, a 0.05 lower limit gives $80, and a negative lower bound gives no finite threshold. |
+| Clean demo package and dictionary | The ZIP import reproduced the folder analysis and bundle hashes verified; `dictionary_tools check` passed. |
+| Browser journey | Chromium against a local Streamlit server: intake preview and approval view → allocation-mismatch run shows the blocked comparison → clean demo, enquiry timeline → finance package with downstream records (reconciled) → assess and save (draft) → change a value assumption → revision 2 and a second decision version → record an attribution review (approved) → download the HTML review (contains the action and approved state) → Costs view shows the downstream trail. No exceptions or page errors. |
+
+**Not covered in the browser.** The intake approval itself was not submitted in the browser run
+(Streamlit tests cover approve, reopen and audit). A decision-ready expansion was not reached on
+the demo, because the safety gap and modeled handling costs keep the action at "collect
+evidence"; the service-owner terms form appears only for an expansion. Live hosted assistance
+remains pending an authorized key and billable approval.
+
 ## Attribution, financial assessment and decision review, 29 November 2026
 
 Executed on Linux with Python 3.11.18 from `requirements-lock.txt`, after regenerating the

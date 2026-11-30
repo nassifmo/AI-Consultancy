@@ -1,0 +1,31 @@
+{
+  "_note": "Synthetic, illustrative downstream records for the clean demo (human_baseline vs agent_v1). Not company data.",
+  "scope": "included",
+  "buckets": [
+    {"bucket_id": "SYN-CLAIMS", "linkage_ref": "SYN-LINK-claims-to-enquiry-v1"},
+    {"bucket_id": "SYN-DEMURRAGE", "linkage_ref": "SYN-LINK-demurrage-to-enquiry-v1", "verified_empty_ref": "SYN-RECON-demurrage-2026-01"}
+  ],
+  "required_buckets": ["SYN-CLAIMS", "SYN-DEMURRAGE"],
+  "records": [
+    {"item_id": "SYN-INC-1", "bucket_id": "SYN-CLAIMS", "source_document": "SYN-CLAIM-1001", "source_line": "1",
+     "kind": "charge", "amount": "120.00", "currency": "USD", "payer": "carrier",
+     "incurred_at": "2026-01-03T10:00:00+00:00", "posted_at": "2026-01-20T09:00:00+00:00",
+     "settlement": "settled", "root_enquiry_id": "ENQ-000005"},
+    {"item_id": "SYN-INC-1-CR", "bucket_id": "SYN-CLAIMS", "source_document": "SYN-CREDIT-1001", "source_line": "1",
+     "kind": "credit", "amount": "-20.00", "currency": "USD", "payer": "carrier",
+     "incurred_at": "2026-01-05T10:00:00+00:00", "posted_at": "2026-01-25T09:00:00+00:00",
+     "settlement": "settled", "root_enquiry_id": "ENQ-000005", "reverses": "SYN-INC-1"},
+    {"item_id": "SYN-INC-2", "bucket_id": "SYN-CLAIMS", "source_document": "SYN-CLAIM-1002", "source_line": "1",
+     "kind": "charge", "amount": "80.00", "currency": "USD", "payer": "carrier",
+     "incurred_at": "2026-01-04T10:00:00+00:00", "posted_at": "2026-01-22T09:00:00+00:00",
+     "settlement": "settled", "root_enquiry_id": "ENQ-000006"},
+    {"item_id": "SYN-INC-3", "bucket_id": "SYN-CLAIMS", "source_document": "SYN-CLAIM-1003", "source_line": "1",
+     "kind": "charge", "amount": "60.00", "currency": "USD", "payer": "carrier",
+     "incurred_at": "2026-01-02T10:00:00+00:00", "posted_at": "2026-01-21T09:00:00+00:00",
+     "settlement": "settled", "root_enquiry_id": "ENQ-000003"},
+    {"item_id": "SYN-INC-4", "bucket_id": "SYN-CLAIMS", "source_document": "SYN-CLAIM-1004", "source_line": "1",
+     "kind": "charge", "amount": "45.00", "currency": "USD", "payer": "shipper",
+     "incurred_at": "2026-01-02T12:00:00+00:00", "posted_at": "2026-01-21T09:00:00+00:00",
+     "settlement": "settled", "root_enquiry_id": "ENQ-000007"}
+  ]
+}
