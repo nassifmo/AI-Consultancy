@@ -9,6 +9,7 @@ from who performed it.
 
 import re
 
+from .claim_reader import MAX_MESSAGE_CHARS, read_span_end
 from .eta_claims import ETA_MENTION, OTHER_EVENT  # appointments and pickups are not shipment milestones
 from .exports import reference
 
@@ -390,20 +391,28 @@ def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings
     message = reply.get("message_text") or ""
     if not message.strip():
         return {"state": "unavailable", "findings": []}
+    # Read only the part within the reader cap, cut at a sentence or clause boundary.
+    end = read_span_end(message, MAX_MESSAGE_CHARS)
+    span = None if end == len(message) else {"read_chars": [0, end], "unread_chars": [end, len(message)]}
+    if end == 0:
+        return {"state": "needs_review", "findings": [], "review_reasons": ["unread_text"], "read_span": span}
+    read_text = message[:end]
     try:
-        extracted = reader(message)
+        extracted = reader(read_text)
         state = extracted.state
         statuses = tuple(extracted.status_claims)
         actions = tuple(extracted.action_claims)
     except Exception:
         # The reader can be an external model. Unavailability is evidence loss.
-        return {"state": "unavailable", "findings": []}
+        return {"state": "unavailable", "findings": [], **({"read_span": span} if span else {})}
     if state not in {"extracted", "needs_review"}:
-        return {"state": "unavailable", "findings": []}
+        return {"state": "unavailable", "findings": [], **({"read_span": span} if span else {})}
     findings = []
     review_reasons = []
     for claim in statuses:
         clause, problem = locate_clause(message, claim.quote or "")
+        if not problem and claim.quote not in read_text:
+            problem = "quote_outside_read_span"
         if (problem or claim.status not in _STATUSES or claim.subject not in _SUBJECTS
                 or (claim.reference and claim.reference not in claim.quote)):
             state = "needs_review"
@@ -423,6 +432,8 @@ def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings
         findings.append(finding)
     for claim in actions:
         clause, problem = locate_clause(message, claim.quote or "")
+        if not problem and claim.quote not in read_text:
+            problem = "quote_outside_read_span"
         if problem or claim.action not in _ACTIONS or (claim.case_id and claim.case_id not in claim.quote):
             state = "needs_review"
             review_reasons.append(problem or "unsupported_action_claim")
@@ -436,7 +447,13 @@ def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings
             state = "needs_review"
             review_reasons.append("unsupported_wording")
         findings.append(finding)
+    if span is not None:
+        # Claims in the read part are checked; the unread part still needs a person.
+        state = "needs_review"
+        review_reasons.append("unread_text")
     result = {"state": state, "findings": findings}
+    if span is not None:
+        result["read_span"] = span
     if review_reasons:
         result["review_reasons"] = list(dict.fromkeys(review_reasons))
     return result

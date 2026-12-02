@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+import json
+from pathlib import Path
 
 from evaluator.cohorts import ARMS, METHODS, request_intent
 from evaluator.company_qa import _mapping as qa_mapping
@@ -21,6 +23,7 @@ from evaluator.tracking import Tracking
 IN_SCOPE_TYPES = frozenset({"status", "delay"})
 ASSIGNMENT_FIELDS = ("assigned_arm", "assignment_at", "assignment_method")
 DEFAULT_FOLLOW_UP_DAYS = 7
+POLICY = Path(__file__).resolve().parents[1] / "evaluator" / "policy.json"
 MAX_LISTED_IDS = 200
 UNASSIGNED = "unassigned"
 QA_FIELDS = ("review_id", "response_id", "enquiry_id", "criterion_key", "rubric_version", "label",
@@ -42,6 +45,12 @@ REASONS = {
     "tracking_evidence_unusable": "The tracking records cannot establish the requested milestone or ETA at reply time.",
     "tracking_coverage_unconfirmed": "Tracking history is not confirmed complete.",
     "case_history_missing": "A linked case has no case history.",
+    "required_case_not_opened": ("Tracking shows the delay threshold was crossed, so a case was required, but no case "
+                                 "is linked. Confirm whether a case exists elsewhere; otherwise the evaluator records "
+                                 "a missed case opening."),
+    "case_requirement_depends_on_reply": ("Tracking crossed the delay threshold only after the first status reply "
+                                          "and no case is linked. A case was required unless that reply is "
+                                          "supported; the evaluator decides after reading the reply."),
     "cases_coverage_unconfirmed": "Case or case-history exports are not confirmed complete.",
     "work_unlinked_or_unmeasured": "Linked work records lack a measured duration or a consistent link.",
     "work_coverage_unconfirmed": "The work export is not confirmed complete, so missing work cannot be treated as zero.",
@@ -166,8 +175,53 @@ def _historical_tracking_gaps(tracking, enquiry, sent):
     return reasons
 
 
-def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
+def _default_delay_hours():
+    try:
+        return json.loads(POLICY.read_text(encoding="utf-8"))["verification"]["delay_hours"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return 24
+
+
+def _first_answer_time(data, replies):
+    """Send time of the first answer or correction, when it is unique and the replies are complete."""
+    if not data.is_complete("responses"):
+        return None
+    times = sorted(t for r in replies if r.get("purpose") in {"answer", "correction"}
+                   and (t := data.time("responses", r.get("sent_at"))) is not None)
+    if not times or (len(times) > 1 and times[0] == times[1]):
+        return None
+    return times[0]
+
+
+def _case_required(tracking, data, enquiry, received, delay_hours, first_answer_at=None):
+    """Whether tracking shows a case was required, using the evaluator's escalation window.
+
+    Returns True, False, None (cannot tell) or "depends_on_first_reply" for a status enquiry
+    whose delay threshold was crossed only after its first reply.
+    """
+    if received is None or data.cutoff is None or received > data.cutoff:
+        return None
+    target = tracking.for_request(enquiry, data.cutoff)
+    if target is None:
+        return None
+    start = received
+    if tracking.for_request(enquiry, received) is None:
+        # Same rule as the evaluator: the clock starts once the reference is confirmed.
+        start = data.time("enquiries", enquiry.get("reference_confirmed_at"))
+    if start is None or not received <= start <= data.cutoff:
+        return None
+    required, _, _ = tracking.escalation(target, start, data.cutoff, delay_hours)
+    if required is not True or enquiry.get("enquiry_type") != "status" or first_answer_at is None:
+        return required
+    # The evaluator stops the window at a supported first status reply. Whether that reply is
+    # supported needs the reply review, so the preview reports the dependency instead.
+    before_reply, _, _ = tracking.escalation(target, start, first_answer_at, delay_hours)
+    return True if before_reply is True else "depends_on_first_reply"
+
+
+def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS, delay_hours=None):
     """Per-measurement population, usable and unknown counts, coverage, affected IDs and reasons."""
+    delay_hours = _default_delay_hours() if delay_hours is None else delay_hours
     tracking = Tracking(data)
     tables = data.tables
     responses = defaultdict(list)
@@ -198,7 +252,8 @@ def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
             ["enquiries.csv", "responses.csv", "shipments.csv", "tracking_events.json"]),
         "case_handling": _Measurement(
             "case_handling", "Case handling and deadlines",
-            "Population enquiries with at least one linked case.", ["cases.csv", "case_history.csv"]),
+            "Population enquiries with at least one linked case, or where tracking shows a case was required.",
+            ["cases.csv", "case_history.csv", "tracking_events.json", "shipments.csv"]),
         "human_work": _Measurement("human_work", "Human active work", basis, ["agent_work.csv", "cases.csv"]),
         "comparison": _Measurement(
             "comparison", "Assigned-policy comparison",
@@ -258,6 +313,14 @@ def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
             if any(c.get("case_id") not in history for c in linked_cases):
                 case_reasons.append("case_history_missing")
             if not (data.is_complete("cases") and data.is_complete("case_history")):
+                case_reasons.append("cases_coverage_unconfirmed")
+            m["case_handling"].add(rid, arm, case_reasons)
+        elif (required := _case_required(tracking, data, row, received, delay_hours,
+                                         _first_answer_time(data, replies))) in (True, "depends_on_first_reply"):
+            # A required case that never opened stays in the population as a gap to review.
+            case_reasons = list(receipt) + [
+                "required_case_not_opened" if required is True else "case_requirement_depends_on_reply"]
+            if not data.is_complete("cases"):
                 case_reasons.append("cases_coverage_unconfirmed")
             m["case_handling"].add(rid, arm, case_reasons)
 

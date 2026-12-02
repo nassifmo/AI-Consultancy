@@ -176,6 +176,48 @@ _ETA_FOLLOW_UP_PROMISE = re.compile(
 )
 
 
+MAX_MESSAGE_CHARS = _MAX_MESSAGE_CHARS
+_QUOTE_PAIRS = {'"': '"', "“": "”", "«": "»", "„": "“"}
+_SENTENCE_MARKS = ".!?…"
+_CLAUSE_MARKS = ";:,"
+_CLOSERS = "\"”’)]»"
+
+
+def read_span_end(text: str, limit: int = _MAX_MESSAGE_CHARS) -> int:
+    """End of the part of ``text`` a reader may read within ``limit`` characters.
+
+    The whole text when it fits. Otherwise the last sentence boundary inside the limit, or the
+    last clause boundary when no sentence ends there. A boundary inside a quotation does not
+    count, so the cut never splits a quote. Returns 0 when there is no usable boundary.
+    """
+    if len(text) <= limit:
+        return len(text)
+    sentence = clause = 0
+    closing = None
+    index = 0
+    while index < limit:
+        char = text[index]
+        if closing is not None:
+            if char == closing:
+                closing = None
+        elif char in _QUOTE_PAIRS:
+            closing = _QUOTE_PAIRS[char]
+        elif char == "\n":
+            sentence = index
+        elif char in _SENTENCE_MARKS or char in _CLAUSE_MARKS:
+            end = index + 1
+            while end < limit and text[end] in _CLOSERS and text[end] not in _QUOTE_PAIRS:
+                end += 1
+            if end < len(text) and text[end].isspace() and end <= limit:
+                if char in _SENTENCE_MARKS:
+                    sentence = end
+                else:
+                    clause = end
+        index += 1
+    end = sentence or clause
+    return end if text[:end].strip() else 0
+
+
 def _grounded(quote: str, identifier: str | None, message: str) -> bool:
     if not quote.strip() or quote not in message:
         return False

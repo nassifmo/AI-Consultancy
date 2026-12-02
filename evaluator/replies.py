@@ -6,6 +6,7 @@ import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .claim_checks import action_terms, historical_benchmark, mentions_action, mentions_status, review_claims, status_terms
+from .claim_reader import MAX_MESSAGE_CHARS, EtaReading, read_span_end
 from .eta_claims import conflicting_eta_passage, quoted_eta, requested_eta_response, sent_eta
 from .exports import reference
 from .sources import parse_container_refs
@@ -116,10 +117,26 @@ def same_request_need(root, later):
 
 
 def interpret_exchange(reader, question, message):
+    """Classify the exchange, reading only the part of the reply within the reader cap.
+
+    Returns the reading and the read span (None when the whole reply was read).
+    """
     interpret = getattr(reader, "interpret_eta", None)
     if not callable(interpret) or not question.strip() or not message.strip():
-        return None
-    return interpret(question, message)
+        return None, None
+    end = read_span_end(message, max(MAX_MESSAGE_CHARS - len(question), 0))
+    span = None if end == len(message) else {"read_chars": [0, end], "unread_chars": [end, len(message)]}
+    if end == 0:
+        return EtaReading(state="needs_review"), span
+    reading = interpret(question, message[:end])
+    if span is not None and reading.state == "classified" and (
+        reading.response in {"omitted", "declared_unavailable"}
+        or (reading.reply_quote is not None and reading.reply_quote not in message[:end])
+    ):
+        # An omission or unavailability can only be judged on the whole reply, and a quote must
+        # lie inside the read part.
+        reading = EtaReading(state="needs_review")
+    return reading, span
 
 
 def _apply_eta_interpretation(reading, known, explicit):
@@ -371,9 +388,11 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
     structured = (data.time("responses", reply["claimed_eta"]) if reply.get("claimed_eta") else
                   data.time("agent_runs", eta_claim) if run is not None else None)
     known_response = requested_eta_response(message, eta_basis)
-    reading = interpret_exchange(claim_reader, question, message)
+    reading, eta_span = interpret_exchange(claim_reader, question, message)
     if reading is not None:
         result.eta_interpretation = asdict(reading)
+        if eta_span is not None:
+            result.eta_interpretation["read_span"] = eta_span
     result.requested_eta = _apply_eta_interpretation(reading, known_response, explicit_eta_request(enquiry))
     eta_text = result.requested_eta is not None
     legacy = claim_reader is None and historical_benchmark(data)

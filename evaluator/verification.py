@@ -306,7 +306,7 @@ class Verifier:
             return bool(row.get("claimed_eta") or row.get("claimed_status"))
         if ETA_REQUEST.search(text) or mentions_status(text) or mentions_action(text):
             return True
-        reading = interpret_exchange(self.claim_reader, enquiry.get("customer_message") or "", text)
+        reading, _ = interpret_exchange(self.claim_reader, enquiry.get("customer_message") or "", text)
         return bool(reading and reading.state == "classified" and reading.intent == "arrival_time"
                     and reading.response in {"provided", "declared_unavailable"})
 

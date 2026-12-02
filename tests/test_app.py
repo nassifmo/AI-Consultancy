@@ -153,6 +153,17 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual({file.name for file in path.iterdir()}, {"export_metadata.json", "enquiries.csv"})
         self.assertFalse(path.exists())
 
+    def test_upload_accepts_every_file_the_evaluator_loads_and_rejects_unknown_files(self):
+        from evaluator.exports import EXPORT_FILENAMES
+        self.assertIn("company_qa.csv", EXPORT_FILENAMES)
+        self.assertIn("ai_invoice_reconciliation.csv", EXPORT_FILENAMES)
+        entries = [(f"exports/{name}", "{}" if name.endswith(".json") else "id\n") for name in EXPORT_FILENAMES]
+        with unpack_exports(zip_bytes(entries)) as path:
+            self.assertEqual({file.name for file in path.iterdir()}, set(EXPORT_FILENAMES))
+        common = (("exports/export_metadata.json", "{}"), ("exports/enquiries.csv", "id\n"))
+        with self.assertRaises(ValueError), unpack_exports(zip_bytes((*common, ("exports/notes.csv", "id\n")))):
+            self.fail("An unknown export file was accepted")
+
     def test_zipped_exports_are_analyzed_with_the_same_provenance(self):
         source = ROOT / "datagen" / "datasets" / "scenarios" / "S32" / "exports"
         body = zip_bytes((f"exports/{path.name}", path.read_bytes()) for path in sorted(source.iterdir()))
