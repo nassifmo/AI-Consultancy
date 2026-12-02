@@ -280,31 +280,100 @@ def _validate_record(record, field):
 
 # ----------------------------------------------------------------------------- views
 
-def _arm_roots(analysis, arm):
-    return [row for row in analysis.get("episodes") or () if row.get("eligible") and row.get("assigned_arm") == arm]
+def comparison_population(analysis, record, arms):
+    """The comparison record's own enquiries per arm: ``record["population_ids"]``, never the dataset-wide arms.
+
+    Returns ({arm: [episode rows in ID order]}, reasons). Every finance view uses exactly these
+    enquiries, so the cost, the downstream items and the outcome gain describe the same population.
+    """
+    reasons = []
+    ids = record.get("population_ids")
+    if not isinstance(ids, dict) or not all(isinstance(ids.get(arm), list) for arm in arms):
+        return {arm: [] for arm in arms}, [{
+            "code": "comparison_population_unavailable",
+            "detail": "The comparison record does not list its enquiries (population_ids); finance cannot "
+                      "be restricted to the compared population."}]
+    episodes = {row.get("root_enquiry_id"): row for row in analysis.get("episodes") or ()}
+    population = {}
+    for arm in arms:
+        rows, absent = [], []
+        for root in sorted(set(ids[arm])):
+            row = episodes.get(root)
+            if row is None:
+                absent.append(root)
+            else:
+                rows.append(row)
+        if absent:
+            reasons.append({"code": "population_id_not_in_analysis",
+                            "detail": f"{arm}: {len(absent)} ({', '.join(absent[:5])})"})
+        expected = (record.get("counts") or {}).get("eligible", {}).get(arm)
+        if expected is not None and expected != len(set(ids[arm])):
+            reasons.append({"code": "eligible_count_differs_from_comparison", "detail": arm})
+        population[arm] = rows
+    return population, reasons
 
 
-def _handling_view(analysis, record, arms, currency):
+def _named_difference(arms, values):
+    """Candidate minus comparator, read by policy name (never by dictionary order)."""
+    comparator, candidate = arms
+    left, right = values.get(comparator), values.get(candidate)
+    delta = right - left if left is not None and right is not None else None
+    return delta, {"comparator": comparator, "candidate": candidate, "direction": "candidate_minus_comparator",
+                   "candidate_minus_comparator": money(delta)}
+
+
+def _in_horizon(month, horizon):
+    return month is not None and horizon[0] <= month <= horizon[1]
+
+
+def _handling_view(analysis, record, arms, currency, population, population_reasons, horizon):
+    """Handling cost per compared enquiry, counting only ledger entries whose period lies in the horizon.
+
+    Entries for a compared enquiry outside the horizon are excluded and listed, as downstream items
+    incurred outside the horizon are; an entry without a period leaves that enquiry's cost unknown.
+    """
     ledger = analysis.get("cost_ledger") or {}
     per_episode = ledger.get("per_episode") or {}
-    reasons = []
+    reasons = list(population_reasons)
     if ledger.get("currency") != currency:
         reasons.append({"code": "ledger_currency_differs", "detail": f"ledger={ledger.get('currency')}"})
+    compared = {row.get("root_enquiry_id") for rows in population.values() for row in rows}
+    outside, undated = defaultdict(lambda: ZERO), set()
+    excluded_entries = []
+    for entry in ledger.get("entries") or ():
+        root = entry.get("root_enquiry_id")
+        if root not in compared or entry.get("currency") != ledger.get("currency"):
+            continue
+        amount = _optional_decimal(entry.get("amount_exact"))
+        period = entry.get("period")
+        if amount is None:
+            continue
+        if not isinstance(period, str) or not re.fullmatch(r"\d{4}-\d{2}", period):
+            undated.add(root)
+        elif not _in_horizon(period, horizon):
+            outside[root] += amount
+            excluded_entries.append({"root_enquiry_id": root, "category": entry.get("category"), "period": period,
+                                     "amount": money(amount), "reason": "incurred_outside_horizon",
+                                     "refs": entry.get("refs")})
+    received_outside = {arm: sorted(row.get("root_enquiry_id") for row in rows
+                                    if not _in_horizon(str(row.get("received_at") or "")[:7] or None, horizon))
+                        for arm, rows in population.items()}
+    if any(received_outside.values()):
+        reasons.append({"code": "compared_enquiries_received_outside_horizon",
+                        "detail": ", ".join(f"{arm}: {len(ids)}" for arm, ids in received_outside.items() if ids)})
     per_enquiry, totals, counts, missing, modeled = {}, {}, {}, {}, False
     for arm in arms:
-        rows = _arm_roots(analysis, arm)
-        expected = (record.get("counts") or {}).get("eligible", {}).get(arm)
-        if expected is not None and expected != len(rows):
-            reasons.append({"code": "eligible_count_differs_from_comparison", "detail": arm})
+        rows = population[arm]
         counts[arm] = len(rows)
         known, unknown = ZERO, 0
         for row in rows:
-            cost = per_episode.get(row.get("root_enquiry_id")) or {}
+            root = row.get("root_enquiry_id")
+            cost = per_episode.get(root) or {}
             value = _optional_decimal(cost.get("total_cost_exact"))
-            if value is None:
+            if value is None or root in undated:
                 unknown += 1
                 continue
-            known += value
+            known += value - outside.get(root, ZERO)
             modeled = modeled or bool(cost.get("estimated"))
         missing[arm] = unknown
         totals[arm] = known
@@ -317,12 +386,16 @@ def _handling_view(analysis, record, arms, currency):
     unallocated = sum((_optional_decimal(row.get("unallocated_exact")) or ZERO
                        for row in ledger.get("reconciliation") or () if row.get("currency") == currency), ZERO)
     status = "partial" if not complete else "modeled" if modeled else "complete"
-    comparator, candidate = arms
-    delta = per_enquiry[candidate] - per_enquiry[comparator] if complete else None
+    delta, difference = _named_difference(arms, per_enquiry)
     return {
         "status": status,
         "per_enquiry": {arm: money(value) for arm, value in per_enquiry.items()},
         "delta_per_enquiry": money(delta),
+        "difference": difference,
+        "population_ids": {arm: [row.get("root_enquiry_id") for row in population[arm]] for arm in arms},
+        "excluded_entries": excluded_entries,
+        "period_rule": ("Ledger entries for the compared enquiries count when their period lies in the horizon "
+                        f"{horizon[0]} to {horizon[1]}; others are excluded and listed."),
         "unallocated": money(unallocated),
         "observed_pilot_expense": {arm: money(value) for arm, value in totals.items()},
         "eligible_enquiries": counts,
@@ -334,21 +407,47 @@ def _handling_view(analysis, record, arms, currency):
     }, delta
 
 
-def _downstream_view(inputs, analysis, arms, freeze, horizon):
+def _roots_of(record):
+    if record.get("allocations") is not None:
+        return frozenset(share["root_enquiry_id"] for share in record["allocations"])
+    return frozenset({record.get("root_enquiry_id")})
+
+
+def _reconcile_reversal(record, original, remaining):
+    """Why a credit or reversal cannot be applied against the item it names, or None if it can."""
+    if original is None:
+        return "reversal_without_original"
+    if original.get("kind", "charge") != "charge":
+        return "reversal_of_non_charge"
+    if record["payer"] != original["payer"]:
+        return "reversal_payer_differs"
+    if record["currency"] != original["currency"]:
+        return "reversal_currency_differs"
+    if _roots_of(record) != _roots_of(original):
+        return "reversal_allocation_differs"
+    if -Decimal(str(record["amount"])) > remaining:
+        return "reversal_exceeds_original"
+    return None
+
+
+def _downstream_view(inputs, analysis, arms, freeze, horizon, population=None, population_reasons=()):
     spec = inputs.get("downstream") or {"scope": "not_assessed"}
     scope = spec["scope"]
     if scope != "included":
+        zero = None if scope == "not_assessed" else ZERO
+        _, difference = _named_difference(arms, {arm: zero for arm in arms})
         return {"status": "unknown" if scope == "not_assessed" else "reconciled", "scope": scope,
                 "net_per_enquiry": {arm: None if scope == "not_assessed" else "0.00" for arm in arms},
-                "delta_per_enquiry": None if scope == "not_assessed" else "0.00",
-                "items": [], "excluded_items": [], "buckets": [], "reasons": []}, (None if scope == "not_assessed" else ZERO)
-    root_arm = {row["root_enquiry_id"]: arm for arm in arms for row in _arm_roots(analysis, arm)}
+                "delta_per_enquiry": None if scope == "not_assessed" else "0.00", "difference": difference,
+                "items": [], "excluded_items": [], "buckets": [], "reasons": []}, zero
+    root_arm = {row["root_enquiry_id"]: arm for arm in arms for row in (population or {}).get(arm, ())}
     counts = {arm: sum(1 for value in root_arm.values() if value == arm) for arm in arms}
     payer, currency = inputs["payer"], inputs["currency"]
     first, last = horizon
-    items, excluded, reasons = [], [], []
+    items, excluded, reasons = [], [], list(population_reasons)
     by_identity = {}
     item_ids = {}
+    unique = []
     for record in spec.get("records") or ():
         identity = (record["source_document"], record["source_line"])
         canonical = _canonical({**record, "item_id": None})  # the same source line under another item ID
@@ -364,9 +463,28 @@ def _downstream_view(inputs, analysis, arms, freeze, horizon):
         if record["item_id"] in item_ids:
             raise ValueError(f"Duplicate downstream item_id with different source lines: {record['item_id']}")
         item_ids[record["item_id"]] = record
-        why = None
+        unique.append(record)
+
+    # Credits and reversals are applied against the original they name, in posting order: same payer,
+    # currency and enquiry allocation, and never more than the original's remaining amount.
+    remaining = {item: Decimal(str(record["amount"])) for item, record in item_ids.items()
+                 if record.get("kind", "charge") == "charge"}
+    rejected = {}
+    for record in sorted((r for r in unique if r.get("reverses")), key=lambda r: (r["posted_at"], r["item_id"])):
+        original = item_ids.get(record["reverses"])
+        why = _reconcile_reversal(record, original, remaining.get(record["reverses"], ZERO))
+        if why:
+            rejected[record["item_id"]] = why
+            reasons.append({"code": why, "detail": f"{record['item_id']} against {record['reverses']}"})
+        else:
+            remaining[record["reverses"]] += Decimal(str(record["amount"]))
+
+    for record in unique:
+        why = rejected.get(record["item_id"])
         incurred, posted = _time(record["incurred_at"], "incurred_at"), _time(record["posted_at"], "posted_at")
-        if record["payer"] != payer:
+        if why:
+            pass
+        elif record["payer"] != payer:
             why = "other_payer"
         elif record["currency"] != currency:
             why = "other_currency"
@@ -391,13 +509,16 @@ def _downstream_view(inputs, analysis, arms, freeze, horizon):
                      "source": f"{record['source_document']}#{record['source_line']}",
                      "posted_at": record["posted_at"], "allocation": "explicit" if record.get("allocations") else "single"}
             if arm is None:
-                excluded.append({**entry, "reason": "root_not_in_compared_arms"})
+                excluded.append({**entry, "reason": "root_not_in_comparison_population"})
             else:
                 items.append(entry)
+    counted = {entry["item_id"] for entry in items}
     for entry in items:
         target = entry.get("reverses")
-        if target and target not in item_ids:
-            reasons.append({"code": "reversal_without_original", "detail": entry["item_id"]})
+        if target and target not in counted:
+            # The original is excluded (outside the horizon, the freeze or the population) while its
+            # reversal counts: the pair cannot be reconciled.
+            reasons.append({"code": "reversal_original_not_counted", "detail": f"{entry['item_id']} against {target}"})
 
     declared = {bucket["bucket_id"]: bucket for bucket in spec.get("buckets") or ()}
     buckets = []
@@ -432,30 +553,32 @@ def _downstream_view(inputs, analysis, arms, freeze, horizon):
            for arm in arms}
     status = "reconciled" if all(v is not None for v in net.values()) else (
         "partial" if any(v is not None for v in net.values()) or any(settled.values()) else "unknown")
-    comparator, candidate = arms
-    delta = net[candidate] - net[comparator] if status == "reconciled" else None
+    delta, difference = _named_difference(arms, net if status == "reconciled" else {})
     return {
         "status": status, "scope": scope,
         "net_per_enquiry": {arm: money(v) for arm, v in net.items()},
         "settled_subtotal": {arm: money(v) for arm, v in settled.items()},
         "delta_per_enquiry": money(delta),
+        "difference": difference,
         "items": items, "excluded_items": excluded, "buckets": buckets, "reasons": reasons,
-        "eligibility": ("Items incurred within the horizon and posted on or before the ledger freeze count, "
-                        "including late postings; pending items are unknown; later postings and credits "
-                        "enter a new revision; each source document line counts once."),
+        "eligibility": ("Items for the comparison record's enquiries incurred within the horizon and posted on "
+                        "or before the ledger freeze count, including late postings; pending items are unknown; "
+                        "later postings and credits enter a new revision; each source document line counts once; "
+                        "a credit or reversal counts only against its original's payer, currency and enquiries, "
+                        "up to the original's remaining amount."),
     }, delta
 
 
-def _capacity(analysis, arms):
+def _capacity(population, arms):
     means = {}
     for arm in arms:
-        rows = _arm_roots(analysis, arm)
+        rows = population[arm]
         values = [_microseconds(row.get("active_seconds")) for row in rows]
         if not rows or any(value is None for value in values):
             means[arm] = None
             continue
         means[arm] = Decimal(sum(values)) / len(rows)
-    comparator, candidate = arms
+    comparator, candidate = arms  # released = comparator minus candidate, by name
     if means[comparator] is None or means[candidate] is None:
         return {"status": "unavailable", "active_hours_released_per_1000": None,
                 "active_microseconds_per_enquiry": {arm: _number_text(v) for arm, v in means.items()}}
@@ -598,15 +721,18 @@ def assess_finance(analysis: dict, bundle_sha256: str, comparison_id: str, input
         evidence_status = "illustrative"
     with localcontext() as context:
         context.prec = 36
-        handling, handling_delta = _handling_view(analysis, record, arms, inputs["currency"])
-        downstream, downstream_delta = _downstream_view(inputs, analysis, arms, freeze, inputs["horizon"])
+        population, population_reasons = comparison_population(analysis, record, arms)
+        handling, handling_delta = _handling_view(analysis, record, arms, inputs["currency"], population,
+                                                  population_reasons, inputs["horizon"])
+        downstream, downstream_delta = _downstream_view(inputs, analysis, arms, freeze, inputs["horizon"],
+                                                        population, population_reasons)
         if handling_delta is not None and downstream_delta is not None:
             cost_delta, basis = handling_delta + downstream_delta, "handling and downstream"
         else:
             cost_delta, basis = handling_delta, "handling only"
         scenario = _scenario(record, inputs["outcome"], cost_delta, basis,
                              (inputs.get("scenario") or {}).get("values_per_success") or ())
-        capacity = _capacity(analysis, arms)
+        capacity = _capacity(population, arms)
         projection = None
         if inputs.get("projection") and handling["per_enquiry"].get(arms[1]) is not None:
             spec = inputs["projection"]
@@ -618,6 +744,7 @@ def assess_finance(analysis: dict, bundle_sha256: str, comparison_id: str, input
                 "label": "projection from explicit inputs; not observed",
             }
     net = {
+        "comparator": arms[0], "candidate": arms[1], "direction": "candidate_minus_comparator",
         "change_per_enquiry": money(cost_delta) if basis == "handling and downstream" else None,
         "reduction_per_enquiry": money(-cost_delta) if basis == "handling and downstream" else None,
         "explanation": (f"handling {handling['delta_per_enquiry']} + downstream {downstream['delta_per_enquiry']} "
@@ -630,7 +757,8 @@ def assess_finance(analysis: dict, bundle_sha256: str, comparison_id: str, input
         "schema_version": SCHEMA_VERSION,
         "bindings": bindings,
         "comparison": {"comparator": arms[0], "candidate": arms[1],
-                       "validation_status": (record.get("validation") or {}).get("status")},
+                       "validation_status": (record.get("validation") or {}).get("status"),
+                       "population_size": {arm: len(population[arm]) for arm in arms}},
         "views": {"handling": handling, "downstream": downstream, "scenario": scenario},
         "net": net,
         "capacity": capacity,

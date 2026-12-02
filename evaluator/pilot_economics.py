@@ -9,7 +9,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, ValidationError, model_validator
 
 
 Ref = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
@@ -97,6 +97,7 @@ class PilotEvidence(Contract):
     finance_review_ref: Ref | None = None
     attribution_review_ref: Ref | None = None
     net_effect_interval: ReviewedInterval | None = None
+    _deduplicated: list = PrivateAttr(default_factory=list)
 
     @model_validator(mode="after")
     def validate_scope(self) -> PilotEvidence:
@@ -106,19 +107,46 @@ class PilotEvidence(Contract):
             raise ValueError("candidate and comparator labels must differ")
         if self.downstream_scope != "included" and any(b.kind == "downstream" for b in self.buckets):
             raise ValueError("downstream lines require downstream_scope=included")
-        seen_buckets, seen_entries = set(), set()
+        # Each invoice source line (evidence_ref) and ledger entry counts once. An exact repeat of a line
+        # (same bucket kind, arm, payer, currency, date and amount) is dropped and listed; a repeat that
+        # differs in any of these is a conflict and the input is rejected.
+        seen_buckets, seen_entries, seen_sources = set(), {}, {}
+        self._deduplicated = []
         for b in self.buckets:
             if b.bucket_id in seen_buckets:
                 raise ValueError("duplicate bucket identifier")
             seen_buckets.add(b.bucket_id)
-            for line in b.comparator + b.candidate:
-                if line.entry_id in seen_entries:
-                    raise ValueError("duplicate ledger entry identifier across buckets or arms")
-                seen_entries.add(line.entry_id)
-                if line.payer != self.payer or line.currency != self.currency:
-                    raise ValueError("mixed payer or currency: provide one scoped comparison")
-                if not self.study_start <= line.expense_date < self.study_end_exclusive:
-                    raise ValueError("expense date outside the stated study period")
+            for arm in ("comparator", "candidate"):
+                kept = []
+                for line in getattr(b, arm):
+                    content = (b.kind, arm, line.payer, line.currency, line.expense_date, line.amount)
+                    previous_entry = seen_entries.get(line.entry_id)
+                    if previous_entry is not None:
+                        if previous_entry != (content, line.evidence_ref):
+                            raise ValueError("duplicate ledger entry identifier across buckets or arms "
+                                             f"with different content: {line.entry_id}")
+                        self._deduplicated.append({"bucket_id": b.bucket_id, "arm": arm, "entry_id": line.entry_id,
+                                                   "evidence_ref": line.evidence_ref, "reason": "repeated_entry"})
+                        continue
+                    previous_source = seen_sources.get(line.evidence_ref)
+                    if previous_source is not None:
+                        if previous_source[0] != content:
+                            raise ValueError("conflicting duplicate invoice source line "
+                                             f"{line.evidence_ref!r}: entries {previous_source[1]} and "
+                                             f"{line.entry_id} differ")
+                        self._deduplicated.append({"bucket_id": b.bucket_id, "arm": arm, "entry_id": line.entry_id,
+                                                   "evidence_ref": line.evidence_ref,
+                                                   "duplicate_of": previous_source[1],
+                                                   "reason": "repeated_source_line"})
+                        continue
+                    if line.payer != self.payer or line.currency != self.currency:
+                        raise ValueError("mixed payer or currency: provide one scoped comparison")
+                    if not self.study_start <= line.expense_date < self.study_end_exclusive:
+                        raise ValueError("expense date outside the stated study period")
+                    seen_entries[line.entry_id] = (content, line.evidence_ref)
+                    seen_sources[line.evidence_ref] = (content, line.entry_id)
+                    kept.append(line)
+                setattr(b, arm, kept)
         return self
 
 
@@ -282,6 +310,7 @@ def assess_pilot_economics(data: PilotEvidence | dict) -> dict:
             "review_refs": {"finance": e.finance_review_ref, "attribution": e.attribution_review_ref,
                             "service": e.service_policy_ref},
             "submitted_net_effect_interval": interval.model_dump() if interval else None,
+            "deduplicated_source_lines": list(e._deduplicated),
             "assessment_status": status,
             "limitations": [
                 "Amounts are scoped accounting observations; the program does not validate source authenticity, "

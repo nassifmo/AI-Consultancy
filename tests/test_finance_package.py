@@ -21,6 +21,7 @@ def comparison_record(status="decision_grade", interval=True):
         "comparator": COMPARATOR, "candidate": CANDIDATE,
         "validation": {"status": status, "design_valid": status == "decision_grade", "reasons": []},
         "counts": {"eligible": {COMPARATOR: 10, CANDIDATE: 10}},
+        "population_ids": {arm: [f"{arm}-{index}" for index in range(10)] for arm in (COMPARATOR, CANDIDATE)},
         "metrics": {"verified_resolution": {
             "verified_rate": {COMPARATOR: 0.6, CANDIDATE: 0.7},
             "difference": {"point": 0.1, "unknown_range": [0.05, 0.15],
@@ -36,7 +37,8 @@ def analysis(record=None):
     for arm, cost, active in ((COMPARATOR, "3.20", 600), (CANDIDATE, "4.00", 420)):
         for index in range(10):
             root = f"{arm}-{index}"
-            episodes.append({"root_enquiry_id": root, "assigned_arm": arm, "eligible": True, "active_seconds": active})
+            episodes.append({"root_enquiry_id": root, "assigned_arm": arm, "eligible": True, "active_seconds": active,
+                             "received_at": f"2026-01-{index + 5:02d}T09:00:00+00:00"})
             per_episode[root] = {"total_cost_exact": cost, "estimated": False}
     return {
         "schema_version": "1.0",
@@ -274,6 +276,130 @@ class FinancialEffectGateTests(TestCase):
     def test_money_formatting(self):
         self.assertEqual([money(Decimal(v)) for v in ("0.4", "-1.3", "0", "1.508333")],
                          ["0.40", "-1.30", "0.00", "1.508333"])
+
+
+class SamePopulationTests(TestCase):
+    """Bahaa review F1-F4: named differences, the record's own enquiries, the horizon and reversals."""
+
+    def test_signed_difference_by_name_survives_sorted_json_round_trip(self):
+        with Bundle(analysis()) as bundle:
+            package = bundle.build(inputs())
+        reopened = json.loads(json.dumps(package, sort_keys=True))
+        # Sorted keys put agent_v2 before human_baseline: a positional read would flip the sign.
+        self.assertEqual(list(reopened["views"]["downstream"]["net_per_enquiry"]), sorted((COMPARATOR, CANDIDATE)))
+        for view in ("handling", "downstream"):
+            before, after = package["views"][view], reopened["views"][view]
+            values = after["per_enquiry" if view == "handling" else "net_per_enquiry"]
+            difference = after["difference"]
+            recomputed = Decimal(values[difference["candidate"]]) - Decimal(values[difference["comparator"]])
+            self.assertEqual(money(recomputed), before["delta_per_enquiry"])
+            self.assertEqual(difference["candidate_minus_comparator"], before["delta_per_enquiry"])
+            self.assertEqual((difference["comparator"], difference["candidate"]), (COMPARATOR, CANDIDATE))
+        self.assertEqual(reopened["views"]["handling"]["difference"]["candidate_minus_comparator"], "0.80")
+        self.assertEqual(reopened["views"]["downstream"]["difference"]["candidate_minus_comparator"], "-1.30")
+        self.assertEqual((reopened["net"]["comparator"], reopened["net"]["candidate"]), (COMPARATOR, CANDIDATE))
+
+    def test_finance_uses_only_the_comparison_records_enquiries(self):
+        payload = analysis()
+        # 600 clean, cheap enquiries in the candidate arm that the comparison record does not include.
+        for index in range(600):
+            root = f"outside-{index}"
+            payload["episodes"].append({"root_enquiry_id": root, "assigned_arm": CANDIDATE, "eligible": True,
+                                        "active_seconds": 1, "received_at": "2026-01-05T09:00:00+00:00"})
+            payload["cost_ledger"]["per_episode"][root] = {"total_cost_exact": "0.10", "estimated": False}
+        rows = records() + [claim("outside", "outside-1", "50.00")]
+        with Bundle(payload) as bundle:
+            package = bundle.build(inputs(rows))
+        views = package["views"]
+        self.assertEqual(views["handling"]["per_enquiry"], {COMPARATOR: "3.20", CANDIDATE: "4.00"})
+        self.assertEqual(views["handling"]["eligible_enquiries"], {COMPARATOR: 10, CANDIDATE: 10})
+        self.assertEqual(views["downstream"]["net_per_enquiry"], {COMPARATOR: "2.00", CANDIDATE: "0.70"})
+        self.assertIn(("outside", "root_not_in_comparison_population"),
+                      [(row["item_id"], row["reason"]) for row in views["downstream"]["excluded_items"]])
+        self.assertEqual(package["capacity"]["active_hours_released_per_1000"], "50")
+        self.assertEqual(package["comparison"]["population_size"], {COMPARATOR: 10, CANDIDATE: 10})
+
+    def test_record_without_population_ids_is_not_supported(self):
+        record = comparison_record()
+        del record["population_ids"]
+        with Bundle(analysis(record)) as bundle:
+            package = bundle.build(inputs())
+        self.assertEqual(package["views"]["handling"]["status"], "partial")
+        self.assertIn("comparison_population_unavailable",
+                      {reason["code"] for reason in package["views"]["handling"]["reasons"]})
+        self.assertNotEqual(package["views"]["downstream"]["status"], "reconciled")
+        self.assertEqual(package["financial_effect"]["status"], "unsupported")
+
+    def test_handling_entries_outside_the_horizon_are_excluded_like_downstream(self):
+        payload = analysis()
+        ledger = payload["cost_ledger"]
+        ledger["per_episode"][f"{CANDIDATE}-0"]["total_cost_exact"] = "14.00"  # 4.00 in January + 10.00 in March
+        ledger["entries"] = [
+            {"category": "platform_fee", "period": "2026-01", "amount_exact": "4.00", "currency": "USD",
+             "root_enquiry_id": f"{CANDIDATE}-0", "refs": ["invoice#jan"]},
+            {"category": "platform_fee", "period": "2026-03", "amount_exact": "10.00", "currency": "USD",
+             "root_enquiry_id": f"{CANDIDATE}-0", "refs": ["invoice#mar"]},
+        ]
+        rows = records() + [claim("late", f"{CANDIDATE}-0", "3.00", incurred="2026-03-02T00:00:00Z")]
+        with Bundle(payload) as bundle:
+            package = bundle.build(inputs(rows))
+        handling, downstream = package["views"]["handling"], package["views"]["downstream"]
+        self.assertEqual(handling["per_enquiry"][CANDIDATE], "4.00")
+        self.assertEqual([(e["root_enquiry_id"], e["period"], e["reason"]) for e in handling["excluded_entries"]],
+                         [(f"{CANDIDATE}-0", "2026-03", "incurred_outside_horizon")])
+        self.assertIn(("late", "incurred_outside_horizon"),
+                      [(row["item_id"], row["reason"]) for row in downstream["excluded_items"]])
+        self.assertEqual(handling["population_ids"][CANDIDATE][0], f"{CANDIDATE}-0")
+        # An enquiry received outside the horizon cannot be costed within it.
+        payload["episodes"][0]["received_at"] = "2025-12-30T09:00:00+00:00"
+        with Bundle(payload) as bundle:
+            handling = bundle.build(inputs(rows))["views"]["handling"]
+        self.assertEqual(handling["status"], "partial")
+        self.assertIn("compared_enquiries_received_outside_horizon", {r["code"] for r in handling["reasons"]})
+
+    def _reversal(self, **changes):
+        base = dict(kind="reversal", reverses="a0", posted="2026-01-25T00:00:00Z")
+        base.update(changes)
+        amount = base.pop("amount", "-1.00")
+        root = base.pop("root", f"{CANDIDATE}-0")
+        with Bundle(analysis()) as bundle:
+            return bundle.build(inputs(records() + [claim("a0-rev", root, amount, **base)]))["views"]["downstream"]
+
+    def test_valid_reversal_is_applied(self):
+        view = self._reversal()
+        self.assertEqual(view["status"], "reconciled")
+        self.assertEqual(view["net_per_enquiry"][CANDIDATE], "0.60")
+
+    def test_reversal_larger_than_original_is_excluded_and_unreconciled(self):
+        view = self._reversal(amount="-1.50")
+        self.assertIn(("a0-rev", "reversal_exceeds_original"),
+                      [(row["item_id"], row["reason"]) for row in view["excluded_items"]])
+        self.assertIn("reversal_exceeds_original", {reason["code"] for reason in view["reasons"]})
+        self.assertNotEqual(view["status"], "reconciled")
+        self.assertIsNone(view["delta_per_enquiry"])
+        # Two partial reversals may not together exceed the original.
+        with Bundle(analysis()) as bundle:
+            rows = records() + [claim("r1", f"{CANDIDATE}-0", "-0.60", kind="reversal", reverses="a0"),
+                                claim("r2", f"{CANDIDATE}-0", "-0.60", kind="reversal", reverses="a0",
+                                      posted="2026-01-21T00:00:00Z")]
+            view = bundle.build(inputs(rows))["views"]["downstream"]
+        self.assertEqual([(row["item_id"], row["reason"]) for row in view["excluded_items"]],
+                         [("r2", "reversal_exceeds_original")])
+        self.assertNotEqual(view["status"], "reconciled")
+
+    def test_reversal_against_a_different_payer_is_excluded_and_unreconciled(self):
+        view = self._reversal(payer="shipper")
+        self.assertIn(("a0-rev", "reversal_payer_differs"),
+                      [(row["item_id"], row["reason"]) for row in view["excluded_items"]])
+        self.assertNotEqual(view["status"], "reconciled")
+        self.assertIsNone(view["delta_per_enquiry"])
+
+    def test_reversal_against_other_currency_or_enquiry_is_excluded(self):
+        self.assertIn("reversal_currency_differs", {r["code"] for r in self._reversal(currency="EUR")["reasons"]})
+        view = self._reversal(root=f"{CANDIDATE}-1")
+        self.assertIn("reversal_allocation_differs", {r["code"] for r in view["reasons"]})
+        self.assertNotEqual(view["status"], "reconciled")
+        self.assertIn("reversal_without_original", {r["code"] for r in self._reversal(reverses="nope")["reasons"]})
 
 
 class DemoIntegrationTests(TestCase):
