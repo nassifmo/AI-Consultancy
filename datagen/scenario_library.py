@@ -254,10 +254,10 @@ def write(scenarios: list[Scenario], out_dir: Path = OUT_DIR) -> None:
             "data_cutoff": (s.data_cutoff or period_end + timedelta(days=14)).isoformat(),
             "timezones": {key: s.timezones.get(key, "UTC") for key in s.tables},
         }
-        (target / "exports" / "export_metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        (target / "exports" / "export_metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n")
         truth_dir = target / "ground_truth"
         truth_dir.mkdir(exist_ok=True)
-        (truth_dir / "expected.json").write_text(json.dumps(s.expected, indent=2) + "\n", encoding="utf-8")
+        (truth_dir / "expected.json").write_text(json.dumps(s.expected, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def main(argv: list[str] | None = None) -> int:

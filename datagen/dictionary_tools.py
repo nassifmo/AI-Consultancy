@@ -256,7 +256,7 @@ def main(argv: list[str]) -> int:
         return 1
     if cmd == "render":
         target = ROOT.parent / "docs" / "DATA_DICTIONARY.md"
-        target.write_text(render_markdown(d) + "\n", encoding="utf-8")
+        target.write_text(render_markdown(d) + "\n", encoding="utf-8", newline="\n")
         print(f"wrote {target}")
     else:
         print("dictionary OK")

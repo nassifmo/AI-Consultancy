@@ -37,12 +37,12 @@ def build(source: Path = SOURCE, out: Path = OUT) -> Path:
         for block in experiment["blocks"]:
             block["probabilities"] = {arm: DECLARED.get(arm, block["probabilities"][arm])
                                       for arm in block["probabilities"]}
-    (out / "experiment_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    allocations = (out / "allocations.csv").read_text(encoding="utf-8").splitlines()
-    head, rows = allocations[0], allocations[1:]
+    (out / "experiment_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    # Rename the experiment in place so every other byte (including CSV line endings) is unchanged.
+    allocations = (out / "allocations.csv").read_bytes()
     for old, new in renamed.items():
-        rows = [row.replace(f",{old},", f",{new},", 1) for row in rows]
-    (out / "allocations.csv").write_text("\n".join([head, *rows]) + "\n", encoding="utf-8")
+        allocations = allocations.replace(f",{old},".encode(), f",{new},".encode())
+    (out / "allocations.csv").write_bytes(allocations)
     return out
 
 

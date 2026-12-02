@@ -1,0 +1,6 @@
+# Reviewed synthetic fixtures are recognised by exact SHA-256 fingerprints, so their bytes must not
+# change with the platform's line endings on checkout.
+datagen/datasets/** -text
+datagen/config/** text eol=lf
+qa/fixtures/** text eol=lf
+evaluator/synthetic_fixtures.json text eol=lf

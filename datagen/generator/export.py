@@ -264,7 +264,7 @@ def write_exports(tables: dict, out_dir: Path) -> list[Path]:
         path = target / filename
         if filename.endswith(".json"):
             payload = rows[0] if key in JSON_OBJECTS else rows
-            path.write_text(json.dumps(payload, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+            path.write_text(json.dumps(payload, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
         else:
             write_csv(path, rows, _dictionary_fields(key))
         written.append(path)

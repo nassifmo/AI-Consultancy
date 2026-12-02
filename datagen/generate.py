@@ -207,12 +207,12 @@ def run(config_path: Path, out_dir: Path | None = None) -> Path:
     rules_src = Path(config_path).parent / cfg.service_rules_file
     shutil.copyfile(rules_src, out_dir / "exports" / "service_rules.yaml")
     (out_dir / "exports" / "export_metadata.json").write_text(json.dumps(export_metadata(g), indent=2) + "\n",
-                                                              encoding="utf-8")
+                                                              encoding="utf-8", newline="\n")
     experiment = experiment_files(g)
     if experiment is not None:
         manifest_doc, allocations = experiment
         (out_dir / "exports" / "experiment_manifest.json").write_text(
-            json.dumps(manifest_doc, indent=2) + "\n", encoding="utf-8")
+            json.dumps(manifest_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
         with (out_dir / "exports" / "allocations.csv").open("w", newline="", encoding="utf-8") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(allocations[0]) if allocations else
                                     ["allocation_id", "experiment_id", "block_id", "enquiry_id", "assigned_policy",
@@ -234,10 +234,10 @@ def run(config_path: Path, out_dir: Path | None = None) -> Path:
         "layers": LAYERS_IMPLEMENTED,
         "summary": summarize(g),
     }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     review = out_dir / "review.md"
     if len(g.world.shipments) <= REVIEW_SHEET_MAX_SHIPMENTS:
-        review.write_text(render_review(g.world, g.handled) + "\n", encoding="utf-8")
+        review.write_text(render_review(g.world, g.handled) + "\n", encoding="utf-8", newline="\n")
     elif review.exists():
         review.unlink()
     return out_dir

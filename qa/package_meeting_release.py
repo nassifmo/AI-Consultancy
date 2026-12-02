@@ -39,7 +39,7 @@ def main():
                 "run_id": result["run_provenance"]["run_id"],
             }
             print(name, cases[name], flush=True)
-        (RELEASE / "bulk_validation.json").write_text(json.dumps(cases, indent=2) + "\n", encoding="utf-8")
+        (RELEASE / "bulk_validation.json").write_text(json.dumps(cases, indent=2) + "\n", encoding="utf-8", newline="\n")
         return
 
     exports = DATASETS / "demo" / "exports"
