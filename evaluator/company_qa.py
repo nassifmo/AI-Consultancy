@@ -62,21 +62,11 @@ def _evaluator_label(grade):
     if status in {"unmet", "partial"}:
         return "fail"
     if status == "measured":
-        return "fail" if grade.get("severity") in {"material", "critical"} else "pass"
+        severity = grade.get("severity")
+        return "fail" if severity in {"material", "critical"} else "pass" if severity in {"none", "minor"} else "unknown"
     if status == "not_applicable":
         return "not_applicable"
     return "unknown"
-
-
-def _judged_response(data, responses, summary):
-    """The response row the evaluator judged for a time basis, or None if not uniquely identifiable."""
-    if not summary or not summary.get("sent_at"):
-        return None
-    at = data.time("responses", summary["sent_at"])
-    matches = [row for row in responses
-               if data.time("responses", row.get("sent_at")) == at and row.get("actor_type") == summary.get("actor_type")
-               and row.get("purpose") in {"answer", "correction", "case_update"}]
-    return matches[0] if len(matches) == 1 else None
 
 
 _SCOPES = {"first_reply": {"initial", "initial_and_final"}, "final_reply": {"final", "initial_and_final"}}
@@ -99,9 +89,6 @@ def compare_company_qa(data, results):
                 "reason": "No company QA labels were supplied. The evaluation runs normally without them."}
     mapping, mapping_problem = _mapping(data.metadata)
     responses = {row["response_id"]: row for row in data.tables.get("responses", ())}
-    by_enquiry_responses = defaultdict(list)
-    for row in data.tables.get("responses", ()):
-        by_enquiry_responses[row["enquiry_id"]].append(row)
     results = {result["enquiry_id"]: result for result in results}
 
     pairs, incompatible, unmatched, rejected = [], [], [], []
@@ -147,19 +134,19 @@ def compare_company_qa(data, results):
         response_id, criterion, rubric, basis = key
         result = results.get(clean["enquiry_id"])
         verification = (result or {}).get("verification") or {}
-        judged = _judged_by_id(responses, verification, basis) or _judged_response(
-            data, by_enquiry_responses[clean["enquiry_id"]], verification.get(TIME_BASES[basis]))
-        if result is None or judged is None or judged["response_id"] != response_id:
+        judged = _judged_by_id(responses, verification, basis)
+        if judged is None or judged["response_id"] != response_id:
             unmatched.append({**clean, "reason": f"The evaluator did not judge this reply as the {basis.replace('_', ' ')}."})
             continue
-        if criterion == FINAL_REPLY_CRITERION:
-            match = (verification.get("last_reply") or {}).get("matches_record")
+        finding = next(item for item in verification["replies"] if item["response_id"] == response_id)
+        if criterion == FINAL_REPLY_CRITERION and basis == "final_reply":
+            match = finding.get("matches_record")
             grade = {"status": "met" if match is True else "unmet" if match is False else "unknown",
-                     "refs": (verification.get("last_reply") or {}).get("refs", [])}
+                     "refs": finding.get("refs", [])}
         else:
-            grade = (result.get("criteria") or {}).get(criterion)
+            grade = finding.get("criteria", {}).get(criterion)
             if grade is None:
-                unmatched.append({**clean, "reason": f"The evaluator did not grade {criterion} for this enquiry."})
+                unmatched.append({**clean, "reason": f"The evaluator did not grade {criterion} for this exact reply."})
                 continue
         evaluator_label = _evaluator_label(grade)
         company = clean["company_label"]

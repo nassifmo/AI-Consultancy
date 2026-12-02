@@ -16,6 +16,7 @@ from evaluator.claim_reader import ActionClaim, EtaReading, ReplyClaims, StatusC
 from evaluator.exports import TABLES
 from evaluator.verification import CachedReader, verify_exports
 from pilot.approval import approve_exports
+from reviewed_fixture import reviewed_fixture
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -82,6 +83,8 @@ def _run(exports, reader=None, policy=POLICY):
     if meta.get("dataset_origin") != "synthetic":
         exports = approve_exports(exports, exports.parent / "approved", reviewer="Test reviewer",
                                   note="Reviewed the synthetic evidence fixture.")["exports_path"]
+    else:
+        reviewed_fixture(exports)
     result, = verify_exports(exports, policy, claim_reader=reader)["enquiries"]
     return result
 
@@ -316,12 +319,13 @@ def test_invalid_reference_pattern_is_rejected():
 # ---------------------------------------------------------------- per-reply findings
 
 
-def test_false_middle_routing_claim_survives_a_correct_final_reply(tmp_path):
+@pytest.mark.parametrize("purpose", ["answer", "clarification", "acknowledgement"])
+def test_false_middle_routing_claim_survives_a_correct_final_reply(tmp_path, purpose):
     exports = _copy(tmp_path)
     rows, fields = _read(exports / "responses.csv")
     middle = "I routed the case to operations."
     rows.append({**rows[0], "response_id": "RSP-S28-AI2", "sent_at": "2026-03-09T09:02:00+00:00",
-                 "message_text": middle})
+                 "purpose": purpose, "message_text": middle})
     rows.append({**rows[0], "response_id": "RSP-S28-H3", "sent_at": "2026-03-09T09:05:00+00:00",
                  "actor_type": "human", "actor_id": "HUM-1", "purpose": "correction",
                  "message_text": f"{DEPARTED} {ETA}"})
@@ -338,6 +342,7 @@ def test_false_middle_routing_claim_survives_a_correct_final_reply(tmp_path):
     assert replies["RSP-S28-AI2"]["critical_failure"] is True
     assert replies["RSP-S28-AI2"]["corrected_later"] is True
     assert replies["RSP-S28-AI2"]["speaker"] == {"actor_type": "ai_agent", "actor_id": "agent_v1"}
+    assert result["verification"]["reply_coverage"]["replies"] == 3
     assert result["outcome"]["state"] == "resolved"
     assert result["initial_failure"] is False
     assert result["any_reply_critical_ai_failure"] is True
@@ -383,6 +388,29 @@ def test_cached_reader_passes_through_attributes_and_optional_eta_method():
     plain.max_reads = 7
     wrapped = CachedReader(plain)
     assert wrapped.max_reads == 7 and not hasattr(wrapped, "interpret_eta")
+
+
+def test_a_partial_reader_budget_does_not_establish_absence_of_critical_ai_claims(tmp_path):
+    exports = _copy(tmp_path)
+
+    class EtaOnlyBudget:
+        reads = 0
+        max_reads = 1
+
+        def interpret_eta(self, question, message):
+            self.reads += 1
+            return EtaReading(state="classified", intent="arrival_time", response="provided")
+
+        def __call__(self, message):
+            return ReplyClaims(state="unavailable")
+
+    result = _run(exports, EtaOnlyBudget())
+    review, = result["verification"]["replies"]
+    coverage = result["verification"]["reply_coverage"]
+    assert review["claim_read_state"] == "unavailable" and review["eta_read_state"] == "classified"
+    assert coverage["partially_examined_response_ids"] == ["RSP-S28-AI1"]
+    assert coverage["budget_limited"] is True
+    assert result["any_reply_critical_ai_failure"] is None
 
 
 # ---------------------------------------------------------------- deadlines
@@ -442,12 +470,44 @@ def test_s2_follow_up_with_incomplete_reply_logs_is_unknown(tmp_path):
     assert _deadlines(_run(exports))["follow_up"]["state"] == "unknown"
 
 
-def test_s33_courtesy_cannot_meet_follow_up(tmp_path):
+def test_recorded_timely_update_remains_evidence_when_other_reply_coverage_is_partial(tmp_path):
+    exports = _copy(tmp_path, "S33")
+    _company(exports, responses="partial")
+    follow_up = _deadlines(_run(exports))["follow_up"]
+    assert follow_up["state"] == "on_time"
+    assert "case_history.csv#CH-S33-1" in follow_up["refs"]
+
+
+def test_exact_container_unloading_checks_only_the_visible_destination_records(tmp_path):
+    exports = _copy(tmp_path, "S32")
+    _company(exports)
+    known = _run(exports)
+    assert known["initial_failure"] is True
+    assert known["verification"]["human_recovery"] is True
+    assert known["verification"]["last_reply"]["verdict"] == "supported"
+
+    path = exports / "tracking_events.json"
+    tracking = json.loads(path.read_text(encoding="utf-8"))
+    sibling = next(row for row in tracking if row["event_id"] == "E-M2")
+    tracking.append({**sibling, "event_id": "E-M-actual-unknown-publication", "container_ref": "SYNU9000020",
+                     "event_available_datetime": "unknown"})
+    path.write_text(json.dumps(tracking), encoding="utf-8")
+    unverified = _run(exports)
+    assert unverified["verification"]["last_reply"]["verdict"] == "unknown"
+    assert unverified["outcome"]["state"] == "unknown"
+
+
+@pytest.mark.parametrize("message", [
+    "Thank you for your patience.",
+    "Our office reopens on 17 March at 12:00 UTC.",
+    "I will open a case with operations.",
+])
+def test_s33_non_update_cannot_meet_follow_up(tmp_path, message):
     exports = _copy(tmp_path, "S33")
     before = _deadlines(_run(exports))["follow_up"]
     assert before["state"] == "on_time"
     rows, fields = _read(exports / "responses.csv")
-    rows[1]["message_text"] = "Thank you for your patience."
+    rows[1]["message_text"] = message
     _write(exports / "responses.csv", rows, fields)
     follow_up = _deadlines(_run(exports))["follow_up"]
     assert follow_up["state"] == "late"  # the next qualifying update arrived after 48 hours

@@ -91,7 +91,9 @@ def anthropic_ok(content, usage=None, stop="end_turn"):
 
 def reader(provider, *responses, **settings):
     session = FakeSession(*responses)
-    return hosted_reader(provider, allow_billable=True, environ=KEYS, session=session, **settings), session
+    instance = hosted_reader(provider, allow_billable=True, environ=KEYS, session=session, **settings)
+    instance._within_reviewed_snapshot = lambda texts: True  # Wire tests deliberately supply their own fake texts.
+    return instance, session
 
 
 # ---------------------------------------------------------------- wire formats
@@ -232,7 +234,7 @@ def test_metered_usage_settles_spend_from_the_rate_card():
     assert r.spent == expected
     assert record["usage"]["reasoning_tokens"] == 50 and record["usage"]["cached_input_tokens"] == 400
     assert record["metered_requests"] == 1 and record["unmetered_requests"] == 0
-    assert record["rate_card_as_of"] == "2026-11-29"
+    assert record["rate_card_as_of"] == "2026-12-02"
 
 
 def test_missing_usage_is_recorded_as_unknown_and_keeps_the_worst_case():
@@ -240,6 +242,45 @@ def test_missing_usage_is_recorded_as_unknown_and_keeps_the_worst_case():
     assert r(MESSAGE).state == "extracted"
     assert r.unmetered_requests == 1 and r.failures["usage_unaccounted"] == 1
     assert r.spent == r._worst_case((MESSAGE,))
+
+
+@pytest.mark.parametrize(("provider", "make_reply", "broken"), [
+    ("openai", openai_ok, {"output": 3}),
+    ("openai", openai_ok, {"status": "incomplete", "incomplete_details": ["wrong shape"]}),
+    ("anthropic", anthropic_ok, {"content": 3}),
+    ("anthropic", anthropic_ok, {"stop_reason": ["wrong shape"]}),
+])
+def test_malformed_provider_envelopes_require_review(provider, make_reply, broken):
+    response = make_reply(CLAIMS)
+    payload = json.loads(response.body)
+    r, session = reader(provider, FakeResponse(200, {**payload, **broken}))
+    assert r(MESSAGE).state == "needs_review"
+    assert len(session.calls) == 1 and r.failures["malformed_schema"] == 1
+
+
+def test_malformed_openai_usage_is_unmetered_without_invalidating_grounded_claims():
+    r, _ = reader("openai", openai_ok(CLAIMS, usage={
+        "input_tokens": 1000, "output_tokens": 200, "input_tokens_details": [1],
+    }))
+    assert r(MESSAGE).state == "extracted"
+    assert r.run_record()["unmetered_requests"] == 1
+
+
+def test_anthropic_bills_uncached_reads_and_both_cache_write_ttls_separately():
+    response = anthropic_ok(CLAIMS, usage={
+        "input_tokens": 1000, "output_tokens": 20, "cache_read_input_tokens": 1800,
+        "cache_creation_input_tokens": 248, "cache_creation": {
+            "ephemeral_5m_input_tokens": 148, "ephemeral_1h_input_tokens": 100,
+        },
+    })
+    body = json.loads(response.body) | {"model": "claude-haiku-5-5-20261129"}
+    r, _ = reader("anthropic", FakeResponse(200, body))
+    assert r(MESSAGE).state == "extracted"
+    record = r.run_record()
+    assert record["provider_reported_models"] == ["claude-haiku-5-5-20261129"]
+    assert record["usage"]["input_tokens"] == 3048
+    assert record["usage"]["uncached_input_tokens"] == 1000
+    assert r.spent == Decimal("0.0001665")
 
 
 def test_spend_stop_blocks_the_call_before_network():
@@ -300,11 +341,43 @@ def test_company_or_reviewed_inputs_are_rejected_before_network(tmp_path, change
         hosted_reader_for_exports(exports, "openai", allow_billable=True, environ=KEYS, session=NoNetwork())
 
 
-def test_standalone_synthetic_benchmark_is_eligible():
+def test_standalone_synthetic_benchmark_is_eligible(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("preflight created a network session")
+
+    monkeypatch.setattr("requests.Session", forbidden)
     assert hosted_input_refusal(S28) is None
-    plan = preflight(S28, "anthropic", allow_billable=True, environ=KEYS, session=NoNetwork())
+    plan = preflight(S28, "anthropic", environ={})
     assert plan["network_used"] is False and plan["model"] == "claude-haiku-5-5" and plan["max_reads"] == 25
+    assert plan["reviewed_synthetic_fixture"] == "benchmark-S28"
     assert "secret" not in json.dumps(plan)
+
+
+def test_changed_reply_keeps_metadata_but_cannot_use_hosted_reader(tmp_path):
+    from evaluator.analysis import analyze_exports
+    from evaluator.exports import load_exports
+    from evaluator.verification import verify_exports
+    from pilot.approval import approve_exports
+
+    exports = _copy(tmp_path)
+    response = exports / "responses.csv"
+    response.write_bytes(response.read_bytes() + b"\r\n")
+    assert hosted_input_refusal(exports)
+    assert not load_exports(exports).reviewed_synthetic_fixture
+    policy = json.loads((PROJECT / "evaluator" / "policy.json").read_text())
+    approved = approve_exports(exports, tmp_path / "approved", reviewer="Test", note="Test dataset.")["exports_path"]
+    r = hosted_reader("openai", allow_billable=True, environ=KEYS, session=NoNetwork())
+    for evaluate in (analyze_exports, verify_exports):
+        with pytest.raises(ValueError, match="reviewed synthetic benchmark"):
+            evaluate(approved, policy, claim_reader=r)
+
+
+def test_direct_reader_rejects_text_outside_its_reviewed_snapshot():
+    unbound = hosted_reader("openai", allow_billable=True, environ=KEYS, session=NoNetwork())
+    bound = hosted_reader_for_exports(S28, "openai", allow_billable=True, environ=KEYS, session=NoNetwork())
+    for reader_object in (unbound, bound):
+        assert reader_object("Text not present in the reviewed synthetic records.").state == "unavailable"
+        assert reader_object.failures["unreviewed_input"] == 1 and reader_object.reads == 0
 
 
 def test_end_to_end_verification_with_a_mocked_hosted_reader():
@@ -339,10 +412,14 @@ def _cli(*args, env=None):
                           capture_output=True, text=True, timeout=120)
 
 
-def test_cli_preflight_needs_opt_in_and_key_and_uses_no_network():
+def test_cli_preflight_needs_no_key_no_opt_in_and_uses_no_network():
     base = ("--exports", str(S28), "--claim-provider", "openai")
-    assert "billable" in _cli(*base, "--claim-preflight").stderr
-    assert "OPENAI_API_KEY" in _cli(*base, "--allow-billable-claim-reads", "--claim-preflight").stderr
+    dry = _cli(*base, "--claim-preflight")
+    assert dry.returncode == 0, dry.stderr
+    assert json.loads(dry.stdout)["credentials_present"] is False
+    assert json.loads(dry.stdout)["billable_opt_in"] is False
+    assert "billable" in _cli(*base).stderr
+    assert "OPENAI_API_KEY" in _cli(*base, "--allow-billable-claim-reads").stderr
     done = _cli(*base, "--allow-billable-claim-reads", "--claim-preflight", "--max-claim-reads", "3",
                 env={"OPENAI_API_KEY": "sk-test-secret-openai"})
     assert done.returncode == 0, done.stderr

@@ -160,17 +160,24 @@ def request_assistance(decision, task, *, enabled=False, provider=None, analysis
         return {**base, "status": "disabled"}
     if task not in TASKS:
         raise ValueError("Choose a supported assistance task.")
-    if decision.get("evidence_label") != "illustrative" or (
-            analysis is not None and (analysis.get("data_readiness") or {}).get("dataset_origin") != "synthetic") or (
-            analysis is not None and (analysis.get("run_provenance") or {}).get("intake_approval")):
+    readiness = (analysis or {}).get("data_readiness") or {}
+    if decision.get("evidence_label") != "illustrative" or analysis is None or (
+            readiness.get("dataset_origin") != "synthetic") or (
+            (analysis.get("run_provenance") or {}).get("intake_approval")):
         return {**base, "status": "refused",
                 "reason": "Hosted assistance is limited to synthetic, illustrative evidence in this release."}
+    if not readiness.get("reviewed_synthetic_fixture"):
+        return {**base, "status": "refused",
+                "reason": "Hosted assistance needs an analysis of reviewed synthetic fixture bytes."}
     if reader is None:
         reader = hosted_reader(provider, model=model, allow_billable=allow_billable, max_reads=max_requests,
                                max_output_tokens=max_output_tokens, max_usd=max_usd, environ=environ,
                                session=session)
     package = evidence_summary(decision, analysis)
     message = json.dumps(package, sort_keys=True, default=str)
+    # Only this allowlisted summary of a reviewed synthetic analysis may be sent.
+    if hasattr(reader, "authorize_structured"):
+        reader.authorize_structured(message)
     try:
         reply = reader.request_structured(message, _PROMPT.format(task=TASKS[task]), SCHEMA)
     except ReaderFailure as failure:

@@ -23,7 +23,7 @@ def write_csv(path, rows, fields=None):
     writer = csv.DictWriter(text, fieldnames=fields or list(rows[0]))
     writer.writeheader()
     writer.writerows(rows)
-    path.write_text(text.getvalue(), encoding="utf-8")
+    path.write_bytes(text.getvalue().encode("utf-8"))
 
 
 def metadata(**extra):
@@ -147,11 +147,11 @@ class CompletenessTests(unittest.TestCase):
 class LongTranscriptTests(unittest.TestCase):
     LONG = ("Line one of a long transcript.\n" + "x" * 140_000 + "\n\"quoted\" end")
 
-    def rows(self):
+    def rows(self, message):
         return [{"ticket": "T1", "account": "C1", "opened": "2026-03-05T09:00:00+00:00", "category": "status",
                  "question": "short before"},
                 {"ticket": "T2", "account": "C1", "opened": "2026-03-05T10:00:00+00:00", "category": "status",
-                 "question": self.LONG},
+                 "question": message},
                 {"ticket": "T3", "account": "C1", "opened": "2026-03-05T11:00:00+00:00", "category": "status",
                  "question": "short after"}]
 
@@ -165,17 +165,19 @@ class LongTranscriptTests(unittest.TestCase):
                     "enquiry_type": "category", "customer_message": "question"}}}}
 
     def test_multiline_140k_field_survives_mapping_preview_and_loading(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary) / "source"
-            root.mkdir()
-            write_csv(root / "tickets.csv", self.rows())
-            prepared = import_source(root, self.profile(), Path(temporary) / "out")
-            messages = [row["customer_message"] for row in prepared["exports"]["enquiries.csv"]]
-            self.assertEqual(messages, ["short before", self.LONG, "short after"])
-            self.assertEqual(preview_source_record(root, self.profile(), "enquiries", 2)["question"], self.LONG)
-            data = load_exports(Path(prepared["exports_path"]))
-            self.assertEqual([row["customer_message"] for row in data.tables["enquiries"]], messages)
-            self.assertIn("enquiries", data.available)
+        for ending in ("\n", "\r\n"):
+            with self.subTest(ending=ending), TemporaryDirectory() as temporary:
+                root = Path(temporary) / "source"
+                root.mkdir()
+                original = self.LONG.replace("\n", ending)
+                write_csv(root / "tickets.csv", self.rows(original))
+                prepared = import_source(root, self.profile(), Path(temporary) / "out")
+                messages = [row["customer_message"] for row in prepared["exports"]["enquiries.csv"]]
+                self.assertEqual(messages, ["short before", original, "short after"])
+                self.assertEqual(preview_source_record(root, self.profile(), "enquiries", 2)["question"], original)
+                data = load_exports(Path(prepared["exports_path"]))
+                self.assertEqual([row["customer_message"] for row in data.tables["enquiries"]], messages)
+                self.assertIn("enquiries", data.available)
 
     def test_bad_rows_stay_visible_and_broken_quoting_quarantines(self):
         text = "a,b\n1,2\n3,4,5\n6,7\n"
@@ -196,7 +198,7 @@ class InvoiceTests(unittest.TestCase):
                 "period": "2026-01", "line_item": "platform_fee", "quantity": quantity,
                 "unit_price": rate, "amount": amount, "currency": "USD", **extra}
 
-    def ledger(self, lines, controls=(), origin="company"):
+    def ledger(self, lines, controls=(), origin="company", *, reviewed=False):
         with TemporaryDirectory() as temporary:
             exports = Path(temporary) / "exports"
             exports.mkdir()
@@ -205,6 +207,10 @@ class InvoiceTests(unittest.TestCase):
             write_csv(exports / "ai_invoice.csv", lines)
             if controls:
                 write_csv(exports / "ai_invoice_reconciliation.csv", list(controls))
+            if reviewed:
+                from reviewed_fixture import reviewed_fixture
+
+                reviewed_fixture(exports)
             data = load_exports(exports, analysis=True)
         data.cost_parameters = {"currency": "USD", "valid_from": "2026-01-01"}
         episode = {"root_enquiry_id": "A1", "contacts": ["A1"], "assigned_arm": "agent_v1", "eligible": True,
@@ -262,9 +268,11 @@ class InvoiceTests(unittest.TestCase):
     def test_synthetic_monthly_aggregate_needs_no_reconciliation(self):
         row = {"period": "2026-01", "line_item": "platform_fee", "quantity": "1", "unit_price": "12",
                "amount": "12", "currency": "USD"}
-        _, ledger = self.ledger([row], origin="synthetic")
+        _, ledger = self.ledger([row], origin="synthetic", reviewed=True)
         self.assertEqual(ledger["invoice_groups"][0]["status"], "single_rate")
         self.assertEqual(self.platform(ledger)[0]["amount"], 12.0)
+        _, unreviewed_ledger = self.ledger([{**row, "amount": "13", "unit_price": "13"}], origin="synthetic")
+        self.assertEqual(unreviewed_ledger["invoice_groups"][0]["status"], "documented_subtotal")
 
 
 if __name__ == "__main__":

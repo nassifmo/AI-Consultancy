@@ -24,6 +24,7 @@ class IntakeTests(unittest.TestCase):
             next(button for button in app.button if button.label == "Preview synthetic company extract").click().run()
             self.assertFalse(app.exception)
             self.assertEqual([tab.label for tab in app.tabs], ["Files received", "Mapping preview", "Review issues", "Approval"])
+            measurements = app.session_state["company_review"]["inspection"]["measurements"]
             approve = next(button for button in app.button if button.label == "Approve for evaluation")
             self.assertTrue(approve.proto.disabled)
             self.assertTrue(any("Evidence for each measurement" in item.value for item in app.markdown))
@@ -49,9 +50,12 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual(len(analysis["readiness_assessment"]["capabilities"]), 7)
             self.assertEqual(analysis["episodes"][0]["exclusion_reasons"], ["missing_or_invalid_root", "missing_or_invalid_assignment"])
             self.assertTrue(list(Path(directory).glob("import-*/profile.json")))
-            self.assertEqual(analysis["run_provenance"]["intake_approval"]["reviewer"], "Synthetic reviewer")
+            approval = analysis["run_provenance"]["intake_approval"]
+            self.assertEqual(approval["reviewer"], "Synthetic reviewer")
+            self.assertEqual(approval["measurements"], measurements)
             self.assertTrue(list(Path(directory).glob("approved-*/exports/intake_approval.json")))
             self.assertEqual(analysis["run_provenance"]["intake_lineage"], "prepared_source")
+            self.assertEqual(analysis["run_provenance"]["intake_audit"]["source_audit"], "verified")
             self.assertTrue(list(Path(directory).glob("approved-*/audit/audit_manifest.json")))
             next(button for button in app.button if button.label == "Reopen and audit").click().run()
             self.assertFalse(app.exception)
@@ -60,6 +64,11 @@ class IntakeTests(unittest.TestCase):
             raw.write_bytes(b"changed")
             next(button for button in app.button if button.label == "Reopen and audit").click().run()
             self.assertTrue(any("source audit failed" in item.value for item in app.error))
+            for label in ("Use approved import", "Run evaluation"):
+                with self.subTest(entrypoint=label):
+                    next(button for button in app.button if button.label == label).click().run()
+                    self.assertTrue(any("Source audit failed" in item.value for item in app.error))
+                    self.assertFalse(app.exception)
 
     def test_mapping_archive_accepts_missing_source_and_rejects_unlisted_files(self):
         profile = json.loads((EXAMPLE / "profile.json").read_text(encoding="utf-8"))

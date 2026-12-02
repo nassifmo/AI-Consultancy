@@ -17,6 +17,7 @@ MAX_SNAPSHOT_BYTES = 300 * 1024**2
 MAX_APPROVAL_BYTES = 2 * 1024**2
 AUDIT_DIR = "audit"
 AUDIT_MANIFEST = "audit_manifest.json"
+AUDIT_EXPECTED = "source_audit_required"
 PREPARATION_FILES = ("profile.json", "preparation.json")
 MAX_RAW_FILES = 64
 
@@ -173,6 +174,9 @@ def read_approval(exports_path, *, required=False):
               "limitations", "input_files", "preparation"}
     version = record.get("schema_version") if isinstance(record, dict) else None
     expected = fields | {"approval_id"} | ({"lineage", "audit_manifest"} if version == "2.0" else set())
+    if version == "2.0" and "measurements" in record:
+        expected.add("measurements")
+        _review_measurements(record["measurements"])
     if not isinstance(record, dict) or version not in {"1.0", "2.0"} or set(record) != expected:
         raise ValueError("The intake approval record has an unsupported format.")
     if version == "2.0" and (record["lineage"] not in {PREPARED_SOURCE, NORMALIZED_EXTRACT} or (
@@ -199,8 +203,23 @@ def approval_lineage(record):
     return record["lineage"] if record.get("schema_version") == "2.0" else LEGACY_UNVERIFIED
 
 
+def approval_audit_summary(record):
+    """Describe a fingerprint-verified approval before optional source auditing."""
+    lineage = approval_lineage(record)
+    status = {PREPARED_SOURCE: "not_checked", NORMALIZED_EXTRACT: "not_applicable",
+              LEGACY_UNVERIFIED: "legacy_unverified"}[lineage]
+    return {"approval_id": record["approval_id"], "lineage": lineage, "lineage_label": LINEAGE_LABELS[lineage],
+            "exports": "verified", "source_audit": status, "problems": []}
+
+
+def _review_measurements(measurements):
+    if not isinstance(measurements, (list, tuple)) or not all(isinstance(row, dict) for row in measurements):
+        raise ValueError("Intake measurements must be a list of evidence checks.")
+    return list(measurements)
+
+
 def approve_exports(exports_path, output_dir, *, reviewer, note, decisions=(), limitations=(), expected_files=None,
-                    expected_sources=None):
+                    expected_sources=None, measurements=None):
     """Save the review, the exact export bytes and the bound audit material as an approved revision.
 
     ``expected_files`` and ``expected_sources`` are the fingerprints captured when the review
@@ -232,6 +251,8 @@ def approve_exports(exports_path, output_dir, *, reviewer, note, decisions=(), l
               **review, "input_files": inputs, "preparation": preparation,
               "lineage": PREPARED_SOURCE if sources is not None else NORMALIZED_EXTRACT,
               "audit_manifest": audit_manifest}
+    if measurements is not None:
+        record["measurements"] = _review_measurements(measurements)
     approval_id = _approval_id(record)
     record["approval_id"] = approval_id
     approved_bytes = _json_bytes(record)
@@ -254,6 +275,7 @@ def approve_exports(exports_path, output_dir, *, reviewer, note, decisions=(), l
             (approved_exports / name).write_bytes(payload)
         (approved_exports / APPROVAL_FILENAME).write_bytes(approved_bytes)
         if audit_bytes is not None:
+            (staging / AUDIT_EXPECTED).touch()
             audit = staging / AUDIT_DIR
             (audit / "raw").mkdir(parents=True)
             for name, payload in source_contents.items():
@@ -276,19 +298,20 @@ def audit_approval(exports_path):
     """
     root = _exports_root(exports_path)
     record = read_approval(root, required=True)  # raises when an approved export changed
-    lineage = approval_lineage(record)
-    result = {"approval_id": record["approval_id"], "lineage": lineage, "lineage_label": LINEAGE_LABELS[lineage],
-              "exports": "verified", "source_audit": None, "problems": []}
-    if lineage == LEGACY_UNVERIFIED:
-        result["source_audit"] = "legacy_unverified"
+    result = approval_audit_summary(record)
+    if result["lineage"] != PREPARED_SOURCE:
         return result
-    if lineage == NORMALIZED_EXTRACT:
-        result["source_audit"] = "not_applicable"
-        return result
-    audit = root.parent / AUDIT_DIR
+    bundle = root.parent
+    audit = bundle / AUDIT_DIR
     if not audit.exists() and not audit.is_symlink():
-        result["source_audit"] = "unavailable"
-        result["problems"].append("Source audit unavailable: this is an exports-only copy of the approval.")
+        marker = bundle / AUDIT_EXPECTED
+        if bundle.name == record["approval_id"] or marker.exists() or marker.is_symlink():
+            result["source_audit"] = "failed"
+            result["problems"].append("The retained source audit directory is missing. "
+                                      "Restore it or prepare and approve a new revision.")
+        else:
+            result["source_audit"] = "unavailable"
+            result["problems"].append("Source audit unavailable: this is an exports-only copy of the approval.")
         return result
     problems = result["problems"]
     try:
@@ -297,22 +320,40 @@ def audit_approval(exports_path):
         audit_root = audit.resolve(strict=True)
         manifest_bytes = _direct_file(audit_root, AUDIT_MANIFEST, MAX_APPROVAL_BYTES)
         promised = record["audit_manifest"]
-        if manifest_bytes is None or sha256(manifest_bytes).hexdigest() != promised["sha256"]:
+        if (manifest_bytes is None or len(manifest_bytes) != promised["bytes"]
+                or sha256(manifest_bytes).hexdigest() != promised["sha256"]):
             raise ValueError("The audit manifest is missing or does not match the approval record.")
         manifest = _read_json(manifest_bytes.decode("utf-8"))
-        for name, expected in sorted(manifest["source_files"].items()):
-            folder, _, leaf = name.rpartition("/")
-            base = audit_root / folder if folder else audit_root
+        raw = audit_root / "raw"
+        if raw.is_symlink() or not raw.is_dir() or raw.resolve(strict=True).parent != audit_root:
+            raise ValueError("The audit needs a regular raw/ directory.")
+        expected_files = manifest["source_files"]
+        if not isinstance(expected_files, dict) or not set(PREPARATION_FILES) <= expected_files.keys():
+            raise ValueError("The audit manifest lacks the preparation file bindings.")
+        if len(expected_files) > MAX_RAW_FILES + len(PREPARATION_FILES):
+            raise ValueError("The audit manifest has too many raw files.")
+        raw_total = 0
+        for name, expected in sorted(expected_files.items()):
+            if name in PREPARATION_FILES:
+                base, leaf = audit_root, name
+            else:
+                folder, _, leaf = name.partition("/")
+                if folder != "raw" or not leaf or leaf in {".", ".."} or "/" in leaf or "\\" in leaf or ":" in leaf:
+                    raise ValueError("The audit manifest contains an invalid source filename.")
+                base = raw
             try:
-                payload = _direct_file(base.resolve(strict=True), leaf, MAX_INPUT_BYTES) if base.is_dir() else None
+                limit = min(MAX_INPUT_BYTES, MAX_SNAPSHOT_BYTES - raw_total) if base == raw else MAX_INPUT_BYTES
+                payload = _direct_file(base, leaf, limit)
             except (OSError, ValueError):
                 payload = None
             if payload is None:
                 problems.append(f"Missing audit file: {name}.")
             elif {"sha256": sha256(payload).hexdigest(), "bytes": len(payload)} != expected:
                 problems.append(f"Changed audit file: {name}.")
-        on_disk = {f"raw/{path.name}" for path in (audit_root / "raw").iterdir()} if (audit_root / "raw").is_dir() else set()
-        for extra in sorted(on_disk - manifest["source_files"].keys()):
+            if payload is not None and base == raw:
+                raw_total += len(payload)
+        on_disk = {f"raw/{path.name}" for path in raw.iterdir()}
+        for extra in sorted(on_disk - expected_files.keys()):
             problems.append(f"Unexpected audit file: {extra}.")
         if manifest.get("export_files") != record["input_files"]:
             problems.append("The audit manifest describes different export files.")
@@ -320,5 +361,17 @@ def audit_approval(exports_path):
         problems.append(str(error))
     result["source_audit"] = "failed" if problems else "verified"
     if problems:
-        problems.append("Restore the reviewed files or approve a new revision before marking a run source-verified.")
+        problems.append("Restore the reviewed files or prepare and approve a new revision before evaluation.")
+    return result
+
+
+def audit_for_evaluation(exports_path, *, required=False):
+    """Recheck an approval at the intake boundary before launching a run."""
+    root = _exports_root(exports_path)
+    record = root / APPROVAL_FILENAME
+    if not required and not (record.exists() or record.is_symlink()):
+        return None
+    result = audit_approval(root)
+    if result["source_audit"] == "failed":
+        raise ValueError("Source audit failed. " + " ".join(result["problems"]))
     return result

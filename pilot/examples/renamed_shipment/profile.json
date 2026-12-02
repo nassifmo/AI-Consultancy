@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "profile_id": "synthetic-renamed-shipment",
-  "profile_version": "1.0",
+  "profile_version": "1.1",
   "metadata": {
     "rule_version": "0.5.0-proposed",
     "study_period": [
@@ -21,6 +21,7 @@
       "agent_work": "UTC"
     },
     "dataset_origin": "synthetic",
+    "tracking_creation_visibility_ref": "Renamed S32 fixture: the simulator exposes tracking records at their creation timestamps.",
     "source_completeness": {
       "customers": "complete",
       "shipments": "complete",

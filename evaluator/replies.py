@@ -28,6 +28,30 @@ TIMING_CONSTRAINT = re.compile(r"\b(pickup|deadline|cutoff|appointment|before|af
 REFERENCE_QUALIFIER = re.compile(
     r"\b(?:not|ignore|disregard|previously|earlier|mistakenly|incorrectly)\b", re.IGNORECASE,
 )
+REPEAT = re.compile(r"never arrived|still waiting|same confirmation|not yet received", re.IGNORECASE)
+NEW_ESTIMATE = re.compile(r"newly published eta|new schedule update", re.IGNORECASE)
+_MILESTONES = {
+    "departure": re.compile(r"\bdepart(?:ed|ure|s|ing)?\b|\bsail(?:ed|ing)?\b", re.IGNORECASE),
+    "discharge": re.compile(r"\b(?:unload(?:ed|ing)?|discharg(?:e|ed|ing))\b", re.IGNORECASE),
+    "arrival_status": re.compile(r"\b(?:has|have|did)\b.{0,40}\barrive[ds]?\b", re.IGNORECASE),
+    "release": re.compile(r"\breleas(?:e|ed)\b|\bpick ?up\b", re.IGNORECASE),
+}
+_CONFIRMATION_NOT_DELIVERED = re.compile(
+    r"\b(?:written )?confirmation\s+(?:(?:has|had) )?(?:never arrived|has(?:n't| not) arrived|did(?:n't| not) arrive)\b",
+    re.IGNORECASE,
+)
+_NO_DISCHARGE_RECORDED = re.compile(
+    r"(?:As of this message[, ]+)?no (?:unloading|discharge) (?:has been|is|was) recorded"
+    r" for (?:your |the )?container (?P<container>[A-Z]{4}\d{7})\.?$", re.IGNORECASE,
+)
+_DISCHARGE_RECORDED = re.compile(
+    r"container (?P<container>[A-Z]{4}\d{7}) (?:was|has been) (?:unloaded|discharged)"
+    r" (?:in|at) (?P<port>[^.!?]+?) at (?P<hour>\d{1,2}):(?P<minute>\d{2}) UTC\.?$", re.IGNORECASE,
+)
+_VESSEL_ARRIVED = re.compile(r"the vessel has arrived (?:in|at) (.+?)\.?$", re.IGNORECASE)
+_SIBLING_DISCHARGE = re.compile(
+    r"the (?P<hour>\d{1,2}):(?P<minute>\d{2}) unloading was for a different container\.?$", re.IGNORECASE,
+)
 
 
 @dataclass
@@ -54,6 +78,41 @@ def coordination_request(enquiry: dict) -> bool:
 
 def explicit_eta_request(enquiry: dict) -> bool:
     return coordination_request(enquiry) or bool(EXPLICIT_ETA_REQUEST.search((enquiry.get("customer_message") or "").strip()))
+
+
+def request_intent(enquiry, port_names=()):
+    """Describe the request using only its observed phrasing and configured port names."""
+    message = enquiry.get("customer_message") or ""
+    if not message.strip():
+        return None
+    operational_text = _CONFIRMATION_NOT_DELIVERED.sub("", message)
+    return {
+        "eta": explicit_eta_request(enquiry) or bool(ETA_REQUEST.search(operational_text)),
+        "milestones": frozenset(name for name, pattern in _MILESTONES.items() if pattern.search(operational_text)),
+        "coordination": coordination_request(enquiry),
+        "status": bool(STATUS_REQUEST.search(operational_text)),
+        "repeat": bool(REPEAT.search(message)),
+        "new_estimate": bool(NEW_ESTIMATE.search(message)),
+        "ports": {port for port in port_names if re.search(rf"\b{re.escape(port)}\b", message, re.IGNORECASE)},
+    }
+
+
+def same_request_need(root, later):
+    """Recognize the same need without letting generic repeat wording override a new request."""
+    if root is None or later is None:
+        return None
+    if later["new_estimate"] or (root["ports"] and later["ports"] and root["ports"].isdisjoint(later["ports"])):
+        return False
+    asked = (root["eta"], root["coordination"], root["milestones"], root["status"])
+    later_specific = any(later[key] for key in ("eta", "coordination", "milestones", "status"))
+    if later["repeat"] and not later_specific:
+        return True
+    if not any(asked) or not later_specific:
+        return None
+    return bool((not root["eta"] or later["eta"])
+            and (not root["coordination"] or later["coordination"])
+            and (not root["milestones"] or root["milestones"] <= later["milestones"])
+            and (not root["status"] or later["status"] or later["milestones"] or later["eta"]))
 
 
 def interpret_exchange(reader, question, message):
@@ -207,6 +266,55 @@ def _matches_display(observed, reference_time, precision):
     return observed == reference_time
 
 
+def _claim_check(findings, message, kind, terms):
+    selected = [finding for finding in findings if finding["kind"] == kind]
+    verdicts = {finding["verdict"] for finding in selected}
+    unquoted = message
+    for finding in selected:
+        unquoted = unquoted.replace(finding["quote"], " ")
+    unaccounted = terms(unquoted) or terms(message).difference(finding["value"] for finding in selected)
+    return False if "contradicted" in verdicts else True if verdicts == {"supported"} and not unaccounted else None
+
+
+def _scoped_discharge_check(data, tracking, target, question, message, sent, port, port_name):
+    """Verify explicit supported forms of claims about the requested container's unloading."""
+    if not target.container or not DISCHARGE_REQUEST.search(question):
+        return None
+    ports = {str(item).casefold() for item in (port, port_name) if item}
+    if match := _DISCHARGE_RECORDED.fullmatch(message.strip()):
+        if match["container"].upper() != target.container.upper() or match["port"].casefold() not in ports:
+            return None
+        return tracking.discharge_recorded(target, sent, clock=(int(match["hour"]), int(match["minute"])))
+    clauses = [part.strip().rstrip(".") for part in re.split(r"(?<=[.!?])\s+", message) if part.strip()]
+    statements = [m for clause in clauses if (m := _NO_DISCHARGE_RECORDED.fullmatch(clause))]
+    if len(statements) != 1 or statements[0]["container"].upper() != target.container.upper():
+        return None
+    recorded, refs = tracking.discharge_recorded(target, sent)
+    if recorded is not False:
+        return (False if recorded is True else None), refs
+    for clause in clauses:
+        if _NO_DISCHARGE_RECORDED.fullmatch(clause):
+            continue
+        if match := _VESSEL_ARRIVED.fullmatch(clause):
+            if match[1].casefold() not in ports:
+                return None, refs
+            vessel = tracking.snapshot(target, sent, status_subject="vessel")
+            refs = [*refs, *vessel.status_refs]
+            if vessel.status != "arrived":
+                return None, refs
+        elif match := _SIBLING_DISCHARGE.fullmatch(clause):
+            timezones = data.metadata.get("timezones")
+            if not isinstance(timezones, dict) or timezones.get("responses") != "UTC":
+                return None, refs
+            sibling_refs = tracking.sibling_discharge_refs(target, sent, int(match["hour"]), int(match["minute"]))
+            if not sibling_refs:
+                return None, refs
+            refs = [*refs, *sibling_refs]
+        else:
+            return None, refs
+    return True, refs
+
+
 def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], settings: dict, *,
                  claim_reader=None, cases=(), histories=()) -> ReplyReview:
     result = ReplyReview(reply)
@@ -227,19 +335,31 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
     ) if ref not in result.refs)
     identity = _identity(tracking, target, reply, run, text_targets)
     result.evidence["shipment_identity"] = {"passed": identity, "refs": result.refs.copy()}
+    message = reply.get("message_text") or ""
     if identity is not True:
-        if claim_reader is not None and text_targets and mentions_status(reply.get("message_text")):
+        if claim_reader is not None:
             result.reply_claims = review_claims(
                 claim_reader, data, tracking, target, enquiry, reply, sent, settings, cases, histories,
             )
-        result.verdict = "failed" if identity is False else "unknown"
-        result.matches_record = identity
-        result.reason = "The reply used the wrong shipment or container." if identity is False else "The requested and reported shipment could not be reliably linked."
+        findings = (result.reply_claims or {}).get("findings", ())
+        result.action_in_scope = mentions_action(message) or any(f["kind"] == "action" for f in findings)
+        action_pass = None
+        if result.action_in_scope:
+            result.refs.extend(ref for f in findings for ref in f["refs"] if ref not in result.refs)
+            action_pass = _claim_check(findings, message, "action", action_terms)
+            result.evidence["sent_action_claim"] = {"passed": action_pass, "refs": result.refs.copy()}
+        if identity is False:
+            result.reason = "The reply used the wrong shipment or container."
+        elif action_pass is False:
+            result.reason = "The sent reply contradicted an independently verified case action."
+        else:
+            result.reason = "The requested and reported shipment could not be reliably linked."
+        if identity is False or action_pass is False:
+            result.verdict, result.matches_record = "failed", False
         return result
 
     snapshot = tracking.snapshot(target, sent)
     question = enquiry.get("customer_message") or ""
-    message = reply.get("message_text") or ""
     planned = coordination_request(enquiry)
     eta_claim = reply.get("claimed_eta")
     if not eta_claim and run is not None:
@@ -293,25 +413,25 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                 checks.append(None)
                 record_checks.append(None)
         findings = result.reply_claims["findings"] if result.reply_claims else []
-        unquoted = message
         for finding in findings:
-            unquoted = unquoted.replace(finding["quote"], " ")
             result.refs.extend(ref for ref in finding["refs"] if ref not in result.refs)
         if any(finding.get("reason_code") == "wrong_reference" for finding in findings):
             result.evidence["shipment_identity"] = {"passed": False, "refs": result.refs.copy()}
         result.action_in_scope = mentions_action(message) or any(f["kind"] == "action" for f in findings)
         result.status_in_scope |= any(f["kind"] == "status" for f in findings)
+        discharge = _scoped_discharge_check(data, tracking, target, question, message, sent, port, port_name)
         for needed, kind, criterion, terms in (
             (result.status_in_scope, "status", "milestone_status", status_terms),
             (result.action_in_scope, "action", "sent_action_claim", action_terms),
         ):
             if needed:
-                selected = [finding for finding in findings if finding["kind"] == kind]
-                verdicts = {finding["verdict"] for finding in selected}
-                unaccounted = terms(unquoted) or terms(message).difference(finding["value"] for finding in selected)
-                passed = (False if "contradicted" in verdicts else
-                          True if verdicts == {"supported"} and not unaccounted else None)
-                result.evidence[criterion] = {"passed": passed, "refs": result.refs.copy()}
+                passed = _claim_check(findings, message, kind, terms)
+                refs = result.refs.copy()
+                if kind == "status" and discharge is not None:
+                    passed, discharge_refs = discharge
+                    refs.extend(ref for ref in discharge_refs if ref not in refs)
+                    result.refs.extend(ref for ref in discharge_refs if ref not in result.refs)
+                result.evidence[criterion] = {"passed": passed, "refs": refs}
                 checks.append(passed)
                 record_checks.append(passed)
     if result.eta_in_scope:

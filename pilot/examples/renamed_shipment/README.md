@@ -20,3 +20,6 @@ evaluator the approved exports path. The original bundle retains the `raw`
 directory, mapping profile and preparation record. This synthetic example
 declares complete coverage for its supplied sources. A company extract needs
 its own documented extraction window and completeness assessment.
+The example maps tracking creation time to visibility because the simulator
+publishes events at creation. Confirm the relevant availability field or
+creation-time assumption separately for company records.

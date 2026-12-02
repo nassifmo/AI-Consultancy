@@ -63,6 +63,7 @@ Earlier reports, research notes and scripts live on Bahaa's machine (`C:/Users/u
 not in this repo yet.
 
 ## Decisions log
+- 2026-12-02: First implementation plan closeout verifies the original intake at use, records per-reply and metric evidence, and verifies synthetic inputs before hosted tests. See the [closeout report](../TEST_REPORT.md#first-implementation-plan-closeout-2-december-2026). Hosted preflight and live testing have separate recorded results. Carrier validation remains pending.
 - 2026-11: Scope set to AI customer-service agent; workflow = shipment-status/delay enquiries; CMA CGM first pilot target.
 - 2026-11-03: Workflow and architecture plan concluded (see `docs/ARCHITECTURE_PLAN.md`); stack Python/SQLite/FastAPI/Streamlit.
 - 2026-11: Build and prove the evaluator on synthetic/simulated data first, then apply to real company data (CMA CGM or others).

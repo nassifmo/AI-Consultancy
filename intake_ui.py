@@ -17,8 +17,8 @@ from pilot.approval import (
     LINEAGE_LABELS,
     approve_exports,
     audit_approval,
+    audit_for_evaluation,
     intake_fingerprints,
-    read_approval,
     source_fingerprints,
 )
 from pilot.inspection import inspect_exports, review_limitations
@@ -280,16 +280,22 @@ def _show_measurements(measurements):
     st.dataframe([{"Measurement": m["title"], "Population": m["population"], "Usable": m["usable"],
                    "Unknown": m["unknown"],
                    "Coverage": None if m["coverage"] is None else f"{m['coverage']:.0%}",
-                   "Main reasons": "; ".join(f"{r['reason']} ({r['count']})" for r in m["reasons"][:3]),
+                   "Main reasons": m.get("coverage_reason") or "; ".join(
+                       f"{r['reason']} ({r['count']})" for r in m["reasons"][:3]),
                    "Basis": m["population_basis"]} for m in measurements], hide_index=True)
     for m in measurements:
-        if m["unknown"]:
-            with st.expander(f"{m['title']}: {m['unknown']} records need evidence"):
+        if m["by_assignment"]:
+            with st.expander(f"{m['title']} by handling group"):
+                st.dataframe([{"Assignment": arm, "Population": counts["population"], "Usable": counts["usable"],
+                               "Unknown": counts["unknown"], "Coverage": f"{counts['coverage']:.0%}",
+                               "Reasons": "; ".join(f"{r['reason']} ({r['count']})" for r in counts["reasons"]),
+                               "Affected records": ", ".join(counts["affected_ids"])
+                               + (" …" if counts["affected_ids_truncated"] else "")}
+                              for arm, counts in m["by_assignment"].items()], hide_index=True)
+                if not m["unknown"]:
+                    continue
                 st.dataframe([{"Reason": r["reason"], "Records": r["count"], "Detail": r["detail"]}
                               for r in m["reasons"]], hide_index=True)
-                if m["by_assignment"]:
-                    st.dataframe([{"Assignment": arm, **counts} for arm, counts in m["by_assignment"].items()],
-                                 hide_index=True)
                 st.caption("Affected records: " + ", ".join(m["affected_ids"])
                            + (" …" if m["affected_ids_truncated"] else ""))
 
@@ -308,6 +314,8 @@ def _show_audit(result):
 
 
 def _select_approved(exports):
+    st.session_state.pop("company_audit", None)
+    st.session_state["company_audit"] = audit_for_evaluation(exports, required=True)
     st.session_state["shipment_import_path"] = str(exports)
     st.session_state["shipment_source"] = "Approved company files"
     st.session_state["company_import_saved"] = True
@@ -328,7 +336,8 @@ def _approve(review, unpack_exports, reviewer, note):
     def approve(path):
         return approve_exports(path, IMPORTS, reviewer=reviewer, note=note, decisions=review["decisions"],
                                limitations=limitations, expected_files=expected_files,
-                               expected_sources=review.get("source_fingerprints"))
+                               expected_sources=review.get("source_fingerprints"),
+                               measurements=reviewed["measurements"])
 
     if profile is None:
         with unpack_exports(payload) as exports:
@@ -377,9 +386,7 @@ def render_company_import(unpack_exports):
                 selected = st.selectbox("Previously approved import", saved)
                 use, audit = st.columns(2)
                 if use.button("Use approved import"):
-                    exports = IMPORTS / selected / "exports"
-                    read_approval(exports, required=True)
-                    _select_approved(exports)
+                    _select_approved(IMPORTS / selected / "exports")
                 if audit.button("Reopen and audit"):
                     st.session_state["company_audit"] = audit_approval(IMPORTS / selected / "exports")
                 _show_audit(st.session_state.get("company_audit"))
@@ -393,6 +400,7 @@ def render_company_import(unpack_exports):
                 _show_row(review)
             with issues:
                 render_input_quality(review["inspection"], key_prefix="intake_quality", preparing=True)
+                _show_measurements(review["inspection"].get("measurements", ()))
                 with st.expander("Field, time and link checks"):
                     st.dataframe(review["inspection"]["joins"], hide_index=True)
                     st.json(review["inspection"]["fields"], expanded=False)

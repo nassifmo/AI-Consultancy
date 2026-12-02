@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from evaluator.analysis import analyze_exports
 from pilot import import_source
-from pilot.approval import approve_exports, intake_fingerprints
+from pilot.approval import approve_exports, audit_for_evaluation, intake_fingerprints, source_fingerprints
 from pilot.inspection import inspect_exports, review_limitations
 
 
@@ -25,7 +25,7 @@ BASELINE = {
     "eligible_requests": 0, "comparison_evidence": "unavailable", "cost_evidence": "unavailable",
     "preparation_issues": [], "duplicate_work_rows": 0,
     "human_work_source_row": 1, "retained_sources_match": True, "repeat_run_matches": True,
-    "draft_blocked": True, "approval_record_matches": True,
+    "draft_blocked": True, "approval_record_matches": True, "source_audit": "verified",
 }
 EXPECTED = {
     "complete_extract": BASELINE,
@@ -102,20 +102,25 @@ def rehearse():
                     raise
                 draft_blocked = True
             fingerprints = intake_fingerprints(draft)
+            sources = source_fingerprints(draft)
             inspection = inspect_exports(draft)
             if inspection["blocking_reasons"]:
                 raise ValueError(" ".join(inspection["blocking_reasons"]))
             approved = approve_exports(draft, work_dir / "approved", reviewer="Synthetic rehearsal reviewer",
                                       note="Reviewed the rehearsal's synthetic source records and known gaps.",
-                                      limitations=review_limitations(inspection), expected_files=fingerprints)
+                                      limitations=review_limitations(inspection), expected_files=fingerprints,
+                                      expected_sources=sources, measurements=inspection["measurements"])
             approved_exports = Path(approved["exports_path"])
-            result = analyze_exports(approved_exports, policy)
+            audit = audit_for_evaluation(approved_exports, required=True)
+            result = analyze_exports(approved_exports, policy, intake_audit=audit)
             observed = _observe(prepared, result)
             observed["draft_blocked"] = draft_blocked
             observed["approval_record_matches"] = result["run_provenance"].get("intake_approval") == approved["approval"]
+            observed["source_audit"] = result["run_provenance"]["intake_audit"]["source_audit"]
             repeated = import_source(source, mapping, imports)
-            observed["repeat_run_matches"] = (repeated["import_id"] == prepared["import_id"]
-                                              and result == analyze_exports(approved_exports, policy))
+            repeated_audit = audit_for_evaluation(approved_exports, required=True)
+            observed["repeat_run_matches"] = (repeated["import_id"] == prepared["import_id"] and result ==
+                                              analyze_exports(approved_exports, policy, intake_audit=repeated_audit))
             failures = {key: {"expected": value, "observed": observed[key]} for key, value in expected.items()
                         if (observed[key] is not value if isinstance(value, bool) else observed[key] != value)}
             cases.append({"scenario": scenario, "passed": not failures, "findings": observed, "mismatches": failures,

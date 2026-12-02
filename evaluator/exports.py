@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .sources import MAX_FILE_BYTES, MAX_ROWS, Completeness, normalize_completeness, read_csv_records
+from .synthetic_provenance import identify_exports
 
 
 # The first column is the stable record ID used for deduplication.
@@ -87,6 +88,7 @@ class ExportData:
     intake_approval: dict | None = None
     completeness: Completeness | None = None  # normalized once by the loader
     intake_lineage: str | None = None  # prepared_source, normalized_extract or legacy_unverified
+    reviewed_synthetic_fixture: str | None = None
 
     def is_complete(self, table: str) -> bool:
         """Check an explicit source-owner declaration when one accompanies the export.
@@ -299,17 +301,6 @@ def load_exports(path: Path, *, analysis: bool = False, require_approval: bool =
     metadata = _load_file(root, "export_metadata.json", "export_metadata", data, _read_metadata)
     if metadata is not None:
         data.metadata = metadata
-        if metadata.get("dataset_origin") != "synthetic":
-            # Successfully reading a file only proves the supplied rows could be read.
-            metadata.setdefault("source_completeness", {})
-        if "source_completeness" in metadata:
-            # Normalize once: every consumer (intake, verification, readiness, KPIs) reads the
-            # same canonical states. The declaration as received stays available for review.
-            data.completeness = normalize_completeness(metadata["source_completeness"], _FILENAMES)
-            metadata["source_completeness_as_declared"] = metadata["source_completeness"]
-            metadata["source_completeness"] = dict(data.completeness.states)
-            for item in data.completeness.review():
-                data.issues.append({"table": "export_metadata", **item})
         data.cutoff = data.time("export_metadata", metadata.get("data_cutoff"))
         if data.cutoff is not None:
             data.available.add("export_metadata")
@@ -326,12 +317,20 @@ def load_exports(path: Path, *, analysis: bool = False, require_approval: bool =
         data.cost_parameters = _load_file(root, "cost_parameters.json", "cost_parameters", data, _read_metadata)
         data.experiment_manifest = _load_file(root, "experiment_manifest.json", "experiment_manifest", data,
                                               _read_metadata)
+    data.reviewed_synthetic_fixture = identify_exports(root, data.metadata, EXPORT_FILENAMES, data.files)
+    if not data.reviewed_synthetic_fixture:
+        # Reading rows does not establish complete source coverage.
+        data.metadata.setdefault("source_completeness", {})
+    if "source_completeness" in data.metadata:
+        data.completeness = normalize_completeness(data.metadata["source_completeness"], _FILENAMES)
+        data.metadata["source_completeness_as_declared"] = data.metadata["source_completeness"]
+        data.metadata["source_completeness"] = dict(data.completeness.states)
+        for item in data.completeness.review():
+            data.issues.append({"table": "export_metadata", **item})
     if require_approval:
         from pilot.approval import approval_lineage, read_approval
 
-        standalone_benchmark = (data.metadata.get("dataset_origin") == "synthetic"
-                                and not data.metadata.get("preparation_id"))
-        data.intake_approval = read_approval(root, required=not standalone_benchmark)
+        data.intake_approval = read_approval(root, required=not data.reviewed_synthetic_fixture)
         data.intake_lineage = approval_lineage(data.intake_approval)
         if data.intake_approval is not None:
             expected = data.intake_approval["input_files"]

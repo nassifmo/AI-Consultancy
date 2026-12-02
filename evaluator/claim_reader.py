@@ -205,7 +205,7 @@ class ReaderFailure(Exception):
 
 FAILURE_CODES = (
     "missing_key", "model_unavailable", "refusal", "truncation", "malformed_schema", "quote_failure",
-    "transport_error", "timeout", "rate_limited", "budget_exhausted", "usage_unaccounted",
+    "transport_error", "timeout", "rate_limited", "budget_exhausted", "usage_unaccounted", "unreviewed_input",
 )
 
 

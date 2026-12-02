@@ -5,8 +5,8 @@ import json
 import re
 from pathlib import Path
 
-from evaluator.exports import TABLES
-from evaluator.verification import verify_exports
+from evaluator.exports import TABLES, load_exports
+from evaluator.verification import verify_loaded
 
 
 def _csv(path, columns, rows):
@@ -93,6 +93,7 @@ def export_and_verify(case, trial, path):
     _json_file(path / "export_metadata.json", {
         "dataset_origin": "synthetic", "data_cutoff": at, "rule_version": "replay-observation-v1",
         "source_completeness": completeness, "replay_clock": "Frozen simulated enquiry time.",
+        "tracking_creation_visibility_ref": "The reviewed replay world makes events visible at creation if no earlier visibility is recorded.",
         "scope": "Initial sandbox interaction only. No causal assignments, human work, finance or follow-up.",
     })
     for table, table_rows in rows.items():
@@ -102,4 +103,6 @@ def export_and_verify(case, trial, path):
         else:
             _json_file(path / name, table_rows)
     policy = json.loads((Path(__file__).resolve().parent.parent / "evaluator" / "policy.json").read_text(encoding="utf-8"))
-    return verify_exports(path, policy)
+    # The replay writer owns this sandbox snapshot and declares its limited coverage.
+    # External files still go through verify_exports and the usual intake gate.
+    return verify_loaded(load_exports(path), policy)

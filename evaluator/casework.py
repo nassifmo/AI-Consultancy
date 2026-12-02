@@ -7,7 +7,7 @@ import re
 from .claim_checks import (
     _operations_route, _source_complete, historical_benchmark, is_courtesy, mentions_action, mentions_status,
 )
-from .eta_claims import ETA_MENTION, ISO_TIME, WRITTEN_TIME
+from .eta_claims import ARRIVAL_CONTEXT, OTHER_EVENT
 from .exports import ExportData, reference
 from .replies import _sent_run
 
@@ -27,31 +27,75 @@ _PROGRESS = re.compile(
     re.IGNORECASE,
 )
 _HANDOFF_UPDATE = re.compile(
-    r"\b(?:transferred|handed (?:over|off)|passed (?:on|over)?|forwarded|assigned)\b[^.!?]{0,40}"
+    r"\b(?:transferred|handed (?:over|off)|passed (?:on|over)?|forwarded|assigned|routed|escalated)\b[^.!?]{0,40}"
     r"\b(?:colleague|specialist|team|human|agent|operations|department)\b",
     re.IGNORECASE,
 )
+_CASE_OPENED = re.compile(r"\b(?:opened|created|raised|logged)\b[^.!?]{0,40}\b(?:case|ticket)\b", re.IGNORECASE)
+_CASE_CLOSED = re.compile(r"\bclosed\b[^.!?]{0,40}\b(?:case|ticket|enquiry)\b", re.IGNORECASE)
+_UNCOMPLETED = re.compile(r"\b(?:will|could|might|would|not|never|plan to)\b|n['’]t\b", re.IGNORECASE)
+_FIRST_PERSON = re.compile(r"\bI(?:['’]ve)?\b", re.IGNORECASE)
 
 
-def qualifying_update(data: ExportData, response: dict, route_before: bool = False) -> bool:
-    """A customer update counts towards follow-up only if it conveys something.
-
-    Relevant information (a status, ETA or time), case progress, or a handoff that the
-    routing records support qualifies. A courtesy or generic acknowledgement alone does not.
-    The synthetic benchmark's placeholder text with a structured claim still qualifies.
-    """
+def qualifying_update(data, response, case, sent, creation, routes, changes, review_sent):
+    """Distinguish a verified case update, a non-update, and an update lacking proof."""
     message = response.get("message_text")
     if not isinstance(message, str) or not message.strip():
-        return False
-    if historical_benchmark(data) and (response.get("claimed_eta") or response.get("claimed_status")):
-        return True
+        return None, []
     sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", message.strip()) if part.strip()]
     if sentences and all(is_courtesy(sentence) for sentence in sentences):
-        return False
-    if (ETA_MENTION.search(message) or ISO_TIME.search(message) or WRITTEN_TIME.search(message)
-            or mentions_status(message) or mentions_action(message) or _PROGRESS.search(message)):
-        return True
-    return bool(route_before and _HANDOFF_UPDATE.search(message))
+        return False, []
+    placeholder = historical_benchmark(data) and message.strip().casefold() == "update on your shipment."
+    action_patterns = (_CASE_OPENED, _HANDOFF_UPDATE, _CASE_CLOSED)
+    if not (placeholder or ARRIVAL_CONTEXT.search(message) or mentions_status(message)
+            or mentions_action(message) or _PROGRESS.search(message)
+            or any(pattern.search(message) for pattern in action_patterns)):
+        return False, []
+    review = review_sent(response)
+    if review.evidence["shipment_identity"]["passed"] is False:
+        return False, review.refs
+    findings = (review.reply_claims or {}).get("findings", ())
+    actions = [item for item in findings if item["kind"] == "action"]
+    if any(item["verdict"] == "contradicted" for item in actions):
+        return False, review.refs
+    if any(item["verdict"] == "supported" for item in actions):
+        return True, review.refs
+    closed = [(when, item) for when, item in changes if item.get("new_value") == "closed"]
+    action_asserted = False
+    action_mentioned = False
+    for pattern, records in zip(action_patterns, (creation, routes, closed)):
+        for sentence in sentences:
+            match = pattern.search(sentence)
+            if match is None:
+                continue
+            action_mentioned = True
+            if _UNCOMPLETED.search(sentence[:match.start()]):
+                continue
+            action_asserted = True
+            actor_required = bool(_FIRST_PERSON.search(sentence[:match.start()]))
+            matching = [item for when, item in records if when <= sent
+                        and (not actor_required or (response.get("actor_id")
+                                                     and response["actor_id"] == item.get("changed_by")))]
+            if matching:
+                return True, [reference("case_history", item) for item in matching]
+            if pattern is _CASE_OPENED and case.get("opened_by") and (
+                not actor_required or response.get("actor_id") == case["opened_by"]
+            ):
+                return True, [reference("cases", case)]
+
+    if action_mentioned and not action_asserted and not (ARRIVAL_CONTEXT.search(message) or mentions_status(message)):
+        return False, review.refs
+    requested = (review.requested_eta or {}).get("state")
+    if requested == "omitted" or (requested in {"unknown", "declared_unavailable"} and mentions_status(message)):
+        return False, review.refs
+    eta = review.evidence.get("eta_accuracy") or review.evidence.get("coordination_eta") or {}
+    follows_tracking = eta.get("observed_at") and eta["observed_at"] == eta.get("reference_at")
+    if follows_tracking or review.verdict == "supported":
+        return True, review.refs
+    if (review.verdict == "failed" or (OTHER_EVENT.search(message) and not eta.get("observed_at"))
+            or (eta.get("observed_at") and eta.get("reference_at"))):
+        return False, review.refs
+    return None, review.refs
 
 
 def classify_deadline(due, observed, checkpoint, complete, refs, minor_seconds, *, trigger=None, kind=""):
@@ -199,6 +243,7 @@ def review_casework(
     followup_hours: float,
     deadline_minor_seconds: float,
     responses_complete: bool = False,
+    review_sent,
 ) -> Casework:
     """Reconstruct initial actions, eventual action timing and terminal status independently."""
     result = Casework(follow_up_required=False if required is False else None)
@@ -296,37 +341,44 @@ def review_casework(
     closed = data.time("cases", case.get("closed_at"))
     visible_close = closed if _in_view(opened, cutoff, closed) else None
     updates = []
-    courtesy_refs = []
+    nonqualifying_refs, uncertain_updates = [], []
     for response in responses:
         if response.get("case_id") != case_id or response.get("purpose") not in CUSTOMER_UPDATE_PURPOSES:
             continue
         sent = data.time("responses", response.get("sent_at"))
         if not _in_view(opened, visible_close or cutoff, sent):
             continue
-        route_before = any(when <= sent for when, _ in routes)
-        if qualifying_update(data, response, route_before):
-            updates.append((sent, response))
-        elif isinstance(response.get("message_text"), str) and response["message_text"].strip():
-            courtesy_refs.append(reference("responses", response))
+        qualifies, refs = qualifying_update(data, response, case, sent, creation, routes, changes, review_sent)
+        if qualifies is True:
+            updates.append((sent, response, refs))
+        elif qualifies is False:
+            nonqualifying_refs.append(reference("responses", response))
+        else:
+            uncertain_updates.append((sent, reference("responses", response)))
     updates.sort(key=lambda item: item[0])
     follow_due = opened + timedelta(hours=followup_hours)
     first = updates[0] if updates else None
+    ambiguous_before_due = any(when <= follow_due for when, _ in uncertain_updates)
+    complete_before_due = responses_complete and not ambiguous_before_due
+    observed = first[0] if first and (first[0] <= follow_due or complete_before_due) else None
     follow_up = classify_deadline(
-        follow_due, first[0] if first else None, cutoff,
-        responses_complete, [case_ref] + ([reference("responses", first[1])] if first else []),
+        follow_due, observed, cutoff, complete_before_due,
+        [case_ref] + ([reference("responses", first[1]), *first[2]] if first else []),
         deadline_minor_seconds, trigger=opened, kind="follow_up",
     )
     # A closure ends the window for updates on this case.
     if follow_up["state"] == "pending" and visible_close and visible_close < follow_due:
-        follow_up["state"] = "missed" if responses_complete else "unknown"
+        follow_up["state"] = "missed" if complete_before_due else "unknown"
         follow_up["reason"] = "The case closed before any qualifying customer update."
-    if courtesy_refs:
-        follow_up["non_qualifying_update_refs"] = courtesy_refs
+    if nonqualifying_refs:
+        follow_up["non_qualifying_update_refs"] = nonqualifying_refs
+    if uncertain_updates:
+        follow_up["unverified_update_refs"] = [ref for _, ref in uncertain_updates]
     result.deadlines["follow_up"] = follow_up
     if follow_up["state"] in {"on_time", "late", "missed", "pending"}:
         result.evidence["follow_up_deadline"] = {key: follow_up[key] for key in follow_up
                                                  if key not in {"deadline", "checked_through", "trigger_at",
-                                                                "non_qualifying_update_refs"}}
+                                                                "non_qualifying_update_refs", "unverified_update_refs"}}
 
     if ((case.get("closed_at") and (closed is None or closed < opened))
             or (case.get("closure_code") and closed is None and not any(

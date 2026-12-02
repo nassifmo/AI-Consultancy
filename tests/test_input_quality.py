@@ -10,6 +10,7 @@ from evaluator.reporting import input_quality_csv
 from pilot.approval import approve_exports
 from pilot.importing import import_source
 from qa.pilot_readiness import EXAMPLE
+from reviewed_fixture import reviewed_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +37,7 @@ def test_work_conflict_and_duplicate_count_each_export_row_once(tmp_path):
     exports = scenario(tmp_path)
     append_version(exports / "agent_work.csv")
     append_version(exports / "agent_work.csv", active_seconds="420")
-    result = analyze_exports(exports, POLICY)
+    result = analyze_exports(reviewed_fixture(exports), POLICY)
     work = profile(result, "agent_work")
     assert (work["input_rows"], work["affected_rows"], work["affected_fraction"]) == (3, 3, 1.0)
     assert (work["duplicate_rows"], work["conflicting_ids"]) == (1, 1)
@@ -51,7 +52,7 @@ def test_work_conflict_and_duplicate_count_each_export_row_once(tmp_path):
 def test_conflicted_enquiry_removal_is_visible_and_blocks_recommendation(tmp_path):
     exports = scenario(tmp_path)
     append_version(exports / "enquiries.csv", customer_message="Which container has unloaded?")
-    result = analyze_exports(exports, POLICY)
+    result = analyze_exports(reviewed_fixture(exports), POLICY)
     assert not result["enquiries"]
     quality = result["input_quality"]
     assert quality["review_required"]["required"]
@@ -68,7 +69,7 @@ def test_conflicted_enquiry_removal_is_visible_and_blocks_recommendation(tmp_pat
 def test_conflicting_reply_links_to_the_unresolved_critical_check(tmp_path):
     exports = scenario(tmp_path)
     append_version(exports / "responses.csv", claimed_status="arrived")
-    result = analyze_exports(exports, POLICY)
+    result = analyze_exports(reviewed_fixture(exports), POLICY)
     review = result["input_quality"]["review_required"]
     assert result["enquiries"][0]["initial_failure"] is None
     assert review["required"] and review["unresolved_critical_issues"] == 2
@@ -78,7 +79,7 @@ def test_conflicting_reply_links_to_the_unresolved_critical_check(tmp_path):
 def test_missing_file_does_not_enter_observed_row_fraction(tmp_path):
     exports = scenario(tmp_path)
     (exports / "responses.csv").unlink()
-    result = analyze_exports(exports, POLICY)
+    result = analyze_exports(reviewed_fixture(exports), POLICY)
     row = profile(result, "responses")
     assert row["input_rows"] is row["affected_rows"] is row["affected_fraction"] is None
     assert any(i["filename"] == "responses.csv" and i["kind"] == "missing_file"

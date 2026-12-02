@@ -16,11 +16,30 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "evaluator" / "policy.json").read_text(encoding="utf-8"))
 
 
+def prepare_test_extract(exports, completeness):
+    path = exports / "export_metadata.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    metadata.update({
+        "dataset_origin": "company",
+        "source_completeness": completeness,
+        "tracking_creation_visibility_ref": "Creation time records publication in the synthetic source fixture.",
+    })
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+
+
+def evaluate_test_extract(exports, output):
+    approved = approve_exports(exports, output, reviewer="Test reviewer",
+                               note="Reviewed source completeness for the synthetic test records.")
+    result, = verify_exports(approved["exports_path"], POLICY)["enquiries"]
+    return result
+
+
 class CompletenessTests(unittest.TestCase):
     def test_explicit_run_link_supports_asynchronous_delivery(self):
         with TemporaryDirectory() as directory:
             exports = shutil.copytree(ROOT / "datagen" / "datasets" / "scenarios" / "S33" / "exports",
                                       Path(directory) / "exports")
+            prepare_test_extract(exports, dict.fromkeys(TABLES, "complete"))
             runs_path = exports / "agent_runs.json"
             runs = json.loads(runs_path.read_text(encoding="utf-8"))
             run = runs[0]
@@ -34,7 +53,7 @@ class CompletenessTests(unittest.TestCase):
                 writer = csv.DictWriter(file, [*replies[0]])
                 writer.writeheader()
                 writer.writerows(replies)
-            result = verify_exports(exports, POLICY)["enquiries"][0]
+            result = evaluate_test_extract(exports, Path(directory) / "approved")
             self.assertTrue(result["initial_failure"])
             self.assertIn("agent_runs.json#" + run["run_id"], result["verification"]["initial_reply"]["refs"])
             replies[0]["run_id"] = "MISSING-RUN"
@@ -42,18 +61,15 @@ class CompletenessTests(unittest.TestCase):
                 writer = csv.DictWriter(file, [*replies[0]])
                 writer.writeheader()
                 writer.writerows(replies)
-            result = verify_exports(exports, POLICY)["enquiries"][0]
+            result = evaluate_test_extract(exports, Path(directory) / "approved")
             self.assertNotIn("agent_runs.json#" + run["run_id"], result["verification"]["initial_reply"]["refs"])
 
     def _evaluate(self, name, completeness):
         with TemporaryDirectory() as directory:
             exports = shutil.copytree(ROOT / "datagen" / "datasets" / "scenarios" / name / "exports",
                                       Path(directory) / "exports")
-            path = exports / "export_metadata.json"
-            metadata = json.loads(path.read_text(encoding="utf-8"))
-            metadata["source_completeness"] = completeness
-            path.write_text(json.dumps(metadata), encoding="utf-8")
-            return verify_exports(exports, POLICY)["enquiries"][0]
+            prepare_test_extract(exports, completeness)
+            return evaluate_test_extract(exports, Path(directory) / "approved")
 
     def test_partial_work_retains_subtotal_and_does_not_imply_total_effort(self):
         result = self._evaluate("S32", {"responses": "complete", "tracking_events": "complete",

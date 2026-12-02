@@ -12,11 +12,11 @@ from .claim_checks import historical_benchmark, mentions_action, mentions_status
 from .eta_handoff import review_eta_handoff
 from .exports import MEASURED_WORK_METHODS, load_exports, reference
 from .grading import grade_enquiry
-from .replies import ETA_REQUEST, coordination_request, explicit_eta_request, interpret_exchange, review_reply
+from .replies import (
+    ETA_REQUEST, coordination_request, explicit_eta_request, interpret_exchange, request_intent, review_reply,
+    same_request_need,
+)
 from .tracking import Tracking
-
-
-REPLY_REVIEW_PURPOSES = {"answer", "correction", "case_update"}
 
 
 class CachedReader:
@@ -63,8 +63,6 @@ class CachedReader:
         return getattr(self.reader, name)
 
 
-REPEAT = re.compile(r"never arrived|still waiting|same confirmation|not yet received", re.IGNORECASE)
-NEW_ESTIMATE = re.compile(r"newly published eta|new schedule update", re.IGNORECASE)
 ANSWER_PURPOSES = {"answer", "correction"}
 
 
@@ -187,6 +185,9 @@ class Verifier:
         self.work = _index(data.tables["agent_work"], "enquiry_id")
         self.related = _index(self.enquiries, "related_enquiry_id")
         self.excluded_work_ids = excluded_work_ids
+        if claim_reader is not None:
+            from .hosted_readers import enforce_hosted_input
+            enforce_hosted_input(data, claim_reader)
         self.claim_reader = CachedReader(claim_reader) if claim_reader is not None else None
         self.enquiries_by_id = {row["enquiry_id"]: row for row in self.enquiries}
         self.case_candidates = _index(data.tables["cases"], "enquiry_id")
@@ -260,8 +261,11 @@ class Verifier:
         if data.cutoff is None or received is None or received > data.cutoff:
             return {"same_unresolved_request": None, "refs": []}
         end = received + timedelta(days=self.settings["repeat_window_days"])
-        unknown = data.cutoff < end or not data.is_complete("enquiries") or "related_enquiry_id" not in enquiry
+        unknown = (data.cutoff < end or not data.is_complete("enquiries") or "enquiries" in data.unscoped
+                   or "related_enquiry_id" not in enquiry)
         refs = []
+        ports = tuple(self.settings.get("port_names", {}).values())
+        original = request_intent(enquiry, ports)
         for related in self.related[enquiry["enquiry_id"]]:
             if related.get("contact_relation") == "new_request":
                 continue
@@ -271,23 +275,18 @@ class Verifier:
                 continue
             if not received < at <= min(end, data.cutoff):
                 continue
-            first_target = self.tracking.for_request(enquiry, at)
-            next_target = self.tracking.for_request(related, at)
-            if first_target is None or next_target is None:
+            same_target = self.tracking.same_request_target(enquiry, related, at)
+            if same_target is None:
                 unknown = True
                 continue
-            if first_target.shipment["booking_ref"] != next_target.shipment["booking_ref"]:
-                continue
-            if first_target.container != next_target.container and first_target.container and next_target.container:
+            if same_target is False:
                 continue
             refs.append(reference("enquiries", related))
-            message = related.get("customer_message") or ""
-            if REPEAT.search(message):
+            later = request_intent(related, ports)
+            same_need = same_request_need(original, later)
+            if same_need is True and later["repeat"]:
                 return {"same_unresolved_request": True, "refs": refs}
-            first_snapshot = self.tracking.snapshot(first_target, received)
-            next_snapshot = self.tracking.snapshot(next_target, at)
-            if not (NEW_ESTIMATE.search(message) and first_snapshot.eta and next_snapshot.eta
-                    and next_snapshot.eta != first_snapshot.eta):
+            if same_need is not False:
                 unknown = True
         return {"same_unresolved_request": None if unknown else False, "refs": refs}
 
@@ -301,9 +300,10 @@ class Verifier:
     def _contains_update(self, enquiry, row):
         if row["purpose"] != "case_update":
             return False
-        if self.claim_reader is None and historical_benchmark(self.data):
-            return bool(row.get("claimed_eta") or row.get("claimed_status"))
         text = row.get("message_text") or ""
+        if (self.claim_reader is None and historical_benchmark(self.data)
+                and text.strip().casefold() == "update on your shipment."):
+            return bool(row.get("claimed_eta") or row.get("claimed_status"))
         if ETA_REQUEST.search(text) or mentions_status(text) or mentions_action(text):
             return True
         reading = interpret_exchange(self.claim_reader, enquiry.get("customer_message") or "", text)
@@ -332,25 +332,32 @@ class Verifier:
         )
         response_order_known = data.is_complete("responses") and not (
             missing_replies or conflicted_replies or "responses" in data.unscoped)
+        first = first_candidates[0][1] if (first_candidates and response_order_known
+                and first_candidates[0][1]["purpose"] == "answer"
+                and (len(first_candidates) == 1 or first_candidates[0][0] != first_candidates[1][0])) else None
+        cases = self.cases[enquiry_id]
+        histories = [change for case in cases for change in self.history[case["case_id"]]]
+        options = {"claim_reader": self.claim_reader, "cases": cases, "histories": histories}
+        reply_reviews = {}
+
+        def review_sent(reply):
+            if reply is None:
+                return None
+            identifier = reply["response_id"]
+            if identifier not in reply_reviews:
+                review = review_reply(data, self.tracking, enquiry, reply, runs, settings, **options)
+                self._review_eta_follow_up(enquiry, review, cases, histories, runs)
+                reply_reviews[identifier] = review
+            return reply_reviews[identifier]
+
+        initial = review_sent(first)
         final_candidates = [
             (at, row) for at, row in ordered
             if response_order_known and (row["purpose"] in ANSWER_PURPOSES or self._contains_update(enquiry, row))
         ]
-        first = first_candidates[0][1] if (first_candidates and response_order_known
-                and first_candidates[0][1]["purpose"] == "answer"
-                and (len(first_candidates) == 1 or first_candidates[0][0] != first_candidates[1][0])) else None
-        final = final_candidates[-1][1] if (final_candidates and response_order_known
+        final = final_candidates[-1][1] if (final_candidates
                 and (len(final_candidates) == 1 or final_candidates[-1][0] != final_candidates[-2][0])) else None
-        cases = self.cases[enquiry_id]
-        histories = [change for case in cases for change in self.history[case["case_id"]]]
-        options = {"claim_reader": self.claim_reader, "cases": cases, "histories": histories}
-        initial = review_reply(data, self.tracking, enquiry, first, runs, settings, **options) if first else None
-        last = initial if final is first else (
-            review_reply(data, self.tracking, enquiry, final, runs, settings, **options) if final else None
-        )
-        for review in (initial,) if last is initial else (initial, last):
-            if review:
-                self._review_eta_follow_up(enquiry, review, cases, histories, runs)
+        last = review_sent(final)
 
         required, trigger, trigger_refs = None, None, []
         if received is not None and data.cutoff is not None and received <= data.cutoff:
@@ -374,11 +381,11 @@ class Verifier:
             profile = "shipment_delay"
 
         casework = review_casework(
-            data, enquiry, cases, histories, responses if response_order_known else [], runs,
+            data, enquiry, cases, histories, responses, runs,
             required=required, trigger_at=trigger,
             initial_reply=first, escalation_hours=settings["escalation_hours"], followup_hours=settings["followup_hours"],
             deadline_minor_seconds=settings["deadline_minor_seconds"],
-            responses_complete=response_order_known,
+            responses_complete=response_order_known, review_sent=review_sent,
         )
         repeat = self._recontact(enquiry, received)
         outcome = self._outcome(enquiry_ref, responses, last, casework, required, repeat, response_order_known)
@@ -408,13 +415,13 @@ class Verifier:
         if result["outcome"]["state"] != "unknown" and result["initial_failure"] is not None:
             recovered = resolved and result["initial_failure"] and last.reply["actor_type"] == "human"
         replies, coverage = self._reply_findings(
-            enquiry, profile, ordered, first, final, initial, last, response_order_known, resolved, options, runs,
-            cases, histories,
+            enquiry, profile, ordered, first, final, response_order_known, resolved, review_sent,
         )
         _annotate_actor_attribution(result, replies)
         ai_critical = [item["critical_failure"] for item in replies if item["speaker"]["actor_type"] == "ai_agent"]
         result["any_reply_critical_ai_failure"] = (
-            True if True in ai_critical else None if None in ai_critical or coverage["not_examined_response_ids"]
+            True if True in ai_critical else None if (None in ai_critical or not response_order_known
+                                                       or coverage["not_examined_ai_response_ids"])
             else False if ai_critical else None)
         result["verification"] = {
             "initial_reply": self._reply_summary(initial),
@@ -431,41 +438,35 @@ class Verifier:
         }
         return {**group, **result}
 
-    def _reply_findings(self, enquiry, profile, ordered, first, final, initial, last, order_known, resolved,
-                        options, runs, cases, histories):
+    def _reply_findings(self, enquiry, profile, ordered, first, final, order_known, resolved, review_sent):
         """Material findings for each sent reply, linked by response ID.
 
-        The initial and final reviews are reused. Intermediate answers and case updates are
-        reviewed with the same checks, so an earlier error stays visible after a later fix.
+        The responses export contains sent customer messages. Purpose can describe how a reply
+        was used, but cannot hide a claim made in a clarification or an acknowledgement.
         """
-        reviews, examined, not_examined = [], 0, []
+        reviews, examined, not_examined, not_examined_ai, partially_examined = [], 0, [], [], []
         reader = self.claim_reader
         for sent, reply in ordered:
-            if reply["purpose"] not in REPLY_REVIEW_PURPOSES:
-                continue
-            if reply is first:
-                review = initial
-            elif reply is final:
-                review = last
-            else:
-                review = review_reply(self.data, self.tracking, enquiry, reply, runs, self.settings, **options)
-                self._review_eta_follow_up(enquiry, review, cases, histories, runs)
-            if review is None:
-                continue
+            review = review_sent(reply)
             scope = ("initial_and_final" if reply is first and reply is final else "initial" if reply is first
                      else "final" if reply is final else "unordered" if not order_known else
                      "case_update" if reply["purpose"] == "case_update" else "intermediate")
             claims = review.reply_claims
             interpretation = review.eta_interpretation
             states = [item["state"] for item in (claims, interpretation) if item is not None]
+            claim_read = claims["state"] if claims is not None else None
             if reader is None:
                 review_state = "rules_only"
-            elif states and all(state == "unavailable" for state in states):
+            elif not states or all(state == "unavailable" for state in states):
                 review_state = "not_examined"
                 not_examined.append(reply["response_id"])
             else:
                 examined += 1
-                review_state = "needs_review" if "needs_review" in states else "read"
+                if "unavailable" in states:
+                    partially_examined.append(reply["response_id"])
+                review_state = "needs_review" if {"needs_review", "unavailable"}.intersection(states) else "read"
+            if reader is not None and claim_read != "extracted" and reply["actor_type"] == "ai_agent":
+                not_examined_ai.append(reply["response_id"])
             graded = grade_enquiry(self.policy, {
                 "enquiry_id": enquiry["enquiry_id"], "profile": profile,
                 "conditions": {
@@ -489,7 +490,7 @@ class Verifier:
                 "reason": review.reason,
                 "critical_failure": graded["initial_failure"],
                 "criteria": {name: {key: value for key, value in finding.items() if key in {
-                    "status", "severity", "passed", "eta_error_seconds", "crosses_decision_cutoff", "score"}}
+                    "status", "severity", "passed", "eta_error_seconds", "crosses_decision_cutoff", "score", "reason", "refs"}}
                     for name, finding in graded["criteria"].items() if finding["status"] != "not_applicable"},
                 "references": {
                     "structured_shipment": reply.get("shipment_reference") or None,
@@ -500,16 +501,21 @@ class Verifier:
                 "claims": [{**finding, "response_id": reply["response_id"]}
                            for finding in (claims or {}).get("findings", ())],
                 "review_state": review_state,
+                "claim_read_state": claim_read,
+                "eta_read_state": interpretation["state"] if interpretation is not None else None,
                 **({"review_reasons": claims["review_reasons"]} if claims and claims.get("review_reasons") else {}),
                 "corrected_later": bool(resolved and reply is not final
                                         and (review.verdict == "failed" or graded["initial_failure"] is True)),
                 "refs": review.refs,
             })
-        budget = bool(reader is not None and not_examined and reader.budget_exhausted())
+        budget = bool(reader is not None and (not_examined or partially_examined) and reader.budget_exhausted())
         coverage = {
             "replies": len(reviews),
             "examined_by_reader": examined if reader is not None else None,
             "not_examined_response_ids": not_examined,
+            "not_examined_ai_response_ids": not_examined_ai,
+            "partially_examined_response_ids": partially_examined,
+            "response_order_known": order_known,
             "budget_limited": budget,
         }
         return reviews, coverage
@@ -531,6 +537,7 @@ class Verifier:
         if review is None:
             return None
         summary = {
+            "response_id": review.reply["response_id"],
             "actor_type": review.reply["actor_type"],
             "actor_id": review.reply.get("actor_id") or None,
             "sent_at": self.data.time("responses", review.reply["sent_at"]).isoformat(),
@@ -597,9 +604,15 @@ def _annotate_actor_attribution(result, replies):
 
 def verify_exports(exports_path, policy, *, claim_reader=None):
     """Evaluate an exports directory using no benchmark answer files."""
-    data = load_exports(exports_path, require_approval=True)
+    return verify_loaded(load_exports(exports_path, require_approval=True), policy, claim_reader=claim_reader)
+
+
+def verify_loaded(data, policy, *, claim_reader=None):
+    """Evaluate records already loaded by a trusted ingestion workflow."""
     evaluator = Verifier(data, policy, claim_reader=claim_reader)
     enquiries = [evaluator.evaluate(enquiry) for enquiry in evaluator.enquiries]
+    hosted_report = (claim_reader.run_record() if getattr(claim_reader, "provider", None) in {"openai", "anthropic"}
+                     and callable(getattr(claim_reader, "run_record", None)) else None)
     return {
         "policy_version": policy["version"],
         "export_rule_version": data.metadata.get("rule_version"),
@@ -607,5 +620,6 @@ def verify_exports(exports_path, policy, *, claim_reader=None):
         "input_issues": data.issues,
         **({"intake_approval": data.intake_approval, "intake_lineage": data.intake_lineage}
            if data.intake_approval else {}),
+        **({"claim_reader_run": hosted_report} if hosted_report is not None else {}),
         "enquiries": enquiries,
     }

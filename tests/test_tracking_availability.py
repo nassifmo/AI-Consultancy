@@ -28,7 +28,7 @@ def event(identifier, eta, created, available=None, *, code="ARRI", classifier="
     }
 
 
-def tracking(events, **metadata):
+def tracking(events, *, reviewed=None, **metadata):
     data = ExportData(
         tables={
             "tracking_events": events,
@@ -40,6 +40,7 @@ def tracking(events, **metadata):
             }],
         },
         available={"tracking_events", "shipments"},
+        reviewed_synthetic_fixture=reviewed,
         metadata={
             "dataset_origin": "company",
             "source_completeness": {"tracking_events": "complete"},
@@ -93,7 +94,8 @@ def test_later_revision_without_visibility_prevents_an_escalation_conclusion():
     ({}, None),
     ({"tracking_creation_visibility_ref": " "}, None),
     ({"tracking_creation_visibility_ref": "Partner source-owner confirmation"}, EARLIER_ETA),
-    ({"dataset_origin": "synthetic"}, EARLIER_ETA),
+    ({"dataset_origin": "synthetic"}, None),
+    ({"dataset_origin": "synthetic", "reviewed": "test-fixture"}, EARLIER_ETA),
 ])
 def test_creation_time_requires_an_explicit_basis(metadata, expected):
     subject, target = tracking([event("earlier", EARLIER_ETA, "2026-11-25T09:55:00Z")], **metadata)

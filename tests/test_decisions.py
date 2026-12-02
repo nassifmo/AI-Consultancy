@@ -33,13 +33,14 @@ def episode(identifier, arm, *, resolved=True, critical=False, any_reply=False, 
             "first_answer_correct": correct, "elapsed_resolution_seconds": 3600}
 
 
-def analysis(comparator_rows=None, candidate_rows=None, origin="synthetic"):
+def analysis(comparator_rows=None, candidate_rows=None, origin="synthetic", reviewed=True):
     left = comparator_rows if comparator_rows is not None else [
         episode(f"H{i}", "human_baseline", resolved=i < 160) for i in range(200)]
     right = candidate_rows if candidate_rows is not None else [
         episode(f"A{i}", "agent_v2", resolved=i < 180) for i in range(200)]
-    return {"run_provenance": {"run_id": RUN_ID}, "data_readiness": {"dataset_origin": origin,
-                                                                     "comparison_status": "randomized_assignment"},
+    return {"run_provenance": {"run_id": RUN_ID}, "data_readiness": {
+                "dataset_origin": origin, "comparison_status": "randomized_assignment",
+                "reviewed_synthetic_fixture": "test-fixture" if reviewed and origin == "synthetic" else None},
             "analysis_config": {"comparison_followup_days": 7}, "episodes": left + right,
             "input_quality": {"review_required": {"required": False}}}
 
@@ -424,6 +425,14 @@ def test_assistance_is_off_by_default_and_refuses_company_evidence(tmp_path):
     assert result["deterministic_explanation"].startswith("Suggested action")
 
 
+def test_assistance_refuses_unreviewed_synthetic_analysis_before_network(tmp_path):
+    decision = decide(reqs={}, tmp_path=tmp_path)
+    for data in (None, analysis(reviewed=False)):
+        result = request_assistance(decision, "missing_records", enabled=True, analysis=data, provider="openai",
+                                    allow_billable=True, environ=KEYS, session=NoNetwork())
+        assert result["status"] == "refused"
+
+
 def suggestion(decision, **item):
     base = {"kind": "retest_proposal", "statement": "Retest delay escalation on the failing case.",
             "evidence_ids": ["service_requirements"], "numbers": []}
@@ -447,7 +456,7 @@ def test_assistance_accepts_cited_hypotheses_and_rejects_unsupported_content(tmp
          "evidence_ids": ["service_both_arms"], "numbers": ["200"]},
     ]}
     session = FakeSession(ok(content))
-    result = request_assistance(decision, "missing_records", enabled=True, provider=provider, allow_billable=True,
+    result = request_assistance(decision, "missing_records", enabled=True, analysis=analysis(), provider=provider, allow_billable=True,
                                 environ=KEYS, session=session)
     assert result["status"] == "suggested"
     assert [item["statement"] for item in result["items"]] == [
@@ -464,7 +473,7 @@ def test_provider_refusal_keeps_the_deterministic_explanation(tmp_path):
     decision = decide(reqs={}, tmp_path=tmp_path)
     refusal = FakeResponse(200, {"type": "message", "role": "assistant", "stop_reason": "refusal", "content": [],
                                  "usage": {"input_tokens": 10, "output_tokens": 0}})
-    result = request_assistance(decision, "targeted_retest", enabled=True, provider="anthropic",
+    result = request_assistance(decision, "targeted_retest", enabled=True, analysis=analysis(), provider="anthropic",
                                 allow_billable=True, environ=KEYS, session=FakeSession(refusal))
     assert result["status"] == "failed" and result["failure"] == "refusal"
     assert "Operating limits are not approved" in result["deterministic_explanation"]
@@ -475,11 +484,11 @@ def test_provider_refusal_keeps_the_deterministic_explanation(tmp_path):
 def test_assistance_budget_and_missing_key_fail_before_network(tmp_path):
     decision = decide(reqs={}, tmp_path=tmp_path)
     with pytest.raises(ValueError, match="OPENAI_API_KEY"):
-        request_assistance(decision, "missing_records", enabled=True, provider="openai", allow_billable=True,
+        request_assistance(decision, "missing_records", enabled=True, analysis=analysis(), provider="openai", allow_billable=True,
                            environ={}, session=NoNetwork())
     session = FakeSession(openai_ok(suggestion(decision)))
     for _ in range(2):
-        request_assistance(decision, "missing_records", enabled=True, provider="openai", allow_billable=True,
+        request_assistance(decision, "missing_records", enabled=True, analysis=analysis(), provider="openai", allow_billable=True,
                            environ=KEYS, session=session, max_requests=1)
     assert len(session.calls) == 2  # each request builds its own bounded reader
 
