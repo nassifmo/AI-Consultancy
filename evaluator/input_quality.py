@@ -220,7 +220,8 @@ def assess_input_quality(data, verified, overlap_ids, episodes=()):
                 value = row.get(key)
                 visible = data.time(table, value)
                 created = data.time(table, row.get("event_created_datetime"))
-                if visible is None and (value not in (None, "") or not creation_time_is_visibility(data.metadata)):
+                proxy = creation_time_is_visibility(data.metadata, reviewed_synthetic=bool(data.reviewed_synthetic_fixture))
+                if visible is None and (value not in (None, "") or not proxy):
                     add("tracking_visibility_unverified", number, row, identifier, key)
                 elif visible is not None and created is not None and visible < created:
                     add("visibility_before_creation", number, row, identifier, key)

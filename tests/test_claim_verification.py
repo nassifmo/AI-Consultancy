@@ -12,6 +12,7 @@ from evaluator.claim_reader import ActionClaim, EtaReading, ReplyClaims, StatusC
 from evaluator.exports import TABLES, load_exports
 from evaluator.verification import Verifier, verify_exports
 from pilot.approval import approve_exports
+from reviewed_fixture import reviewed_fixture
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -75,6 +76,8 @@ def _result(exports, reader=None):
     if meta.get("dataset_origin") != "synthetic":
         exports = approve_exports(exports, exports.parent / "approved", reviewer="Test reviewer",
                                   note="Reviewed the synthetic evidence fixture.")["exports_path"]
+    else:
+        reviewed_fixture(exports)
     result, = verify_exports(exports, POLICY, claim_reader=reader)["enquiries"]
     return result
 

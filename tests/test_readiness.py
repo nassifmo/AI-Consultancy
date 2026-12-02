@@ -10,6 +10,7 @@ import unittest
 
 from evaluator.exports import TABLES, load_exports
 from evaluator.readiness import assess_readiness
+from reviewed_fixture import reviewed_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +78,7 @@ class ReadinessTests(unittest.TestCase):
             work = csv_rows(exports / "agent_work.csv")
             work[0]["active_seconds"] = ""
             write_rows(exports / "agent_work.csv", work)
-            report = assess_readiness(load_exports(exports, analysis=True), POLICY)
+            report = assess_readiness(load_exports(reviewed_fixture(exports), analysis=True), POLICY)
             self.assertEqual(report["work_measurement"]["invalid_durations"], 1)
             self.assertEqual(capabilities(report)["active_human_work"]["status"], "unavailable")
             self.assertEqual(capabilities(report)["first_answer_verification"]["assessable"], 1)

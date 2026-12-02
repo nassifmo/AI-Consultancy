@@ -160,6 +160,7 @@ def _normalize(
         # Preserve the billing breakdown for a later invoice reconciliation.
         "usage_details": usage,
         "model": resolved if isinstance(resolved, str) and resolved else model,
+        "provider_reported_model": resolved if isinstance(resolved, str) and resolved else None,
         "response_id": response_id if isinstance(response_id, str) and response_id else None,
         "service_tier": service_tier if isinstance(service_tier, str) and service_tier else None,
         "status": status,

@@ -29,14 +29,16 @@ handling, human work, assigned comparison, costs and company QA: the population 
 its basis, usable and unknown records, coverage, affected record IDs and the reasons.
 Each record counts once per measurement. Coverage is blank when the population is
 empty, and a breakdown by valid recorded assignment is shown where allocation exists.
-These are preliminary checks; a measurement with usable evidence stays usable when
-another lacks it.
+The **Review issues** and **Approval** tabs show the same checks, and a new approval
+records them with its limitations. These are preliminary checks. A missing reply text
+limits accuracy without removing a valid response timestamp. An event first published
+after a reply cannot support the check for that reply.
 
 ### Approval records and source audit
 
 Approvals are written as **version 2** records in `exports/intake_approval.json`. The
-record holds the reviewer, note, decisions, limitations, the SHA-256 fingerprint and size
-of every export file, and a **lineage**:
+record holds the reviewer, note, decisions, limitations, measurement checks, the
+SHA-256 fingerprint and size of every export file, and a **lineage**:
 
 | Lineage | Meaning |
 | --- | --- |
@@ -46,9 +48,10 @@ of every export file, and a **lineage**:
 
 For prepared sources the approved bundle is `approved-<id>/exports/` plus a sibling
 `approved-<id>/audit/` holding `raw/`, `profile.json`, `preparation.json` and
-`audit_manifest.json`, with relative paths, so the whole bundle can be moved. Approval
-re-checks the reviewed fingerprints of the exports, sources, profile and preparation and
-refuses if any changed since the preview; the bundle is published atomically.
+`audit_manifest.json`. Keep the `source_audit_required` marker when moving a full
+bundle so a missing `audit/` can be detected after relocation. Approval re-checks the
+reviewed fingerprints of the exports, sources, profile and preparation and refuses if any
+changed since the preview. The bundle is published atomically.
 
 Reopen an approval with **Reopen and audit** in Streamlit or:
 
@@ -59,10 +62,14 @@ Reopen an approval with **Reopen and audit** in Streamlit or:
 A changed approved export fails in every mode. The source audit reports `verified`,
 `failed` (an audit file changed, is missing or was added; the command exits 1),
 `unavailable` (an exports-only copy of a prepared approval), `not_applicable`
-(normalized extract) or `legacy_unverified`. After a failure, restore the reviewed file
-or approve a new revision before marking another run source-verified. The evaluator
-reads only `exports/`; raw files and mappings stay out of run bundles, downloads and Git.
-Run provenance records `intake_lineage` alongside the approval.
+(normalized extract) or `legacy_unverified`. Streamlit checks saved approvals when
+selected and when a run starts. The evaluator CLI checks the approval before a run.
+After an audit failure, restore the reviewed inputs or prepare and approve a new
+revision. To use a detached copy, copy only `exports/` under a new parent directory.
+The evaluation engine reads only `exports/`. A direct Python analysis can
+accept an audit performed at intake as `intake_audit`, otherwise it records the prepared
+source as `not_checked`. Run provenance includes `intake_audit` and `intake_lineage`.
+Raw files and mappings stay out of run bundles, downloads and Git.
 
 The command line can review and approve exports from a prepared bundle or from
 an existing standardized extract:
@@ -85,8 +92,8 @@ timestamps separately. A clearly identified source-owner confirmation can
 support creation-time fallback through `metadata.tracking_creation_visibility_ref`.
 An explicit availability time takes precedence. If the evidence cannot
 establish when a relevant revision was available, the affected historical
-check remains unknown. Synthetic benchmarks can use their recorded creation
-times.
+check remains unknown. Reviewed synthetic benchmarks can use their recorded
+creation times.
 
 ```python
 from pilot import import_source

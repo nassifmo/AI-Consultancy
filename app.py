@@ -22,7 +22,7 @@ from evaluator.verification import _settings
 from evaluator.grading import grade_enquiry
 from input_quality_ui import render_input_quality
 from intake_ui import IMPORTS, render_company_import
-from pilot.approval import APPROVAL_FILENAME, read_approval
+from pilot.approval import APPROVAL_FILENAME, audit_for_evaluation
 
 
 HERE = Path(__file__).resolve().parent
@@ -193,6 +193,13 @@ def _readiness(result):
             st.text(approval["approval_id"])
             st.text(f"Reviewed by {approval['reviewer']} · {approval['approved_at']}")
             st.text(approval["review_note"])
+            if audit := provenance.get("intake_audit"):
+                st.write(f"**Normalized exports**  {label(audit['exports'])}")
+                st.write(f"**Source audit**  {label(audit['source_audit'])}")
+                if audit.get("lineage_label"):
+                    st.caption(audit["lineage_label"])
+                for problem in audit.get("problems", []):
+                    st.warning(problem)
             if approval["limitations"]:
                 st.write("**Limitations recorded at approval**")
                 for note in approval["limitations"]:
@@ -206,6 +213,15 @@ def _readiness(result):
                    f"(rate card {record.get('rate_card_as_of', '?')}; the provider invoice is authoritative and this "
                    "is separate from support deployment cost). Failures: "
                    f"{record.get('failures') or 'none'}. Unread replies stay unknown or need review.")
+        with st.expander("Hosted reader run details"):
+            model_ids = record.get("provider_reported_models") or []
+            st.write("Provider-reported model " + (", ".join(model_ids) or "Unavailable"))
+            if record.get("reviewed_synthetic_fixture"):
+                st.write(f"Reviewed synthetic fixture {record['reviewed_synthetic_fixture']}")
+            elapsed = record.get("network_elapsed_seconds")
+            if elapsed is not None:
+                st.write(f"Time waiting on provider {elapsed:.3f} seconds")
+            st.json(record.get("usage") or {}, expanded=False)
     elif extraction:
         st.write(f"**Reply reader**  Local Ollama · {extraction['model']}")
         st.caption(f"Local model calls {extraction['reads']} of {extraction['max_reads']} allowed. "
@@ -248,6 +264,25 @@ def _metric_table_row(row, value, basis):
     }
 
 
+def _metric_request_trace(rows, scope):
+    sources = {
+        f"{label(row['arm'])} · {row.get('label') or _metric_name(row['metric'])}": row
+        for row in rows if row.get("numerator_ids") or row.get("denominator_only_ids")
+    }
+    if sources:
+        with st.expander("Requests behind a measure"):
+            key = st.selectbox("Select a measure", list(sources), key=f"metric_trace:{scope}")
+            row = sources[key]
+            st.write(metric_basis(row))
+            st.dataframe(
+                [{"Initial enquiry": enquiry, "Counted in numerator": counted}
+                 for field, counted in (("numerator_ids", "Yes"), ("denominator_only_ids", "No"))
+                 for enquiry in row.get(field, [])],
+                hide_index=True,
+            )
+            st.caption("Search for an ID in Enquiry evidence to review the shipment, replies and case records.")
+
+
 def _operations_and_qa(result):
     operations = result.get("operational_metrics") or {}
     st.subheader("Descriptive operations")
@@ -259,11 +294,12 @@ def _operations_and_qa(result):
         top[2].metric("Immature at the cutoff", f"{operations['immature_roots']:,}")
         top[3].metric("Root status to review", f"{len(operations['review']):,}")
         st.caption(operations["window_note"] + " " + operations.get("cost_note", ""))
-        rows = [_metric_table_row(row, format_measure(row["value"], row.get("unit")), metric_basis(row))
-                for row in operational_rows(result)
-                if st.session_state.get("shipment_all_operations") or row["arm"] == "all_confirmed_roots"]
         st.toggle("Show recorded-assignment segments", key="shipment_all_operations")
-        st.dataframe(rows, hide_index=True, height=390)
+        rows = [row for row in operational_rows(result)
+                if st.session_state.get("shipment_all_operations") or row["arm"] == "all_confirmed_roots"]
+        st.dataframe([_metric_table_row(row, format_measure(row["value"], row.get("unit")), metric_basis(row))
+                      for row in rows], hide_index=True, height=390)
+        _metric_request_trace(rows, "operations")
         if operations["review"]:
             with st.expander("Contacts whose root status needs review"):
                 st.dataframe(operations["review"], hide_index=True)
@@ -313,16 +349,12 @@ def _comparisons(result):
         "unknown_rate", "human_minutes_per_request", "cost_per_request", "cost_per_verified_resolution",
     ]
     visible = st.toggle("Show all group measures")
-    group_rows = []
-    for row in metric_rows(result):
-        if not visible and row["metric"] not in selected_measurements:
-            continue
-        value = format_measure(row["value"], row.get("unit"))
-        basis = metric_basis(row)
-        group_rows.append(_metric_table_row(row, value, basis))
+    group_rows = [row for row in metric_rows(result) if visible or row["metric"] in selected_measurements]
     st.subheader("Service quality, human effort, and costs")
     if group_rows and any(group.get("n") for group in groups.values()):
-        st.dataframe(group_rows, hide_index=True, height=390)
+        st.dataframe([_metric_table_row(row, format_measure(row["value"], row.get("unit")), metric_basis(row))
+                      for row in group_rows], hide_index=True, height=390)
+        _metric_request_trace(group_rows, "comparison")
     else:
         st.info("This input provides no eligible assigned groups. Individual evidence remains available.")
     st.subheader("Deployment comparisons")
@@ -656,6 +688,25 @@ def _reply_details(verification):
     if claims:
         st.subheader("Claims in sent replies")
         st.dataframe(claims, hide_index=True)
+    if replies := verification.get("replies"):
+        with st.expander("Checks on every sent reply"):
+            coverage = verification.get("reply_coverage") or {}
+            if coverage.get("examined_by_reader") is not None:
+                st.caption(f"Reader examined {coverage['examined_by_reader']} of {coverage['replies']} sent replies.")
+            st.dataframe([
+                {"Reply ID": reply["response_id"], "Sent": reply["sent_at"],
+                 "Purpose": label(reply["purpose"]), "Actor": label(reply["speaker"]["actor_type"]),
+                 "Verdict": label(reply["verdict"]), "Review": label(reply["review_state"]),
+                 "Corrected later": "Yes" if reply.get("corrected_later") else "—",
+                 "Reason": reply.get("reason"), "Source records": ", ".join(reply.get("refs", []))}
+                for reply in replies
+            ], hide_index=True)
+            material = [{"Reply ID": reply["response_id"], "Customer saw": claim.get("quote"),
+                         "Verdict": label(claim.get("verdict") or "unknown"), "Reason": claim.get("reason"),
+                         "Source records": ", ".join(claim.get("refs", []))}
+                        for reply in replies for claim in reply.get("claims", [])]
+            if material:
+                st.dataframe(material, hide_index=True)
 
 
 def _enquiry_evidence(result):
@@ -909,10 +960,12 @@ def main():
                     if upload is None:
                         raise ValueError("Choose an approved exports ZIP before running the evaluation.")
                     with unpack_exports(upload.getvalue()) as path:
-                        read_approval(path, required=True)
-                        result = analyze_exports(path, policy, config, claim_reader=reader)
+                        audit = audit_for_evaluation(path, required=True)
+                        result = analyze_exports(path, policy, config, claim_reader=reader, intake_audit=audit)
                 else:
-                    result = analyze_exports(demos[dataset], policy, config, claim_reader=reader)
+                    path = demos[dataset]
+                    audit = audit_for_evaluation(path, required=True) if dataset == "Approved company files" else None
+                    result = analyze_exports(path, policy, config, claim_reader=reader, intake_audit=audit)
             st.session_state["shipment_analysis"] = (result, dataset, policy)
             st.session_state["shipment_settings"] = config
         except (OSError, ValueError, TypeError, OverflowError) as error:

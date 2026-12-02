@@ -51,7 +51,7 @@ def main(argv=None):
                 parser.error(" ".join(inspection["blocking_reasons"]))
             result = approve_exports(options.source, options.output, reviewer=options.reviewer, note=options.note,
                                      limitations=review_limitations(inspection), expected_files=fingerprints,
-                                     expected_sources=sources)
+                                     expected_sources=sources, measurements=inspection["measurements"])
         print(json.dumps(result, indent=2, allow_nan=False))
     except (OSError, ValueError, TypeError) as error:
         parser.error(str(error))

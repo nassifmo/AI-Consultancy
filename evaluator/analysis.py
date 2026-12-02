@@ -123,7 +123,7 @@ def _claim_provenance(reader, latest, checkpoints):
     }
 
 
-def _provenance(data, policy, config, claim_extraction=None):
+def _provenance(data, policy, config, claim_extraction=None, intake_audit=None):
     package = Path(__file__).parent
     sources = hashlib.sha256()
     for path in sorted(package.glob("*.py")):
@@ -152,6 +152,7 @@ def _provenance(data, policy, config, claim_extraction=None):
     if data.intake_approval:
         snapshot["intake_approval"] = data.intake_approval
         snapshot["intake_lineage"] = data.intake_lineage
+        snapshot["intake_audit"] = intake_audit
     if claim_extraction is not None:
         snapshot["claim_extraction"] = claim_extraction
     # Include the findings used for AI-assisted runs in the run identity.
@@ -159,10 +160,33 @@ def _provenance(data, policy, config, claim_extraction=None):
     return snapshot
 
 
-def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=None):
-    """Return a reproducible analysis using operational exports only."""
+def _intake_provenance(data, intake_audit):
+    if data.intake_approval is None:
+        if intake_audit is not None:
+            raise ValueError("The intake audit does not match the exports being evaluated.")
+        return None
+    from pilot.approval import PREPARED_SOURCE, approval_audit_summary
+
+    summary = approval_audit_summary(data.intake_approval)
+    if intake_audit is None:
+        return summary
+    matching = ("approval_id", "lineage", "exports")
+    valid_statuses = ({"verified", "unavailable"} if summary["lineage"] == PREPARED_SOURCE
+                      else {summary["source_audit"]})
+    if (not isinstance(intake_audit, dict) or any(intake_audit.get(key) != summary[key] for key in matching)
+            or intake_audit.get("source_audit") not in valid_statuses):
+        raise ValueError("The intake audit does not match a usable approval for these exports.")
+    problems = intake_audit.get("problems")
+    if not isinstance(problems, list) or not all(isinstance(problem, str) for problem in problems):
+        raise ValueError("The intake audit problems have an unsupported format.")
+    return summary | {"source_audit": intake_audit["source_audit"], "problems": problems.copy()}
+
+
+def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=None, intake_audit=None):
+    """Return an exports-only analysis, with optional evidence from the launcher’s separate intake audit."""
     config = validate_config(analysis_config)
     data = load_exports(exports_path, analysis=True, require_approval=True)
+    intake_audit = _intake_provenance(data, intake_audit)
     overlaps = overlapping_work_ids(data)
     verifier = Verifier(data, policy, excluded_work_ids=overlaps, claim_reader=claim_reader)
     enquiries = sorted(verifier.enquiries, key=lambda row: row["enquiry_id"])
@@ -194,6 +218,9 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
         "Structured replies and reviewed request phrasing determine verification coverage.",
         "The valuation is limited to documented resource costs and capacity. Realized cash savings are unavailable.",
     ]
+    if intake_audit is not None and intake_audit["source_audit"] in {"not_checked", "unavailable", "legacy_unverified"}:
+        state = intake_audit["source_audit"].replace("_", " ")
+        limitations.append(f"Approved normalized exports were verified. Retained source audit status: {state}.")
     claim_extraction = None
     if claim_reader is not None:
         claim_extraction = _claim_provenance(claim_reader, latest, checkpoints)
@@ -215,7 +242,8 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
                                  ledger=ledger, diagnostics=diagnostics)
     quality = assess_input_quality(data, latest.values(), overlaps, episodes)
     return {
-        "schema_version": "1.0", "run_provenance": _provenance(data, policy, config, claim_extraction), "analysis_config": config,
+        "schema_version": "1.0", "run_provenance": _provenance(data, policy, config, claim_extraction, intake_audit),
+        "analysis_config": config,
         "data_readiness": {
             "dataset_origin": data.metadata.get("dataset_origin", "unconfirmed"),
             "study_period": data.metadata.get("study_period"),

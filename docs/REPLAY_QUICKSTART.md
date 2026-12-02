@@ -50,17 +50,70 @@ First paired smoke, once both keys and billable execution are authorized. Status
 .venv/Scripts/python.exe -m replay --live --model-spec openai:gpt-6-luna --model-spec anthropic:claude-haiku-5-5 --case-id R01 --case-id R02 --output runs/replay-paired-smoke-01
 ```
 
-The Anthropic adapter calls the Messages API (`anthropic-version: 2023-06-01`) with `tool_choice` set to `auto` and `disable_parallel_tool_use: true`, matching the OpenAI run's `parallel_tool_calls: false`. It translates `tool_use` blocks to the runner's tool calls and returns results as `tool_result` blocks, keeping the provider's call IDs and order. If a provider still returns several calls in one turn, the runner executes them in order and returns every result. A duplicate, empty or reused call ID stops the trial before any tool runs. An unregistered tool or invalid arguments returns an error result without changing the world. `refusal`, `max_tokens`, `pause_turn` and `model_context_window_exceeded` record an incomplete, ungraded trial with that reason. Usage counts cache reads and writes as input, so the estimate never undercounts. Claude Haiku 5.5 uses USD 0.10/0.50 per million input and output tokens up to 100K input tokens, and 0.50/2.50 beyond. For another model, supply `--rate anthropic:<model>=IN,OUT`; the manifest records it as user supplied. [Anthropic tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview) · [Stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) · [Claude Haiku 5.5 pricing](https://www.anthropic.com/claude/haiku)
+The Anthropic Messages adapter translates `tool_use` and `tool_result` blocks while retaining provider
+call IDs. The runner validates an action before changing the synthetic world. Invalid arguments return
+a tool error. Invalid call IDs or incomplete responses leave the trial ungraded. Standard estimates
+use separate uncached input, cache-read, cache-write and output counts when the provider supplies them.
+Missing metering leaves the total incomplete. Use the reviewed rate card and reconcile the estimate
+with the provider account. [Anthropic tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview) · [Stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) · [Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
 
 The scripted rehearsal also accepts `--model-spec` without keys, to check the paired output layout.
 
 Check the first pairs before increasing volume: each received a fully metered trace, the public reply agrees with the structured fields, the right container and as-of records were used, and the operations case exists where required. Review the paired failure and latency counts, including ungraded trials. Check the provider invoice and adjust spend expectations using actual token usage. Expand only after the developer cases behave as expected.
 
-For an independent test, have Mohamad maintain an unseen batch and freeze prompts, models, graders, dates, scope and metrics before evaluation. He can create a JSON file with `{"origin":"synthetic","cases":[...]}` using the row shape in [cases.py](../replay/cases.py). Mark each row `challenge`, with synthetic `TEST-` references and independently written `expected` fields. Keep the file outside the public repo. Run `python -m replay --live --suite <reviewer-file> --output runs/replay-heldout-01`, with call and spend limits sized to that run. The runner sends the enquiry and necessary tool records; answer labels are not included in API requests. Repeated runs of one case are not independent new shipment cases.
+For an independent test, have Mohamad maintain an unseen synthetic batch using the row shape in
+[cases.py](../replay/cases.py). Freeze the prompts, models, graders and metrics before evaluation.
+Use `--suite <reviewer-file>` with scripted or local Ollama replay for a private custom suite.
+Hosted execution checks custom suites against the project's reviewed fingerprints. The runner
+sends the enquiry and necessary tool records. Keep reviewer sheets and run outputs private.
+
+## Paired reply reader smoke
+
+The reader makes structured findings on a fixed question and reply. It does not generate a
+response or execute a shipment action. From a checkout with scenarios built, run:
+
+```powershell
+$python = '.venv/Scripts/python.exe'
+& $python -m qa.provider_smoke
+$fixtures = @('scenarios/S28', 'scenarios/S30', 'provider_smoke/wrong_port', 'provider_smoke/omitted_eta', 'provider_smoke/wrong_actor', 'scenarios/S33')
+foreach ($provider in @('openai', 'anthropic')) {
+  foreach ($fixture in $fixtures) {
+    & $python -m evaluator --exports "datagen/datasets/$fixture/exports" --claim-provider $provider --claim-preflight --max-claim-reads 8 --claim-max-usd 0.05
+    if ($LASTEXITCODE) { throw "Reader preflight failed for $provider on $fixture" }
+  }
+}
+```
+
+Bahaa and Mohamad should review the recorded question, sent reply, tracking and case actions
+independently before running either model. Record expected intent, exact supporting quote, outcome,
+critical errors and what must remain unknown. Compare their labels and resolve differences using
+the source records. The six fixtures cover the recorded Rotterdam ETA, a timing error that changes
+a staffing decision, the wrong destination, an ETA omission, a claim of opening a case that a human
+actually opened, and a later human rescue. Keep reviewer labels out of the provider inputs.
+
+Once funded keys and billable execution are authorized, use the same fixture list and limits with
+the exact model IDs. Keep one JSON result per provider and fixture in a local run folder:
+
+```powershell
+New-Item -ItemType Directory -Path runs/reader-smoke-01 | Out-Null
+$models = @{ openai = 'gpt-6-luna'; anthropic = 'claude-haiku-5-5' }
+foreach ($provider in @('openai', 'anthropic')) {
+  foreach ($fixture in $fixtures) {
+    $name = $fixture.Split('/')[-1]
+    & $python -m evaluator --exports "datagen/datasets/$fixture/exports" --claim-provider $provider --claim-model $models[$provider] --allow-billable-claim-reads --max-claim-reads 8 --claim-max-usd 0.05 | Set-Content -Encoding utf8 "runs/reader-smoke-01/$provider-$name.json"
+    if ($LASTEXITCODE) { throw "Reader run failed for $provider on $fixture" }
+  }
+}
+```
+
+Review each case for false passes, missed critical findings and unknown or unexamined replies.
+Record the requested and returned model IDs, reported usage, time and estimated cost. Reconcile
+cost with the provider account. Then run the R01/R02 **agent replay** above using the same fixed
+verifier for each agent. Track both actual sandbox actions and the text the agent generated.
 
 ## Results and evidence boundaries
 
-- `manifest.json` records configuration, suite/source hash, and trial list. `trials.jsonl` records answers, tool results, case events, usage and elapsed wall time. `summary.json` shows completed pairs, graded and ungraded trials, and descriptive paired differences. Cost is a standard-rate estimate, before cache adjustments and tax. Measured wall time is not the total time a real customer waited.
+- `manifest.json` records configuration, suite/source hash, and trial list. `trials.jsonl` records answers, tool results, case events, usage and elapsed wall time. `summary.json` shows completed pairs, graded and ungraded trials, and descriptive paired differences. Cost is a standard-rate estimate using the reported usage categories, before tax. Measured wall time is not the total time a real customer waited.
 - Each trial writes an `exports/` folder that the existing verifier reads, plus `verification.json`. Observations stop at the frozen enquiry clock. The adapter does not manufacture delivery after the synthetic exchange, human follow-up, completed escalations beyond the scratchpad, labour, finance or randomized cohort assignments. Precise sandbox checks and the existing operational verifier have different scopes, including intermediate ports and time tolerance. Inspect disagreements rather than treating one output as the other’s reference.
 - Share `reviewer_cases.jsonl` by itself for independent checks of customer-facing wording and actions. The model identity and automatic grades are absent. Reviewers can request the matching time-stamped source rows, especially for claims involving records the agent did not request. This file does not establish independent ownership of the checked-in test scenarios.
 - A passing replay tests behavior of model-generated replies and sandbox actions. It cannot produce verified carrier revenue, margin, customer savings or operational ROI. For those, use the [pilot economics data contract](PILOT_ECONOMICS_CONTRACT.md) when company records are authorized and reconciled.

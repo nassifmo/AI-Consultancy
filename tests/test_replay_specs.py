@@ -110,6 +110,36 @@ def test_long_prompt_uses_long_context_rate():
         runner._ACTIVE_SPECS = {s.label: s for s in runner.default_specs()}
 
 
+def test_replay_prices_provider_specific_cache_buckets(monkeypatch):
+    spec = parse_model_spec("anthropic:claude-haiku-5-5")
+    terra = parse_model_spec("openai:gpt-6.1-terra")
+    monkeypatch.setattr(runner, "_ACTIVE_SPECS", {spec.label: spec, terra.label: terra})
+    usage = {"input_tokens": 3048, "output_tokens": 20}
+    raw = {"input_tokens": 1000, "output_tokens": 20, "cache_read_input_tokens": 1800,
+           "cache_creation_input_tokens": 248, "cache_creation": {
+               "ephemeral_5m_input_tokens": 148, "ephemeral_1h_input_tokens": 100,
+           }}
+    assert runner._cost(spec.label, usage, raw) == Decimal("0.0001665")
+    openai_usage = {"input_tokens": 1000, "output_tokens": 20}
+    openai_raw = {**openai_usage, "input_tokens_details": {"cached_tokens": 400, "cache_write_tokens": 100}}
+    assert runner._cost(terra.label, openai_usage, openai_raw) == Decimal("0.000745")
+
+
+def test_hosted_replay_refuses_an_unreviewed_suite_without_contacting_a_provider(tmp_path, monkeypatch, capsys):
+    suite = tmp_path / "suite.json"
+    suite.write_text(json.dumps({"origin": "synthetic", "cases": load_cases("smoke")}), encoding="utf-8")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unreviewed suite reached the provider")
+
+    monkeypatch.setattr(runner, "_providers", forbidden)
+    for flags in (["--preflight"], ["--output", str(tmp_path / "run")]):
+        with pytest.raises(SystemExit) as error:
+            main(["--live", "--suite", str(suite), *flags])
+        assert error.value.code == 2
+        assert "project manifest" in capsys.readouterr().err
+
+
 def test_preflight_uses_no_credentials_or_network(monkeypatch, capsys):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -228,7 +258,7 @@ def test_spend_stop_uses_observed_usage(tmp_path, monkeypatch):
         tmp_path, monkeypatch, extra=("--max-usd", "0.10"),
         openai_turns=lambda n: completed([FINAL], usage=(1_000_000, 0)),
         anthropic_turns=lambda n: completed([FINAL], usage=(1_000_000, 0)))
-    assert Decimal(summary["known_cost_estimate_usd"]) == Decimal("0.1")
+    assert Decimal(summary["known_cost_estimate_usd"]) == Decimal("0.20")  # Luna long-prompt input rate.
     assert summary["stopped_reason"] == "budget_or_call_limit" and summary["calls_attempted"] == 1
 
 

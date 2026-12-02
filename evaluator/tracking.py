@@ -51,10 +51,10 @@ def container_list_complete(shipment):
     return parse_container_refs(shipment.get("container_refs")).complete
 
 
-def creation_time_is_visibility(metadata):
+def creation_time_is_visibility(metadata, *, reviewed_synthetic=False):
     """Use creation time only for the benchmark or a reviewed source agreement."""
     proxy = metadata.get("tracking_creation_visibility_ref")
-    return metadata.get("dataset_origin") == "synthetic" or isinstance(proxy, str) and bool(proxy.strip())
+    return reviewed_synthetic or isinstance(proxy, str) and bool(proxy.strip())
 
 
 @dataclass(frozen=True)
@@ -100,7 +100,8 @@ class Tracking:
         self.conflicting_aliases = defaultdict(set)
         self.events = defaultdict(list)
         self.unscoped_events = "tracking_events" in data.unscoped
-        self.creation_is_visibility = creation_time_is_visibility(data.metadata)
+        self.creation_is_visibility = creation_time_is_visibility(
+            data.metadata, reviewed_synthetic=bool(data.reviewed_synthetic_fixture))
         self.reference_patterns = []
         for shipment in data.tables.get("shipments", ()):
             self._index_shipment(shipment)
@@ -200,7 +201,7 @@ class Tracking:
         cutoff = self.data.cutoff
         return min(as_of, cutoff) if cutoff is not None else as_of
 
-    def for_request(self, enquiry, as_of):
+    def _request_reference(self, enquiry, as_of):
         as_of = self._through_cutoff(as_of)
         account = enquiry.get("customer_id")
         if as_of is None or not isinstance(account, str) or not account.strip():
@@ -216,7 +217,37 @@ class Tracking:
                 return None
             if confirmed_at <= as_of:
                 stated = confirmed
-        return self.resolve(stated, account)
+        return stated
+
+    def for_request(self, enquiry, as_of):
+        return self.resolve(self._request_reference(enquiry, as_of), enquiry.get("customer_id"))
+
+    def same_request_target(self, first, later, as_of, *, require_same_container=True):
+        """Match authorized shipment scope, with a booking-level option for linked work."""
+        if first.get("customer_id") != later.get("customer_id"):
+            return False
+        account = first.get("customer_id")
+        refs = [self._request_reference(row, as_of) for row in (first, later)]
+        target, candidate = (self.resolve(ref, account) for ref in refs)
+        if target is None or candidate is None:
+            for ref, match in zip(refs, (target, candidate)):
+                if match is None and (known := self.resolve(ref)) is not None:
+                    if known.shipment.get("customer_id") != account:
+                        return False
+            return None
+        if _key(target.shipment["booking_ref"]) != _key(candidate.shipment["booking_ref"]):
+            return False
+        if _key(target.container) == _key(candidate.container):
+            return True
+        if target.container and candidate.container:
+            return False
+        if not require_same_container:
+            return True  # The explicit conversation link establishes work at the booking level.
+        shipment = target.shipment
+        containers = _containers(shipment)
+        if len(containers) == 1 and container_list_complete(shipment):
+            return _key(containers[0]) == _key(target.container or candidate.container)
+        return None
 
     def _scoped(self, target, as_of):
         booking = _key(target.shipment["booking_ref"])
@@ -236,6 +267,59 @@ class Tracking:
             if event.classifier == "ACT" and event.occurred is not None and event.occurred > as_of:
                 continue
             yield event
+
+    def _discharge_events(self, target, as_of):
+        """Check whether actual destination unloading was recorded for this exact container."""
+        as_of = self._through_cutoff(as_of)
+        if (target is None or not target.container or as_of is None or self.unscoped_events
+                or not self.data.is_complete("tracking_events")):
+            return None, None
+        destination = _key(target.shipment.get("destination"))
+        if not destination:
+            return None, None
+        present, uncertain = [], []
+        for event in self._scoped(target, as_of):
+            if event.code not in {"DISC", ""} or event.classifier in {"PLN", "EST"}:
+                continue
+            location = _key(event.row.get("location"))
+            if location and location != destination:
+                continue
+            scoped = _key(event.row.get("container_ref")) == _key(target.container)
+            if (event.code == "DISC" and scoped and location == destination and not event.conflicting
+                    and event.classifier == "ACT" and _key(event.row.get("event_type")) == "EQUIPMENT"
+                    and all((event.recorded, event.available, event.occurred))):
+                present.append(event)
+            else:
+                uncertain.append(event.ref)
+        return present, uncertain
+
+    def discharge_recorded(self, target, as_of, *, clock=None):
+        """Verify an actual discharge or its UTC clock time using the contemporaneous log."""
+        present, uncertain = self._discharge_events(target, as_of)
+        if present is None:
+            return None, []
+        if present:
+            refs = sorted({event.ref for event in present})
+            if clock is None:
+                return True, refs
+            if any((event.occurred.hour, event.occurred.minute) == clock for event in present):
+                return True, refs
+            return (None if uncertain else False), sorted(set(refs + uncertain))
+        if uncertain:
+            return None, sorted(set(uncertain))
+        return False, self.snapshot(target, as_of, status_subject="vessel").status_refs
+
+    def sibling_discharge_refs(self, target, as_of, hour, minute):
+        """Identify a unique matching unloading record for another exact container on this booking."""
+        matches = []
+        for container in _containers(target.shipment):
+            if _key(container) == _key(target.container):
+                continue
+            present, uncertain = self._discharge_events(Target(target.shipment, container), as_of)
+            if present is None or uncertain:
+                return []
+            matches.extend(event.ref for event in present if (event.occurred.hour, event.occurred.minute) == (hour, minute))
+        return matches if len(matches) == 1 else []
 
     def snapshot(self, target, as_of, *, status_subject=None):
         as_of = self._through_cutoff(as_of)

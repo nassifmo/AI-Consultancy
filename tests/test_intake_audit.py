@@ -1,6 +1,6 @@
 """Version 2 approvals bound to the exact source revision, and the reopen/audit operation."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
 from io import StringIO
 import json
@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from evaluator.__main__ import main as evaluator_main
+from evaluator.analysis import analyze_exports
 from evaluator.verification import verify_exports
 from pilot.__main__ import main as pilot_main
 from pilot.approval import (
@@ -20,6 +22,7 @@ from pilot.approval import (
     _approval_id,
     _json_bytes,
     approve_exports,
+    audit_for_evaluation,
     audit_approval,
     intake_fingerprints,
     read_approval,
@@ -83,7 +86,8 @@ class VersionTwoApprovalTests(unittest.TestCase):
                     approve(exports, folder, expected_files=files, expected_sources=sources)
 
     def test_changed_or_missing_audit_files_fail_the_full_source_audit(self):
-        for change in ("modify_raw", "delete_raw", "modify_profile", "extra_raw", "modify_manifest"):
+        for change in ("modify_raw", "delete_raw", "modify_profile", "modify_preparation", "extra_raw",
+                       "modify_manifest", "delete_audit"):
             with self.subTest(change=change), TemporaryDirectory() as folder:
                 exports = Path(approve(prepare(folder), folder)["exports_path"])
                 audit = exports.parent / "audit"
@@ -94,13 +98,19 @@ class VersionTwoApprovalTests(unittest.TestCase):
                     raw.unlink()
                 elif change == "modify_profile":
                     (audit / "profile.json").write_text("{}")
+                elif change == "modify_preparation":
+                    (audit / "preparation.json").write_text("{}")
                 elif change == "extra_raw":
                     (audit / "raw" / "added.csv").write_text("x")
+                elif change == "delete_audit":
+                    shutil.rmtree(audit)
                 else:
                     (audit / "audit_manifest.json").write_text("{}")
                 result = audit_approval(exports)
                 self.assertEqual(result["source_audit"], "failed")
                 self.assertTrue(result["problems"])
+                with self.assertRaisesRegex(ValueError, "Source audit failed"):
+                    audit_for_evaluation(exports)
                 # The evaluator stays exports-only: evaluation still verifies the exports.
                 verify_exports(exports, POLICY)
 
@@ -132,6 +142,9 @@ class VersionTwoApprovalTests(unittest.TestCase):
             shutil.copytree(exports.parent, moved)
             shutil.rmtree(exports.parent)
             self.assertEqual(audit_approval(moved / "exports")["source_audit"], "verified")
+            shutil.rmtree(moved / "audit")
+            with self.assertRaisesRegex(ValueError, "audit directory is missing"):
+                audit_for_evaluation(moved / "exports")
 
     def test_detached_normalized_and_legacy_lineages(self):
         with TemporaryDirectory() as folder:
@@ -140,6 +153,12 @@ class VersionTwoApprovalTests(unittest.TestCase):
             result = audit_approval(detached)
             self.assertEqual((result["lineage"], result["source_audit"]), (PREPARED_SOURCE, "unavailable"))
             self.assertIn("Source audit unavailable", result["problems"][0])
+            config = {"bootstrap_resamples": 100}
+            analysis = analyze_exports(detached, POLICY, config, intake_audit=audit_for_evaluation(detached))
+            replay = analyze_exports(detached, POLICY, config, intake_audit=audit_for_evaluation(detached))
+            self.assertEqual(analysis["run_provenance"]["intake_audit"], result)
+            self.assertEqual(analysis["run_provenance"]["run_id"], replay["run_provenance"]["run_id"])
+            self.assertTrue(any("unavailable" in note for note in analysis["limitations"]))
 
             normalized = approve(SCENARIO, Path(folder) / "n")
             self.assertEqual(normalized["lineage"], NORMALIZED_EXTRACT)
@@ -168,30 +187,44 @@ class VersionTwoApprovalTests(unittest.TestCase):
                             "--reviewer", "CLI reviewer", "--note", "Reviewed."])
             approved = json.loads(out.getvalue())
             self.assertEqual(approved["lineage"], PREPARED_SOURCE)
+            with redirect_stdout(out := StringIO()):
+                pilot_main(["inspect-exports", "--source", str(exports)])
+            self.assertEqual(approved["approval"]["measurements"], json.loads(out.getvalue())["measurements"])
             out = StringIO()
             with redirect_stdout(out):
                 pilot_main(["audit", "--source", approved["exports_path"]])
             self.assertEqual(json.loads(out.getvalue())["source_audit"], "verified")
+            evaluator_args = ["evaluator", "--exports", approved["exports_path"]]
+            with redirect_stdout(out := StringIO()), patch("sys.argv", evaluator_args):
+                self.assertEqual(evaluator_main(), 0)
+            self.assertEqual(json.loads(out.getvalue())["intake_source_audit"]["source_audit"], "verified")
             raw = next((Path(approved["exports_path"]).parent / "audit" / "raw").iterdir())
             raw.write_bytes(b"changed")
             with redirect_stdout(StringIO()), self.assertRaises(SystemExit) as stop:
                 pilot_main(["audit", "--source", approved["exports_path"]])
             self.assertEqual(stop.exception.code, 1)
+            with (redirect_stderr(err := StringIO()), patch("sys.argv", [*evaluator_args, "--analyze"]),
+                  self.assertRaises(SystemExit) as stop):
+                evaluator_main()
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("Source audit failed", err.getvalue())
 
     def test_evaluator_reads_only_exports_of_an_audited_bundle(self):
         with TemporaryDirectory() as folder:
             exports = Path(approve(prepare(folder), folder)["exports_path"]).resolve()
-            read_bytes, opened = Path.read_bytes, []
+            open_path, opened = Path.open, []
 
-            def audited(path):
+            def audited(path, *args, **kwargs):
                 if path.resolve().is_relative_to(exports.parent):
                     opened.append(path.resolve())
-                return read_bytes(path)
+                return open_path(path, *args, **kwargs)
 
-            with patch.object(Path, "read_bytes", audited):
+            with patch.object(Path, "open", audited):
                 verify_exports(exports, POLICY)
+                analysis = analyze_exports(exports, POLICY, {"bootstrap_resamples": 100})
             self.assertTrue(opened)
             self.assertTrue(all(path.parent == exports for path in opened))
+            self.assertEqual(analysis["run_provenance"]["intake_audit"]["source_audit"], "not_checked")
 
 
 if __name__ == "__main__":

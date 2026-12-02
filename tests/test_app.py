@@ -50,7 +50,7 @@ class InterfaceTests(unittest.TestCase):
 
         with patch("evaluator.claim_reader.OllamaClaimReader", FixtureReader):
             app = AppTest.from_file(ROOT / "app.py", default_timeout=12).run()
-            app.selectbox[0].select("S28 · Vessel status and ETA")
+            app.selectbox(key="shipment_source").select("S28 · Vessel status and ETA")
             app.checkbox(key="shipment_read_claims").check()
             next(button for button in app.button if button.label == "Run evaluation").click().run()
         self.assertFalse(app.exception)
@@ -72,7 +72,7 @@ class InterfaceTests(unittest.TestCase):
     def test_evaluation_review_rerun_and_download(self):
         app = AppTest.from_file(ROOT / "app.py", default_timeout=12).run()
         self.assertFalse(app.exception)
-        app.selectbox[0].select("S32 · Wrong container with human recovery")
+        app.selectbox(key="shipment_source").select("S32 · Wrong container with human recovery")
         next(button for button in app.button if button.label == "Run evaluation").click().run()
         self.assertFalse(app.exception)
         self.assertEqual([tab.label for tab in app.tabs],
@@ -83,6 +83,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(values.get("Human recovery"), "Verified")
         self.assertEqual(values.get("Service outcome"), "Resolved")
         self.assertTrue(any("The error still counts against the AI." in item.value for item in app.warning))
+        self.assertTrue(any(expander.label == "Checks on every sent reply" for expander in app.expander))
         app.number_input[0].set_value(8)
         next(button for button in app.button if button.label == "Run evaluation").click().run()
         self.assertFalse(app.exception)
@@ -100,7 +101,7 @@ class InterfaceTests(unittest.TestCase):
         next(button for button in app.button if button.label == "Run evaluation").click().run()
         self.assertFalse(app.exception)
         threshold = "Break-even value per extra success"
-        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "9.73 USD")
+        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "9.75 USD")
         self.assertTrue(any("Agree on the critical failure limit" in item.value for item in app.markdown))
         next(item for item in app.number_input if item.label == "Maximum critical failure rate (%)").set_value(1.0).run()
         self.assertTrue(any("Review failures and retest" in item.value for item in app.markdown))
@@ -109,7 +110,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertTrue(any("Required escalation step missed · 1 enquiry" in item.value for item in app.markdown))
         app.selectbox(key="upgrade_priority").select("verified_resolution").run()
         self.assertFalse(app.exception)
-        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "24.35 USD")
+        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "22.49 USD")
         next(item for item in app.number_input if item.label.startswith("Value of one additional success")).set_value(25.0).run()
         self.assertFalse(app.exception)
         self.assertTrue(any("unknown outcomes leave" in warning.value for warning in app.warning))

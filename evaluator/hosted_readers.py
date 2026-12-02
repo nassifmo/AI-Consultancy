@@ -23,10 +23,14 @@ from decimal import Decimal, ROUND_CEILING
 import json
 import os
 from pathlib import Path
+import re
+from time import perf_counter
 
 import requests
 
-from .claim_reader import BoundedClaimReader, ReaderFailure, _unique_object
+from .claim_reader import BoundedClaimReader, PROMPT_VERSION, ReaderFailure, _unique_object
+from .exports import load_exports
+from .provider_usage import CACHE_WRITE_LONG, MILLION, normalize_usage, usage_cost
 
 
 DEFAULT_MODELS = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-5-5"}
@@ -41,19 +45,23 @@ ENDPOINTS = {
 ANTHROPIC_VERSION = "2023-06-01"
 TIMEOUT = (10, 60)  # connect, read seconds; no retries
 MAX_RESPONSE_BYTES = 512 * 1024
-MILLION = Decimal(1_000_000)
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+_NO_BILLING = normalize_usage("openai", {"input_tokens": 0, "output_tokens": 0})
+_UNREVIEWED = "Hosted reads require an unchanged, reviewed synthetic benchmark listed in the project manifest."
 
 # Dated estimates for the local spend stop only. Provider invoices are authoritative.
-# Sources (retrieved 2026-11-29, secondary trackers citing the official pricing pages; verify
-# against developers.openai.com/api/docs/pricing and platform.claude.com/docs/en/about-claude/pricing):
+# Sources: developers.openai.com/api/docs/models/gpt-6-luna and
+# platform.claude.com/docs/en/about-claude/pricing. Checked 2026-12-02.
 #   gpt-6-luna: $0.10 input, $0.01 cached input, $0.50 output per million tokens.
 #   claude-haiku-5-5: $0.10 input, $0.01 cache read, $0.50 output per million tokens for prompts
 #   up to 100K tokens; $0.50 / $0.05 / $2.50 above that.
 RATE_CARD = {
-    "as_of": "2026-11-29",
+    "as_of": "2026-12-02",
     "status": "estimate_for_local_spend_stop",
     "models": {
-        "gpt-6-luna": {"provider": "openai", "input": "0.10", "cached_input": "0.01", "output": "0.50"},
+        "gpt-6-luna": {"provider": "openai", "input": "0.10", "cached_input": "0.01", "output": "0.50",
+                       "long_prompt_tokens": 272_000, "long_input": "0.20", "long_cached_input": "0.02",
+                       "long_output": "0.75"},
         "claude-haiku-5-5": {"provider": "anthropic", "input": "0.10", "cached_input": "0.01", "output": "0.50",
                              "long_prompt_tokens": 100_000, "long_input": "0.50", "long_cached_input": "0.05",
                              "long_output": "2.50"},
@@ -95,8 +103,8 @@ class Rates:
 
     def tier(self, prompt_tokens: int) -> tuple[Decimal, Decimal, Decimal]:
         if self.long_prompt_tokens is not None and prompt_tokens > self.long_prompt_tokens:
-            return (self.long_input or self.input, self.long_cached_input or self.cached_input,
-                    self.long_output or self.output)
+            return tuple(standard if long is None else long for standard, long in zip(
+                (self.input, self.cached_input, self.output), (self.long_input, self.long_cached_input, self.long_output)))
         return self.input, self.cached_input, self.output
 
 
@@ -128,28 +136,19 @@ def hosted_input_refusal(exports_path) -> str | None:
     Only standalone synthetic benchmarks qualify. Company and unconfirmed inputs, intake
     approvals and mapped preparations stay local even if their metadata says synthetic.
     """
-    path = Path(exports_path)
     try:
-        root = path.resolve(strict=True)
-    except OSError:
-        return "The exports directory is unavailable."
-    if root.name.casefold() != "exports" or not root.is_dir():
-        return "Supply an exports directory."
-    if (root / "intake_approval.json").exists():
-        return "Approved intakes stay local. Hosted reads are limited to standalone synthetic benchmarks."
-    bundle = root.parent
-    if any((bundle / name).exists() for name in ("preparation.json", "profile.json", "raw")):
-        return "Mapped company preparations stay local. Hosted reads are limited to standalone synthetic benchmarks."
-    try:
-        metadata = json.loads((root / "export_metadata.json").read_text(encoding="utf-8-sig"))
+        data = load_exports(exports_path)
     except (OSError, ValueError):
-        return "Hosted reads need readable export metadata identifying a synthetic benchmark."
-    if not isinstance(metadata, dict) or metadata.get("dataset_origin") != "synthetic":
-        return "Hosted reads are limited to exports explicitly labelled synthetic."
-    if any(metadata.get(key) for key in ("preparation_id", "source_profile_id", "source_profile_version",
-                                         "declared_source_completeness", "quality_preparation")):
-        return "Mapped company preparations stay local. Hosted reads are limited to standalone synthetic benchmarks."
-    return None
+        return "Supply a readable exports directory from a reviewed synthetic benchmark."
+    return None if data.reviewed_synthetic_fixture else _UNREVIEWED
+
+
+def enforce_hosted_input(data, reader):
+    """Check the snapshot already loaded by a Python or UI evaluator entry point."""
+    if isinstance(reader, HostedClaimReader):
+        if not data.reviewed_synthetic_fixture:
+            raise ValueError(_UNREVIEWED)
+        reader._bind_reviewed_snapshot(data)
 
 
 # ---------------------------------------------------------------- wire formats
@@ -202,34 +201,31 @@ def anthropic_request(model: str, prompt: str, message: str, schema: dict, max_t
     }
 
 
-def _count(value) -> int | None:
-    return value if type(value) is int and value >= 0 else None
-
-
 def parse_openai(payload: dict) -> tuple[str, dict]:
     """Return (json text, usage) or raise a classified ReaderFailure."""
-    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-    accounted = {
-        "input_tokens": _count(usage.get("input_tokens")),
-        "output_tokens": _count(usage.get("output_tokens")),
-        "cached_input_tokens": _count((usage.get("input_tokens_details") or {}).get("cached_tokens")),
-        "reasoning_tokens": _count((usage.get("output_tokens_details") or {}).get("reasoning_tokens")),
-    }
+    accounted = normalize_usage("openai", payload.get("usage"))
     status = payload.get("status")
     if status == "incomplete":
-        reason = (payload.get("incomplete_details") or {}).get("reason")
+        details = payload.get("incomplete_details")
+        reason = details.get("reason") if isinstance(details, dict) else None
         raise _usage_failure(accounted, "truncation" if reason == "max_output_tokens" else "refusal"
                              if reason == "content_filter" else "malformed_schema", "needs_review")
-    if status != "completed":
+    output = payload.get("output")
+    if status != "completed" or not isinstance(output, list):
         raise _usage_failure(accounted, "malformed_schema", "needs_review")
     texts, refused = [], False
-    for item in payload.get("output") or ():
-        if not isinstance(item, dict) or item.get("type") != "message":
+    for item in output:
+        if not isinstance(item, dict):
+            raise _usage_failure(accounted, "malformed_schema", "needs_review")
+        if item.get("type") != "message":
             continue  # reasoning summaries and other items carry no answer text
-        for part in item.get("content") or ():
-            if isinstance(part, dict) and part.get("type") == "refusal":
+        content = item.get("content")
+        if not isinstance(content, list) or any(not isinstance(part, dict) for part in content):
+            raise _usage_failure(accounted, "malformed_schema", "needs_review")
+        for part in content:
+            if part.get("type") == "refusal":
                 refused = True
-            elif isinstance(part, dict) and part.get("type") == "output_text" and isinstance(part.get("text"), str):
+            elif part.get("type") == "output_text" and isinstance(part.get("text"), str):
                 texts.append(part["text"])
     if refused:
         raise _usage_failure(accounted, "refusal", "needs_review")
@@ -239,22 +235,17 @@ def parse_openai(payload: dict) -> tuple[str, dict]:
 
 
 def parse_anthropic(payload: dict) -> tuple[str, dict]:
-    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-    accounted = {
-        "input_tokens": _count(usage.get("input_tokens")),
-        "output_tokens": _count(usage.get("output_tokens")),
-        "cached_input_tokens": _count(usage.get("cache_read_input_tokens")),
-        "cache_creation_input_tokens": _count(usage.get("cache_creation_input_tokens")),
-    }
+    accounted = normalize_usage("anthropic", payload.get("usage"))
     stop = payload.get("stop_reason")
     if stop == "max_tokens":
         raise _usage_failure(accounted, "truncation", "needs_review")
     if stop == "refusal":
         raise _usage_failure(accounted, "refusal", "needs_review")
-    if stop not in {"end_turn", "stop_sequence"} or payload.get("role") not in (None, "assistant"):
+    if stop not in ("end_turn", "stop_sequence") or payload.get("role") not in (None, "assistant"):
         raise _usage_failure(accounted, "malformed_schema", "needs_review")
-    blocks = [block for block in payload.get("content") or () if isinstance(block, dict)]
-    if any(block.get("type") == "tool_use" for block in blocks):
+    blocks = payload.get("content")
+    if not isinstance(blocks, list) or any(not isinstance(block, dict) or block.get("type") == "tool_use"
+                                           for block in blocks):
         raise _usage_failure(accounted, "malformed_schema", "needs_review")
     texts = [block["text"] for block in blocks if block.get("type") == "text" and isinstance(block.get("text"), str)]
     if len(texts) != 1:
@@ -281,27 +272,24 @@ class HostedClaimReader(BoundedClaimReader):
     def __init__(self, provider: str, model: str, *, api_key: str, max_reads: int = DEFAULT_MAX_READS,
                  max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS, max_usd=DEFAULT_MAX_USD,
                  rate_card: dict | None = None, session=None):
-        if provider not in ENDPOINTS:
-            raise ValueError("Choose openai or anthropic.")
-        if not isinstance(model, str) or not model.strip() or len(model) > 128:
-            raise ValueError("Supply a hosted model identifier.")
+        settings = _reader_settings(provider, model, max_reads, max_output_tokens, max_usd, rate_card)
         if not isinstance(api_key, str) or not api_key.strip():
             raise ValueError(f"Set {KEY_VARIABLES[provider]} before billable hosted reads.")
-        if type(max_output_tokens) is not int or not 16 <= max_output_tokens <= 8000:
-            raise ValueError("max_output_tokens must be an integer between 16 and 8000.")
-        limit = Decimal(str(max_usd))
-        if not limit.is_finite() or not Decimal(0) < limit <= Decimal(100):
-            raise ValueError("The estimated spend stop must be above 0 and at most 100 USD.")
-        super().__init__(model, max_reads=max_reads)
+        super().__init__(settings["model"], max_reads=settings["max_reads"])
         self.provider = provider
-        self.rates = rates_for(model, provider, rate_card)
-        self.max_output_tokens = max_output_tokens
-        self.max_usd = limit
+        self.rates = settings["rates"]
+        self.max_output_tokens = settings["max_output_tokens"]
+        self.max_usd = settings["max_usd"]
         self.spent = Decimal(0)  # settled from metered usage; worst case when usage is missing
-        self.usage = {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0,
-                      "reasoning_tokens": 0, "cache_creation_input_tokens": 0}
+        self.usage = {key: 0 for key in _NO_BILLING if key != "cache_write_ttl_assumed"}
+        self._usage_fields_seen = set()
         self.metered_requests = 0
         self.unmetered_requests = 0
+        self.assumed_cache_ttl_requests = 0
+        self.provider_reported_models = set()
+        self.reviewed_synthetic_fixture = None
+        self._reviewed_questions = frozenset()
+        self._reviewed_replies = frozenset()
         self.latency_seconds = 0.0
         self.http_statuses: dict[str, int] = {}
         self._api_key = api_key
@@ -313,6 +301,21 @@ class HostedClaimReader(BoundedClaimReader):
     def __repr__(self):
         return f"HostedClaimReader(provider={self.provider!r}, model={self.model!r})"
 
+    def _bind_reviewed_snapshot(self, data):
+        questions = frozenset(row["customer_message"] for row in data.tables["enquiries"]
+                              if isinstance(row.get("customer_message"), str))
+        replies = frozenset(row["message_text"] for row in data.tables["responses"]
+                            if isinstance(row.get("message_text"), str))
+        if (self.reviewed_synthetic_fixture, self._reviewed_questions, self._reviewed_replies) != (
+            data.reviewed_synthetic_fixture, questions, replies,
+        ):
+            self._cache.clear()
+        self.reviewed_synthetic_fixture = data.reviewed_synthetic_fixture
+        self._reviewed_questions, self._reviewed_replies = questions, replies
+
+    def _within_reviewed_snapshot(self, texts):
+        return texts[-1] in self._reviewed_replies and (len(texts) == 1 or texts[0] in self._reviewed_questions)
+
     # Accounting --------------------------------------------------------------
 
     def _prompt_tokens(self, texts) -> int:
@@ -321,11 +324,11 @@ class HostedClaimReader(BoundedClaimReader):
         return -(-size // 2)
 
     def _worst_case(self, texts) -> Decimal:
-        tokens = self._prompt_tokens(texts)
-        input_rate, _, output_rate = self.rates.tier(tokens)
-        return (tokens * input_rate + self.max_output_tokens * output_rate) / MILLION
+        return _worst_case(self.rates, self._prompt_tokens(texts), self.max_output_tokens)
 
     def _before_call(self, texts) -> None:
+        if not self._within_reviewed_snapshot(texts):
+            raise ReaderFailure("unreviewed_input", "unavailable")
         if self._disabled:
             raise ReaderFailure(self._disabled, "unavailable")
         reservation = self._worst_case(texts)
@@ -335,26 +338,32 @@ class HostedClaimReader(BoundedClaimReader):
 
     def _settle(self, usage: dict | None) -> None:
         reservation, self._reservation = self._reservation, Decimal(0)
-        if not usage or usage.get("input_tokens") is None or usage.get("output_tokens") is None:
+        if usage is None:
             self.unmetered_requests += 1
             self.spent += reservation  # unknown usage keeps its worst-case reservation
             self.failures["usage_unaccounted"] += 1
             return
         self.metered_requests += 1
+        self.assumed_cache_ttl_requests += bool(usage.get("cache_write_ttl_assumed"))
         for key in self.usage:
             if usage.get(key) is not None:
                 self.usage[key] += usage[key]
-        cached = usage.get("cached_input_tokens") or 0
-        uncached = max(usage["input_tokens"] - cached, 0)
-        input_rate, cached_rate, output_rate = self.rates.tier(usage["input_tokens"])
-        self.spent += (uncached * input_rate + cached * cached_rate + usage["output_tokens"] * output_rate) / MILLION
+                self._usage_fields_seen.add(key)
+        self.spent += usage_cost(usage, *self.rates.tier(usage["input_tokens"]))
 
     # Transport ---------------------------------------------------------------
 
     def _structured_chat(self, message, prompt, schema, *, num_predict):
         builder = openai_request if self.provider == "openai" else anthropic_request
         body = builder(self.model, prompt, message, schema, self.max_output_tokens)
-        payload = self._post(body)
+        started = perf_counter()
+        try:
+            payload = self._post(body)
+        finally:
+            self.latency_seconds += perf_counter() - started
+        resolved = payload.get("model")
+        if isinstance(resolved, str) and MODEL_ID.fullmatch(resolved):
+            self.provider_reported_models.add(resolved)
         parser = parse_openai if self.provider == "openai" else parse_anthropic
         try:
             content, usage = parser(payload)
@@ -392,18 +401,18 @@ class HostedClaimReader(BoundedClaimReader):
             self._settle(None)
             raise ReaderFailure("transport_error", "unavailable") from error
         if status == 429:
-            self._settle({"input_tokens": 0, "output_tokens": 0})
+            self._settle(_NO_BILLING)
             raise ReaderFailure("rate_limited", "unavailable")
         if status in {401, 403}:
-            self._settle({"input_tokens": 0, "output_tokens": 0})
+            self._settle(_NO_BILLING)
             self._disabled = "missing_key"
             raise ReaderFailure("missing_key", "unavailable")
         if status == 404 or (status == 400 and _model_error(data)):
-            self._settle({"input_tokens": 0, "output_tokens": 0})
+            self._settle(_NO_BILLING)
             self._disabled = "model_unavailable"
             raise ReaderFailure("model_unavailable", "unavailable")
         if not 200 <= status < 300:
-            self._settle(None if status >= 500 else {"input_tokens": 0, "output_tokens": 0})
+            self._settle(None if status >= 500 else _NO_BILLING)
             raise ReaderFailure("transport_error", "unavailable")
         try:
             payload = json.loads(data, object_pairs_hook=_unique_object)
@@ -423,9 +432,15 @@ class HostedClaimReader(BoundedClaimReader):
             "estimated_spend_usd": float(self.spent.quantize(Decimal("0.000001"), rounding=ROUND_CEILING)),
             "estimated_spend_stop_usd": float(self.max_usd),
             "rate_card_as_of": self.rates.as_of,
-            "usage": dict(self.usage),
+            "usage": {key: total if key in self._usage_fields_seen else None for key, total in self.usage.items()},
+            "usage_complete": self.metered_requests > 0 and self.unmetered_requests == 0,
             "metered_requests": self.metered_requests,
             "unmetered_requests": self.unmetered_requests,
+            "assumed_cache_ttl_requests": self.assumed_cache_ttl_requests,
+            "requested_model": self.model,
+            "provider_reported_models": sorted(self.provider_reported_models),
+            "reviewed_synthetic_fixture": self.reviewed_synthetic_fixture,
+            "network_elapsed_seconds": round(self.latency_seconds, 4),
             "http_statuses": dict(sorted(self.http_statuses.items())),
         })
         return record
@@ -440,6 +455,30 @@ def _model_error(data: bytes) -> bool:
     if not isinstance(error, dict):
         return False
     return "model" in " ".join(str(error.get(key, "")) for key in ("type", "code", "param")).lower()
+
+
+def _reader_settings(provider, model, max_reads, max_output_tokens, max_usd, rate_card):
+    if provider not in ENDPOINTS:
+        raise ValueError("Choose openai or anthropic.")
+    model = model or DEFAULT_MODELS[provider]
+    max_reads = DEFAULT_MAX_READS if max_reads is None else max_reads
+    max_output_tokens = DEFAULT_MAX_OUTPUT_TOKENS if max_output_tokens is None else max_output_tokens
+    limit = DEFAULT_MAX_USD if max_usd is None else Decimal(str(max_usd))
+    if not isinstance(model, str) or not MODEL_ID.fullmatch(model):
+        raise ValueError("Supply a hosted model identifier.")
+    if type(max_reads) is not int or not 1 <= max_reads <= 500:
+        raise ValueError("max_reads must be an integer between 1 and 500.")
+    if type(max_output_tokens) is not int or not 16 <= max_output_tokens <= 8000:
+        raise ValueError("max_output_tokens must be an integer between 16 and 8000.")
+    if not limit.is_finite() or not Decimal(0) < limit <= Decimal(100):
+        raise ValueError("The estimated spend stop must be above 0 and at most 100 USD.")
+    return {"model": model, "max_reads": max_reads, "max_output_tokens": max_output_tokens,
+            "max_usd": limit, "rates": rates_for(model, provider, rate_card)}
+
+
+def _worst_case(rates, tokens, max_output_tokens):
+    input_rate, _, output_rate = rates.tier(tokens)
+    return (tokens * input_rate * CACHE_WRITE_LONG + max_output_tokens * output_rate) / MILLION
 
 
 def hosted_reader(provider: str, *, model: str | None = None, allow_billable: bool = False,
@@ -465,20 +504,31 @@ def hosted_reader(provider: str, *, model: str | None = None, allow_billable: bo
 
 def hosted_reader_for_exports(exports_path, provider: str, **settings) -> HostedClaimReader:
     """Refuse ineligible exports first, then validate settings. Never contacts the provider."""
-    refusal = hosted_input_refusal(exports_path)
-    if refusal:
-        raise ValueError(refusal)
-    return hosted_reader(provider, **settings)
+    data = load_exports(exports_path)
+    if not data.reviewed_synthetic_fixture:
+        raise ValueError(_UNREVIEWED)
+    reader = hosted_reader(provider, **settings)
+    enforce_hosted_input(data, reader)
+    return reader
 
 
-def preflight(exports_path, provider: str, **settings) -> dict:
-    """Describe a planned hosted run without credentials in the output and without network use."""
-    reader = hosted_reader_for_exports(exports_path, provider, **settings)
-    worst = reader._worst_case(("x" * 6000,))
+def preflight(exports_path, provider: str, *, model=None, max_reads=None, max_output_tokens=None,
+              max_usd=None, rate_card=None, environ=None, allow_billable=False, session=None) -> dict:
+    """Describe a planned hosted run without creating a client or requiring a key."""
+    data = load_exports(exports_path)
+    if not data.reviewed_synthetic_fixture:
+        raise ValueError(_UNREVIEWED)
+    settings = _reader_settings(provider, model, max_reads, max_output_tokens, max_usd, rate_card)
+    rates = settings["rates"]
+    worst = _worst_case(rates, 12_000, settings["max_output_tokens"])
+    env = os.environ if environ is None else environ
     return {
-        "provider": reader.provider, "model": reader.model, "endpoint": ENDPOINTS[reader.provider],
-        "max_reads": reader.max_reads, "max_output_tokens": reader.max_output_tokens,
-        "estimated_spend_stop_usd": float(reader.max_usd), "rate_card_as_of": reader.rates.as_of,
+        "provider": provider, "model": settings["model"], "endpoint": ENDPOINTS[provider],
+        "max_reads": settings["max_reads"], "max_output_tokens": settings["max_output_tokens"],
+        "estimated_spend_stop_usd": float(settings["max_usd"]), "rate_card_as_of": rates.as_of,
         "worst_case_usd_per_read": float(worst.quantize(Decimal("0.000001"), rounding=ROUND_CEILING)),
-        "prompt_version": reader.run_record()["prompt_version"], "network_used": False,
+        "prompt_version": PROMPT_VERSION, "network_used": False,
+        "reviewed_synthetic_fixture": data.reviewed_synthetic_fixture,
+        "credentials_present": bool(env.get(KEY_VARIABLES[provider], "").strip()),
+        "billable_opt_in": bool(allow_billable),
     }

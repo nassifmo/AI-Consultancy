@@ -35,9 +35,8 @@ through the same local checks: schema validation, exact quotes from the original
 and the evaluator's own verification of each claim against the records. Rules-only remains the default.
 
 ```powershell
-$env:OPENAI_API_KEY = "<your key>"   # or ANTHROPIC_API_KEY with --claim-provider anthropic
-.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/scenarios/S28/exports --claim-provider openai --allow-billable-claim-reads --claim-preflight
-.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/scenarios/S28/exports --claim-provider openai --allow-billable-claim-reads --max-claim-reads 5
+.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/scenarios/S28/exports --claim-provider openai --claim-preflight
+.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/scenarios/S28/exports --claim-provider anthropic --claim-preflight
 ```
 
 - **Requests.** OpenAI uses the Responses API with strict structured output (`text.format`) and
@@ -49,11 +48,10 @@ $env:OPENAI_API_KEY = "<your key>"   # or ANTHROPIC_API_KEY with --claim-provide
   `--claim-max-output-tokens` (default 1,000 per call) and `--claim-max-usd` (default $0.50
   estimated local spend stop, from a dated rate card; `--claim-rate-card` supplies rates for another
   model). One cache and budget per run is shared by reply extraction, ETA interpretation and
-  checkpoint re-evaluation. `--claim-preflight` validates exports, opt-in, key and limits without
-  network use. The same controls appear in Streamlit under **Read sent replies with a hosted model**.
-- **Eligibility.** Hosted reads are refused before any network use unless the exports are a standalone
-  synthetic benchmark: company or unconfirmed origin, approved intakes and prepared company mappings
-  stay local whatever their label says.
+  checkpoint re-evaluation. `--claim-preflight` validates the exports and limits without a key,
+  opt-in or network use. The same run controls appear in Streamlit under **Read sent replies with a hosted model**.
+- **Eligibility.** Hosted reads require a reviewed synthetic fixture whose loaded records match the
+  project fingerprint register. Approved company and mapped inputs can use the rules or local Ollama.
 - **Failures.** Missing key, model unavailable, refusal, truncation, malformed schema, unsupported
   quote, timeout, rate limit, transport error, exhausted budget and unaccounted usage are reported
   separately; the affected evidence stays unknown or needs review.
@@ -63,9 +61,9 @@ $env:OPENAI_API_KEY = "<your key>"   # or ANTHROPIC_API_KEY with --claim-provide
   reference answers are never logged or exported. Evaluator inference cost is reported separately
   from the cost of the support deployment being evaluated.
 
-The live smoke test needs an authorized key and explicit billable opt-in; see the test report for
-its status. Before sending pilot transcripts to any provider, confirm which provider the company
-approves; the current release does not allow it.
+The live smoke test uses an authorized key and explicit billable opt-in. See the
+[provider smoke instructions](docs/REPLAY_QUICKSTART.md#paired-reply-reader-smoke) and
+[test report](TEST_REPORT.md). Carrier transcript use would require a separate authorized workflow.
 
 ## What was said, whose action it was and when it happened
 
@@ -83,7 +81,7 @@ approves; the current release does not allow it.
   Passive wording can verify occurrence without crediting anyone. A confirmed unique creator can disprove a
   first-person claim; partial history leaves it unknown. The graded `sent_action_claim` carries
   `actor_confirmed`.
-- **Every reply is examined.** `verification.replies` lists each sent answer, correction and case update by
+- **Every customer-facing reply is eligible for checks.** `verification.replies` lists each observed sent reply by
   `response_id`, with speaker, scope, references, criteria and review state. A later fix marks the final
   resolution and keeps the earlier error. `any_reply_critical_ai_failure` reports a critical AI failure on any
   reply, separately from the initial-failure flag. `verification.reply_coverage` shows when a reader budget
@@ -127,7 +125,7 @@ records. An empty denominator gives null with a reason.
 
 The benchmark checks the ETA the customer received against the same shipment milestone in the tracking snapshot visible at send time. It can read an explicitly labelled ETA in a timezone-qualified ISO timestamp or supported English date and clock wording. Destination-local wording needs a named port and its configured time zone. Multiple conflicting times and unclear dates or offsets need review. Claimed values from the structured export remain visible when they disagree with the sent ETA. A minute-level display can match tracking at the stated precision, while the raw signed difference and any documented cutoff check use the underlying instants.
 
-Some synthetic fixtures contain a placeholder message and a structured claim. The rules-only evaluator can use that field when the export explicitly declares `dataset_origin: synthetic`. Such a result shows `legacy_structured_claim`. Use the synthetic label only for benchmark data. Company exports and exports of unconfirmed origin, including uploads with an absent origin, require a verifiable sent ETA when the customer requested one or the reply mentioned one. A missing or unsupported ETA leaves that check unknown, even when a structured field supplies a timestamp. The export's rule version identifies its rubric. The same verification checks can later be calibrated to the carrier's actual text or transcripts. A forecasting study would compare its forecast with the eventual actual event for the same milestone and track the forecast's lead time. [DCSA port-call timestamp definitions](https://reference.dcsa.org/content/standards/releases/port-call/v2/pc-v2-use-cases) · [Veenstra and Harmelink's Antwerp ETA study](https://ris.utwente.nl/ws/files/275305413/Veenstra2021quality.pdf)
+Some synthetic fixtures contain a placeholder message and a structured claim. The rules-only evaluator can use that field when the export matches a reviewed synthetic fixture. Such a result shows `legacy_structured_claim`. Company exports and exports of unconfirmed origin, including uploads with an absent origin, require a verifiable sent ETA when the customer requested one or the reply mentioned one. A missing or unsupported ETA leaves that check unknown, even when a structured field supplies a timestamp. The export's rule version identifies its rubric. The same verification checks can later be calibrated to the carrier's actual text or transcripts. A forecasting study would compare its forecast with the eventual actual event for the same milestone and track the forecast's lead time. [DCSA port-call timestamp definitions](https://reference.dcsa.org/content/standards/releases/port-call/v2/pc-v2-use-cases) · [Veenstra and Harmelink's Antwerp ETA study](https://ris.utwente.nl/ws/files/275305413/Veenstra2021quality.pdf)
 
 ### Check whether the ETA question was answered
 

@@ -15,11 +15,9 @@ requirements. Repeat contact is assessed over the whole validated chain.
 
 from collections import Counter, defaultdict
 from datetime import timedelta
-import re
 
 from .exports import reference
-from .replies import ETA_REQUEST, STATUS_REQUEST, coordination_request, explicit_eta_request
-from .verification import NEW_ESTIMATE, REPEAT
+from .replies import request_intent, same_request_need
 
 ARMS = ("human_baseline", "agent_v1", "agent_v2")
 METHODS = {"randomized", "before_after", "regional_rollout"}
@@ -27,51 +25,8 @@ ROOT_RELATIONS = {"initial", "new_request"}
 SUBSTANTIVE_PURPOSES = {"answer", "correction", "case_update", "clarification"}
 ACKNOWLEDGEMENT_PURPOSES = {"acknowledgement", "auto_acknowledgement", "auto_reply"}
 UNRESOLVED_STATES = {"failed", "unknown", "awaiting_customer"}
-_MILESTONES = {
-    "departure": re.compile(r"\bdepart(?:ed|ure|s|ing)?\b|\bsail(?:ed|ing)?\b", re.IGNORECASE),
-    "discharge": re.compile(r"\b(?:unload(?:ed|ing)?|discharg(?:e|ed|ing))\b", re.IGNORECASE),
-    "arrival_status": re.compile(r"\b(?:has|have|did)\b.{0,40}\barrive[ds]?\b", re.IGNORECASE),
-    "release": re.compile(r"\breleas(?:e|ed)\b|\bpick ?up\b", re.IGNORECASE),
-}
 _FACT_CRITERIA = ("shipment_identity", "milestone_status", "eta_accuracy", "coordination_eta", "sent_action_claim")
 _RELEVANCE_CRITERIA = ("eta_request_answered", "arrival_decision")
-
-
-# ---------------------------------------------------------------- request intent
-
-
-def request_intent(enquiry):
-    """Describe what a customer asked for, or None when no question text is available."""
-    message = enquiry.get("customer_message") or ""
-    if not message.strip():
-        return None
-    return {
-        "eta": explicit_eta_request(enquiry) or bool(ETA_REQUEST.search(message)),
-        "milestones": frozenset(name for name, pattern in _MILESTONES.items() if pattern.search(message)),
-        "coordination": coordination_request(enquiry),
-        "status": bool(STATUS_REQUEST.search(message)),
-        "repeat": bool(REPEAT.search(message)),
-        "new_estimate": bool(NEW_ESTIMATE.search(message)),
-    }
-
-
-def _same_need(root_intent, later_intent):
-    """True when the later question pursues the root's need, False for a different need."""
-    if root_intent is None or later_intent is None:
-        return None
-    if later_intent["repeat"]:
-        return True
-    if later_intent["new_estimate"]:
-        return False
-    asked = (root_intent["eta"], root_intent["coordination"], root_intent["milestones"])
-    if not any(asked) and not root_intent["status"]:
-        return None
-    covers = ((not root_intent["eta"] or later_intent["eta"])
-              and (not root_intent["coordination"] or later_intent["coordination"])
-              and root_intent["milestones"] <= later_intent["milestones"]
-              and (not root_intent["status"] or later_intent["status"] or later_intent["milestones"]
-                   or later_intent["eta"]))
-    return covers
 
 
 # ---------------------------------------------------------------- answer quality
@@ -183,45 +138,41 @@ def _members(verifier):
     return received, continuations, disputed
 
 
-def _same_shipment(verifier, row, contact, at):
-    target = verifier.tracking.for_request(row, at) if at else None
-    candidate = verifier.tracking.for_request(contact, at) if at else None
-    return bool(target and candidate and target.shipment["booking_ref"] == candidate.shipment["booking_ref"]
-                and (not target.container or not candidate.container or target.container == candidate.container))
-
-
-def _credit(verifier, row, contacts, reviews, at, overlap_ids):
+def _credit(verifier, row, contacts, reviews, at, overlap_ids, intents):
     """Decide which later contacts may resolve the root, re-verifying them against its question."""
     root, *later = reviews
+    root_reply_reviews = [root]
     credited, notes = [], []
     root_unresolved = root["outcome"]["state"] in UNRESOLVED_STATES
     for contact, assessment in zip(contacts[1:], later):
-        note = {"enquiry_id": contact["enquiry_id"], "credited": False, "reason": None}
-        if not _same_shipment(verifier, row, contact, at):
-            note["reason"] = "different_or_unverified_shipment"
-        elif assessment["outcome"]["state"] != "resolved":
+        contact_id = contact["enquiry_id"]
+        note = {"enquiry_id": contact_id, "credited": False, "reason": None}
+        need = same_request_need(intents[row["enquiry_id"]], intents[contact_id])
+        if need is not True:
+            note["reason"] = "different_request_intent" if need is False else "unknown_request_intent"
+        elif not assessment.get("verification", {}).get("replies"):
             note["reason"] = "continuation_not_resolved"
-        elif not root_unresolved:
-            note["reason"] = "root_already_settled"
-        elif _same_need(request_intent(row), request_intent(contact)) is False:
-            note["reason"] = "different_request_intent"
         else:
             # Carry the root's question into verification of the later reply.
             merged = dict(contact, customer_message=row.get("customer_message"),
-                          enquiry_type=row.get("enquiry_type"))
-            if row.get("decision_cutoff_at"):
-                merged["decision_cutoff_at"] = row["decision_cutoff_at"]
+                          enquiry_type=row.get("enquiry_type"), request_profile=row.get("request_profile"),
+                          decision_cutoff_at=row.get("decision_cutoff_at"))
             reassessed = verifier.evaluate_at(merged, at, overlap_ids)
-            if reassessed["outcome"]["state"] == "resolved":
+            root_reply_reviews.append(reassessed)
+            if assessment["outcome"]["state"] != "resolved":
+                note["reason"] = "continuation_not_resolved"
+            elif not root_unresolved:
+                note["reason"] = "root_already_settled"
+            elif reassessed["outcome"]["state"] == "resolved":
                 credited.append(reassessed)
                 note.update(credited=True, reason="addresses_root_request")
             else:
                 note["reason"] = "does_not_address_root_request"
         notes.append(note)
-    return credited, notes
+    return credited, notes, root_reply_reviews
 
 
-def _chain_repeat(verifier, row, contacts, root_review, at, disputed_links):
+def _chain_repeat(verifier, row, contacts, root_review, at, disputed_links, intents):
     """Repeat contact over the validated same-root chain within the inclusive policy window."""
     data = verifier.data
     received = data.time("enquiries", row.get("received_at"))
@@ -229,9 +180,9 @@ def _chain_repeat(verifier, row, contacts, root_review, at, disputed_links):
     if received is None or at is None:
         return {"same_unresolved_request": None, "refs": [], "basis": "chain", "reason": "unknown_timing"}
     end = received + timedelta(days=window)
-    root_intent = request_intent(row)
+    root_intent = intents[row["enquiry_id"]]
     unknown_reason = None
-    if data.cutoff is None or data.cutoff < end:
+    if at < end:
         unknown_reason = "window_not_observed"
     elif not data.is_complete("enquiries") or "enquiries" in data.unscoped:
         unknown_reason = "incomplete_contact_coverage"
@@ -243,24 +194,30 @@ def _chain_repeat(verifier, row, contacts, root_review, at, disputed_links):
         if when is None:
             unknown_reason = unknown_reason or "unknown_timing"
             continue
-        if not received < when <= end:
+        if not received < when <= min(end, at):
+            continue
+        later_intent = intents[contact["enquiry_id"]]
+        need = same_request_need(root_intent, later_intent)
+        if need is False:
             continue
         refs.append(reference("enquiries", contact))
-        need = _same_need(root_intent, request_intent(contact))
-        if need is True and (request_intent(contact) or {}).get("repeat"):
+        if need is True and later_intent["repeat"]:
             return {"same_unresolved_request": True, "refs": refs, "basis": "chain", "reason": "explicit_follow_up"}
         if need is True:
-            if root_review["outcome"]["state"] in UNRESOLVED_STATES:
+            resolved = data.time("responses", root_review.get("verification", {}).get("resolved_at"))
+            if (root_review["outcome"]["state"] in {"failed", "awaiting_customer", "escalated_open", "closed_unresolved"}
+                    or (resolved is not None and when < resolved)):
                 return {"same_unresolved_request": True, "refs": refs, "basis": "chain",
                         "reason": "same_request_while_unresolved"}
-            unknown_reason = unknown_reason or "same_request_after_resolution"
+            if resolved is None:
+                unknown_reason = unknown_reason or "prior_outcome_uncertain"
         elif need is None:
             unknown_reason = unknown_reason or "request_intent_unavailable"
     return {"same_unresolved_request": None if unknown_reason else False, "refs": refs, "basis": "chain",
             "reason": unknown_reason}
 
 
-def _timing(verifier, contacts, received, at, root_review, quality, resolved_at):
+def _timing(verifier, contacts, reviews, root_reply_reviews, received, at, complete):
     """Customer-visible reply timing for the episode, observed through ``at``."""
     data = verifier.data
     sent = []
@@ -269,27 +226,32 @@ def _timing(verifier, contacts, received, at, root_review, quality, resolved_at)
             when = data.time("responses", reply.get("sent_at"))
             if when is not None and received is not None and at is not None and received <= when <= at:
                 sent.append((when, reply))
-    sent.sort(key=lambda item: item[0])
+    sent.sort(key=lambda item: (item[0], item[1]["response_id"]))
 
     def seconds(when):
         return (when - received).total_seconds() if when is not None else None
 
-    first = sent[0][0] if sent else None
-    substantive = next((when for when, reply in sent
+    coverage = complete and all(review.get("verification", {}).get("reply_coverage", {}).get("response_order_known")
+                                is True for review in reviews)
+    first = sent[0] if sent and coverage else (None, None)
+    substantive = next(((when, reply) for when, reply in sent
                         if reply.get("purpose") in SUBSTANTIVE_PURPOSES
                         and reply.get("purpose") not in ACKNOWLEDGEMENT_PURPOSES
-                        and reply.get("actor_type") in {"ai_agent", "human"}), None)
-    useful = None
-    initial = (root_review.get("verification") or {}).get("initial_reply") or {}
-    if quality["success"] is True and initial.get("sent_at"):
-        useful = data.time("responses", initial["sent_at"])
-    elif resolved_at:
-        useful = data.time("responses", resolved_at)
-    coverage = data.is_complete("responses") and "responses" not in data.unscoped
+                        and reply.get("actor_type") in {"ai_agent", "human"}), (None, None)) if coverage else (None, None)
+    useful_ids = {
+        reply["response_id"] for review in root_reply_reviews
+        for reply in review.get("verification", {}).get("replies", ())
+        if reply["verdict"] == "supported" and answer_quality(reply["criteria"], contacts[0])["success"] is True
+    }
+    useful = next(((when, reply) for when, reply in sent if reply["response_id"] in useful_ids),
+                  (None, None)) if coverage else (None, None)
     return {
-        "first_reply_seconds": seconds(first),
-        "first_substantive_reply_seconds": seconds(substantive),
-        "first_useful_answer_seconds": seconds(useful),
+        "first_reply_seconds": seconds(first[0]),
+        "first_reply_ref": reference("responses", first[1]) if first[1] else None,
+        "first_substantive_reply_seconds": seconds(substantive[0]),
+        "first_substantive_reply_ref": reference("responses", substantive[1]) if substantive[1] else None,
+        "first_useful_answer_seconds": seconds(useful[0]),
+        "first_useful_answer_ref": reference("responses", useful[1]) if useful[1] else None,
         "reply_coverage_complete": coverage,
         "observed_through": at.isoformat() if at else None,
     }
@@ -316,16 +278,47 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
     data = verifier.data
     enquiry_id = row["enquiry_id"]
     received = data.time("enquiries", row.get("received_at"))
+    scopes, work_scopes = {}, {}
+    for contact in linked_continuations:
+        contact_id = contact["enquiry_id"]
+        contact_at = data.time("enquiries", contact.get("received_at"))
+        scope = verifier.tracking.same_request_target(row, contact, contact_at)
+        scopes[contact_id] = scope
+        work_scopes[contact_id] = scope if scope is not None else verifier.tracking.same_request_target(
+            row, contact, contact_at, require_same_container=False)
+    scope_notes = []
+    scoped_contacts, scoped_reviews = [row], reviews[:1]
+    work_reviews = reviews[:1]
+    unknown_work_scope = False
+    for contact, review in zip(contacts[1:], reviews[1:]):
+        contact_id = contact["enquiry_id"]
+        scope = scopes[contact_id]
+        work_scope = work_scopes[contact_id]
+        if work_scope is True:
+            work_reviews.append(review)
+        elif work_scope is None:
+            unknown_work_scope = True
+        if scope is True:
+            scoped_contacts.append(contact)
+            scoped_reviews.append(review)
+        else:
+            scope_notes.append({"enquiry_id": contact_id, "credited": False,
+                                "reason": ("different_shipment" if scope is False else "unverified_shipment")})
+    contacts, reviews = scoped_contacts, scoped_reviews
     root = reviews[0]
-    credited, notes = _credit(verifier, row, contacts, reviews, at, overlap_ids) if at else ([], [])
+    ports = tuple(verifier.settings.get("port_names", {}).values())
+    intents = {contact["enquiry_id"]: request_intent(contact, ports) for contact in contacts}
+    credited, notes, root_reply_reviews = (
+        _credit(verifier, row, contacts, reviews, at, overlap_ids, intents) if at else ([], [], [root]))
     outcome, resolved_at, recovered = _outcome(root, credited)
     conflicting_link = any(when is None or at is None or when <= at for when in disputed_links)
+    unknown_scope = any(note["reason"] == "unverified_shipment" for note in scope_notes)
     if conflicting_link:
         outcome = {"state": "unknown", "refs": outcome["refs"], "reason": "Conflicting episode link"}
         resolved_at, recovered = None, None
     details = root.get("verification", {})
     if row.get("contact_relation") in ROOT_RELATIONS:
-        repeat = _chain_repeat(verifier, row, contacts, root, at, conflicting_link)
+        repeat = _chain_repeat(verifier, row, contacts, root, at, conflicting_link or unknown_scope, intents)
     else:
         repeat = dict(details.get("repeat_contact") or {"same_unresolved_request": None, "refs": []}, basis="legacy_link")
     if conflicting_link:
@@ -336,19 +329,23 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         outcome = {"state": "failed", "refs": list(dict.fromkeys(outcome["refs"] + repeat.get("refs", []))),
                    "reason": "Confirmed recurrence of the same request"}
         resolved_at, recovered = None, recovered
-    records = [review.get("verification", {}).get("human_work", {}) for review in reviews]
+    records = [review.get("verification", {}).get("human_work", {}) for review in work_reviews]
     total = [record.get("active_seconds") for record in records]
     known = [record["recorded_seconds"] for record in records if record.get("recorded_seconds") is not None]
     only_ai = [record.get("ai_only_handling") for record in records]
     resolved = data.time("responses", resolved_at)
     quality = answer_quality(root.get("criteria", {}), row)
     corrections = _human_corrections(verifier, contacts, received, at, root, outcome["state"])
+    critical = _any_reply_critical(reviews)
+    if (conflicting_link or unknown_scope) and critical is not True:
+        critical = None
     return {
         "contacts": [contact["enquiry_id"] for contact in contacts],
-        "all_contacts": [enquiry_id] + [contact["enquiry_id"] for contact in linked_continuations],
+        "all_contacts": [enquiry_id] + [contact["enquiry_id"] for contact in linked_continuations
+                                       if work_scopes[contact["enquiry_id"]] is True],
         "outcome": outcome,
         "initial_failure": root.get("initial_failure"),
-        "any_reply_critical_ai_failure": _any_reply_critical(reviews),
+        "any_reply_critical_ai_failure": critical,
         "human_recovery": recovered,
         "first_answer_correct": (details.get("initial_reply") or {}).get("matches_record"),
         "first_answer_factual": quality["factual"],
@@ -357,16 +354,19 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         "criteria": root.get("criteria", {}),
         "repeat_contact": repeat.get("same_unresolved_request") if not conflicting_link else None,
         "repeat_contact_detail": {key: repeat.get(key) for key in ("refs", "basis", "reason")},
-        "continuation_review": notes,
+        "continuation_review": notes + scope_notes,
         "verified_human_corrections": corrections,
-        "active_seconds": sum(total) if not conflicting_link and all(value is not None for value in total) else None,
+        "active_seconds": sum(total) if not (conflicting_link or unknown_work_scope)
+        and all(value is not None for value in total) else None,
         "recorded_seconds": sum(known) if known else None,
         "work_refs": list(dict.fromkeys(ref for record in records for ref in record.get("refs", []))),
-        "ai_only_handling": False if False in only_ai else True if all(value is True for value in only_ai) else None,
+        "ai_only_handling": (False if False in only_ai else True
+                             if not unknown_work_scope and all(value is True for value in only_ai) else None),
         "resolved_at": resolved_at,
         "elapsed_resolution_seconds": (resolved - received).total_seconds() if resolved and received and resolved >= received else None,
         "observation_seconds": (at - received).total_seconds() if at and received and at >= received else None,
-        **_timing(verifier, contacts, received, at, root, quality, resolved_at),
+        **_timing(verifier, contacts, reviews, root_reply_reviews, received, at,
+                  complete=not (conflicting_link or unknown_scope)),
     }
 
 
@@ -375,10 +375,11 @@ def _any_reply_critical(reviews):
     ai_replies = any(item.get("speaker", {}).get("actor_type") == "ai_agent"
                      for review in reviews for item in review.get("verification", {}).get("replies", ()))
     flags = [review.get("any_reply_critical_ai_failure") for review in reviews if "any_reply_critical_ai_failure" in review]
-    if not ai_replies:
-        return "not_applicable"  # no AI reply was sent in this chain
     if True in flags:
         return True
+    if not ai_replies:
+        coverage = (review.get("verification", {}).get("reply_coverage", {}) for review in reviews)
+        return None if any(item.get("response_order_known") is False for item in coverage) else "not_applicable"
     if not flags or None in flags:
         return None
     return False

@@ -31,6 +31,8 @@ from typing import Any
 
 import requests
 
+from evaluator.provider_usage import normalize_usage
+
 from .openai_provider import ProviderError
 
 
@@ -164,23 +166,6 @@ def _http_error(status: int) -> tuple[str, str]:
     return "request_rejected", "Check the requested model and the Messages API request shape."
 
 
-def _usage(raw: Any) -> dict[str, int] | None:
-    """Total input includes cache reads and writes, so the budget never undercounts."""
-    if not isinstance(raw, dict):
-        return None
-    parts = {}
-    for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
-        value = raw.get(key)
-        if value is None and key.startswith("cache"):
-            value = 0  # Absent cache fields mean no cache use on this request.
-        if type(value) is not int or value < 0:
-            return None
-        parts[key] = value
-    return {"input_tokens": parts["input_tokens"] + parts["cache_creation_input_tokens"]
-            + parts["cache_read_input_tokens"], "output_tokens": parts["output_tokens"],
-            "cache_creation_input_tokens": parts["cache_creation_input_tokens"]}
-
-
 def normalize(data: dict[str, Any], model: str, http_status: int = 200,
               request_id: str | None = None) -> dict[str, Any]:
     def invalid(message: str) -> ProviderError:
@@ -214,7 +199,7 @@ def normalize(data: dict[str, Any], model: str, http_status: int = 200,
     if stop == "tool_use" and not any(item["type"] == "function_call" for item in items):
         raise invalid("Anthropic requested a tool without a tool_use block.")
     raw_usage = data.get("usage")
-    usage = _usage(raw_usage)
+    usage = normalize_usage("anthropic", raw_usage)
     if stop in COMPLETED_STOPS and usage is None:
         raise invalid("Anthropic did not report valid input and output token counts.")
     resolved, identifier = data.get("model"), data.get("id")
@@ -226,6 +211,7 @@ def normalize(data: dict[str, Any], model: str, http_status: int = 200,
         "cache_creation_input_tokens": None if usage is None else usage["cache_creation_input_tokens"],
         "usage_details": raw_usage if isinstance(raw_usage, dict) else None,
         "model": resolved if isinstance(resolved, str) and resolved else model,
+        "provider_reported_model": resolved if isinstance(resolved, str) and resolved else None,
         "response_id": identifier if isinstance(identifier, str) and identifier else None,
         "service_tier": tier if isinstance(tier, str) and tier else None,
         "status": "completed" if stop in COMPLETED_STOPS else "incomplete",

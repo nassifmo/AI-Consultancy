@@ -17,7 +17,7 @@ def _run(env, post):
     environ.update(env)
     with patch.dict(os.environ, environ, clear=True), patch("requests.Session.post", post):
         app = AppTest.from_file(ROOT / "app.py", default_timeout=20).run()
-        app.selectbox[0].select("S28 · Vessel status and ETA")
+        app.selectbox(key="shipment_source").select("S28 · Vessel status and ETA")
         app.checkbox(key="shipment_hosted_reader").check()
         app.selectbox(key="shipment_hosted_provider").select("anthropic")
         next(button for button in app.button if button.label == "Run evaluation").click().run()

@@ -9,6 +9,7 @@ import unittest
 from evaluator.exports import TABLES
 from evaluator.verification import verify_exports
 from pilot.approval import approve_exports
+from reviewed_fixture import reviewed_fixture
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -105,7 +106,7 @@ class ExportVerificationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_exports(answers, POLICY)
             (exports / "agent_work.csv").unlink()
-            result, = verify_exports(exports, POLICY)["enquiries"]
+            result, = verify_exports(reviewed_fixture(exports), POLICY)["enquiries"]
             self.assertEqual(result["outcome"]["state"], "resolved")
             self.assertIsNone(result["verification"]["human_work"]["active_seconds"])
             self.assertIs(result["verification"]["human_work"]["ai_only_handling"], False)
@@ -120,7 +121,7 @@ class ExportVerificationTests(unittest.TestCase):
                 fields = reader.fieldnames
             with file.open("a", encoding="utf-8", newline="") as handle:
                 csv.DictWriter(handle, fields).writerow({**row, "claimed_eta": "2026-03-16T16:00:00+00:00"})
-            payload = verify_exports(exports, POLICY)
+            payload = verify_exports(reviewed_fixture(exports), POLICY)
             result, = payload["enquiries"]
             self.assertEqual(result["outcome"]["state"], "unknown")
             self.assertIsNone(result["verification"]["initial_reply"])
@@ -195,15 +196,15 @@ class ExportVerificationTests(unittest.TestCase):
                           {"dataset_origin": "unconfirmed"}, {"dataset_origin": "synthetic"}):
                 with self.subTest(label=label):
                     meta_path.write_text(json.dumps({**metadata, **label}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "approved"):
+                        verify_exports(exports, POLICY)
                     reviewed = approve_exports(exports, Path(directory) / "approved", reviewer="Test reviewer",
                                                note="Reviewed the synthetic evidence fixture.")
                     result, = verify_exports(reviewed["exports_path"], POLICY)["enquiries"]
                     grade = result["criteria"]["eta_accuracy"]
-                    benchmark = label.get("dataset_origin") == "synthetic"
-                    self.assertEqual(result["outcome"]["state"], "resolved" if benchmark else "unknown")
-                    self.assertEqual(grade["status"], "met" if benchmark else "unknown")
-                    self.assertEqual(grade["eta_claim_basis"],
-                                     "legacy_structured_claim" if benchmark else "no_eta_in_sent_message")
+                    self.assertEqual(result["outcome"]["state"], "unknown")
+                    self.assertEqual(grade["status"], "unknown")
+                    self.assertEqual(grade["eta_claim_basis"], "no_eta_in_sent_message")
 
     def test_all_scenario_exports_produce_one_result_per_exported_enquiry(self):
         count = 0
@@ -231,12 +232,12 @@ class ExportVerificationTests(unittest.TestCase):
             del latest["event_type"]
             events.append(latest)
             file.write_text(json.dumps(events), encoding="utf-8")
-            after_reply, = verify_exports(exports, POLICY)["enquiries"]
+            after_reply, = verify_exports(reviewed_fixture(exports), POLICY)["enquiries"]
             self.assertEqual(after_reply["criteria"]["eta_accuracy"]["status"], "met")
 
             latest["event_created_datetime"] = "2026-03-09T09:00:05+00:00"
             file.write_text(json.dumps(events), encoding="utf-8")
-            before_reply, = verify_exports(exports, POLICY)["enquiries"]
+            before_reply, = verify_exports(reviewed_fixture(exports), POLICY)["enquiries"]
             self.assertEqual(before_reply["outcome"]["state"], "unknown")
             self.assertEqual(before_reply["criteria"]["eta_accuracy"]["status"], "unknown")
 
@@ -246,7 +247,7 @@ class ExportVerificationTests(unittest.TestCase):
             file = exports / "enquiries.csv"
             source = file.read_text(encoding="utf-8")
             file.write_text(source.replace("CUS-T1,", ",", 1), encoding="utf-8")
-            result, = verify_exports(exports, POLICY)["enquiries"]
+            result, = verify_exports(reviewed_fixture(exports), POLICY)["enquiries"]
             self.assertEqual(result["outcome"]["state"], "unknown")
             self.assertEqual(result["criteria"]["shipment_identity"]["status"], "unknown")
 

@@ -114,7 +114,7 @@ def _head(clause, quote):
 
 def historical_benchmark(data):
     # A rule version describes the rubric, not where the evidence came from.
-    return data.metadata.get("dataset_origin") == "synthetic"
+    return data.reviewed_synthetic_fixture is not None
 
 
 def status_terms(message):

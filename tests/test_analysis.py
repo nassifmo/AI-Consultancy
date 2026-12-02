@@ -12,6 +12,8 @@ from unittest.mock import patch
 import numpy as np
 from scipy.stats import binom
 
+from reviewed_fixture import reviewed_fixture
+
 from evaluator.analysis import DEFAULT_CONFIG, analyze_exports, validate_config
 from evaluator.comparisons import cluster_weights, compare, design_diagnostics, interval_from_samples
 from evaluator.exports import EXPORT_FILENAMES, ExportData
@@ -79,7 +81,7 @@ class AnalysisTests(unittest.TestCase):
     def test_reconstruct_at_checkpoint_and_exclude_immature_root(self):
         with tempfile.TemporaryDirectory() as directory:
             exports, _ = install_assignment(directory, "S24")
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             self.assertEqual(result["enquiries"][0]["outcome"]["state"], "resolved")
             root = result["episodes"][0]
             self.assertTrue(root["eligible"])
@@ -87,7 +89,7 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(root["outcome"]["state"], "escalated_open")
             self.assertEqual(root["active_seconds"], 240)
             self.assertIsNone(root["resolved_at"])
-            immature = analyze_exports(exports, POLICY, {"comparison_followup_days": 40})
+            immature = analyze_exports(reviewed_fixture(exports), POLICY, {"comparison_followup_days": 40})
             self.assertEqual(immature["data_readiness"]["eligible_roots"], 0)
             self.assertEqual(immature["data_readiness"]["exclusion_counts"]["incomplete_followup"], 1)
 
@@ -104,7 +106,7 @@ class AnalysisTests(unittest.TestCase):
             work = read_csv(exports / "agent_work.csv")
             work[0].update(enquiry_id="CONTINUATION")
             write_csv(exports / "agent_work.csv", work)
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             episode, = result["episodes"]
             self.assertEqual(episode["contacts"], ["ENQ-S32", "CONTINUATION"])
             self.assertEqual(episode["outcome"]["state"], "resolved")
@@ -131,7 +133,7 @@ class AnalysisTests(unittest.TestCase):
             work[0].update(enquiry_id="CHILD")
             write_csv(exports / "agent_work.csv", work)
 
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             episode, = result["episodes"]
             self.assertEqual(episode["contacts"], [root["enquiry_id"]])
             self.assertEqual(episode["outcome"]["state"], "unknown")
@@ -149,7 +151,7 @@ class AnalysisTests(unittest.TestCase):
                 (exports / "cost_parameters.json").write_text(json.dumps({
                     "currency": "USD", "valid_from": "2026-03-01", "labor_rate_per_hour": 60,
                 }), encoding="utf-8")
-                result = analyze_exports(exports, POLICY)
+                result = analyze_exports(reviewed_fixture(exports), POLICY)
                 enquiry, = result["enquiries"]
                 self.assertTrue(enquiry["initial_failure"])
                 self.assertTrue(enquiry["verification"]["human_recovery"])
@@ -165,7 +167,7 @@ class AnalysisTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             exports, record = install_assignment(directory, "S32")
             write_csv(exports / "enquiries.csv", [dict(record, assigned_arm="")])
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             self.assertEqual(result["enquiries"][0]["outcome"]["state"], "resolved")
             self.assertEqual(result["data_readiness"]["eligible_roots"], 0)
             self.assertEqual(result["data_readiness"]["comparison_status"], "incomplete_assignment")
@@ -181,7 +183,7 @@ class AnalysisTests(unittest.TestCase):
             write_csv(exports / "rollout_log.csv", [
                 {"date": "2026-03-01", "agent_version": "agent_v1", "arm_assignment_rule": "all_traffic"},
             ])
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             self.assertIn("outside_study_period", result["episodes"][0]["exclusion_reasons"])
             self.assertEqual(result["data_readiness"]["eligible_roots"], 1)
             self.assertEqual(result["data_readiness"]["comparison_status"], "unsupported_design")
@@ -203,6 +205,7 @@ class AnalysisTests(unittest.TestCase):
                     opened.append(path.name)
                 return read_bytes(path)
 
+            reviewed_fixture(exports)
             with patch.object(Path, "read_bytes", audited):
                 first = analyze_exports(exports, POLICY)
                 second = analyze_exports(exports, POLICY)

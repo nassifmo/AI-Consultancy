@@ -36,6 +36,18 @@ ANALYSIS = {
 
 
 class ReportTests(unittest.TestCase):
+    def test_download_identifies_normalized_exports_and_source_audit_separately(self):
+        result = deepcopy(ANALYSIS)
+        result["run_provenance"]["intake_audit"] = {
+            "exports": "verified", "source_audit": "unavailable", "lineage_label": "Prepared source",
+            "problems": ["<Source files> were not included."],
+        }
+        files = make_downloads(result)
+        self.assertEqual(json.loads(files["analysis.json"])["run_provenance"], result["run_provenance"])
+        summary = files["summary.html"].decode("utf-8")
+        self.assertIn("Normalized exports Verified. Source audit Unavailable.", summary)
+        self.assertIn("&lt;Source files&gt; were not included.", summary)
+
     def test_downloads_preserve_numbers_and_escape_display_input(self):
         files = make_downloads(ANALYSIS)
         self.assertEqual(json.loads(files["analysis.json"]), ANALYSIS)

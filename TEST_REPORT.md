@@ -1,5 +1,39 @@
 # Shipment evaluator meeting release verification
 
+## First implementation plan closeout, 2 December 2026
+
+The starting point was `17399c0`, the existing default branch with Mohamad's intake,
+verification, KPI and provider release. All evaluation and rehearsal data below is synthetic.
+The full suite passed **588 tests and 198 subtests on Windows** and **588 tests and
+198 subtests on Ubuntu**. Ubuntu used Python 3.11.18 with fresh scenario and demo exports.
+
+| Original requirement | Evidence and observed result |
+| --- | --- |
+| Intake coverage before approval | Valid sent timestamps still support timing when text is missing. Later-published tracking cannot support the earlier answer. Review Issues, Approval and the CLI show the same count basis, unknowns, reasons and affected records, with per-arm coverage. `tests/test_intake_evidence.py` exercises raw examples. |
+| Reopen and verify the original intake | The full mapped bundle is rechecked in Streamlit and the CLI. Tests independently change the raw export, mapping, preparation, approval or normalized exports and distinguish the full bundle from detached, normalized-only and legacy inputs. LF and CRLF versions of the 140,000-character transcript passed on Windows. |
+| Verify the original sent reply and the actor | Clarifications and intermediate replies retain their material findings. Tests check quoted actors, wrong container, promised versus completed action, follow-up relevance and the exact deadlines. A later human correction leaves the AI failure visible. |
+| Keep metrics traceable to the right evidence | Tests check shipment-scoped repeats and checkpoint coverage, the earliest verified useful answer, and QA matching by exact reply and rubric. A hand-counted case checks 75% assessable accuracy, 60% verified correctness and 60–80% missing-evidence bounds. Streamlit exposes the enquiries behind each measure. |
+| Prepare and test both hosted reply readers | All 12 credential-free preflights passed across six reviewed fixtures and two providers. Mock tests cover provider response shape, grounding, usage, errors and budget. Only approved synthetic fixture bytes qualify for hosted tests. |
+| Prepare and test both agent replay adapters | The scripted rehearsal recorded 10 trials and 5 pairs, with zero provider calls. The paired R01/R02 preflight scheduled four trials with at most 16 calls. Agent actions in this test use the synthetic world. |
+| Verify the normal app and the exports | In the browser, a synthetic intake was previewed, approved, reopened, evaluated and traced to the corrected enquiry. Download controls were generated. The separate ZIP check reproduced folder analysis and verified every saved output hash. |
+| Run compatibility and pilot rehearsals | Dictionary check passed. The scenario library contains 56 scenarios and 61 enquiry results. Four synthetic pilot rehearsals passed, and all six bulk datasets loaded. Historical scoring judgments are reported under their own policies. |
+
+The six bulk datasets retained the preceding release's contact and eligible-root counts.
+Before/after and regional staged rollout retained `unsupported_design` for attribution.
+The clean demo retained full cost coverage across the three handling groups. The revised evidence
+rules yield an illustrative baseline-to-v1 break-even of USD 9.75 per additional verified
+one-hour resolution and USD 22.49 per additional verified resolution in that demo.
+
+| Live requirement | Observed status |
+| --- | --- |
+| OpenAI reply reader | Preflight passed. Live run pending an authorized key and the two reviewers' case labels. |
+| Anthropic reply reader | Preflight passed. Live run pending an authorized key and the two reviewers' case labels. |
+| Paired OpenAI and Anthropic agent replay | Preflight passed. Live run pending authorized keys. |
+| Carrier pilot | Carrier mappings, data access, measurement rules and comparison design still need validation with an authorized partner. |
+
+Use the [paired smoke instructions](docs/REPLAY_QUICKSTART.md#paired-reply-reader-smoke) to
+repeat the provider checks and capture first authorized results.
+
 ## Intake, verification, KPI and hosted-provider release, 29 November 2026
 
 Executed on Linux with Python 3.11.18 from `requirements-lock.txt`, after

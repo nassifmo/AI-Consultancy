@@ -29,7 +29,7 @@ def main() -> int:
     hosted.add_argument("--claim-max-usd", type=str, help="Estimated local spend stop in USD (default: 0.50).")
     hosted.add_argument("--claim-rate-card", type=Path, help="Reviewed JSON rate card replacing the bundled dated estimates.")
     hosted.add_argument("--claim-preflight", action="store_true",
-                        help="Validate exports, key and limits and print the planned hosted run without network use.")
+                        help="Validate the reviewed synthetic export and limits without a key or network use.")
     options = parser.parse_args()
     if (options.enquiry is None) == (options.exports is None):
         parser.error("Supply either a normalized enquiry or --exports.")
@@ -68,12 +68,17 @@ def main() -> int:
                 return 0
             reader = hosted_reader_for_exports(options.exports, options.claim_provider, **settings)
         policy = json.loads(options.policy.read_text(encoding="utf-8-sig"))
+        intake_audit = None
+        if options.exports is not None:
+            from pilot.approval import audit_for_evaluation
+
+            intake_audit = audit_for_evaluation(options.exports)
         if options.analyze:
             from .analysis import analyze_exports
 
             config = (json.loads(options.analysis_config.read_text(encoding="utf-8-sig"))
                       if options.analysis_config else None)
-            result = analyze_exports(options.exports, policy, config, claim_reader=reader)
+            result = analyze_exports(options.exports, policy, config, claim_reader=reader, intake_audit=intake_audit)
             if options.output_dir:
                 from .reporting import write_run_bundle
 
@@ -81,6 +86,8 @@ def main() -> int:
                 print(path, file=sys.stderr)
         elif options.exports is not None:
             result = verify_exports(options.exports, policy, claim_reader=reader)
+            if intake_audit is not None:
+                result["intake_source_audit"] = intake_audit
         else:
             source = sys.stdin.read() if options.enquiry == "-" else Path(options.enquiry).read_text(encoding="utf-8-sig")
             result = grade_enquiry(policy, json.loads(source.lstrip("\ufeff")))

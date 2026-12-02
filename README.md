@@ -37,6 +37,14 @@ To try AI-assisted reading of the actual sent reply, start Ollama, choose **S28 
 - **Providers:** opt-in OpenAI and Anthropic reply readers for synthetic benchmarks and an Anthropic adapter
   for agent replay. Live runs need an authorized key. See the [test report](TEST_REPORT.md).
 
+### Verify the 2 December closeout
+
+Approved source bundles are rechecked when used. Data readiness shows the source audit, and
+Enquiry evidence includes intermediate replies. Comparison and Operations and QA can trace
+the displayed measures to enquiry IDs. The [test report](TEST_REPORT.md) gives the observed
+results and the [paired smoke instructions](docs/REPLAY_QUICKSTART.md#paired-reply-reader-smoke)
+prepare the same synthetic cases for both hosted providers.
+
 ### Prepare for a company pilot
 
 Start with the [client one-pager](pilot_prospect/PILOT_ONE_PAGER.html), the [five-minute pilot demo](pilot_prospect/FIVE_MINUTE_DEMO.md) and the [sample decision brief](pilot_prospect/DEMO_DECISION.html). Use the [intake and validation plan](pilot_prospect/INTAKE_AND_VALIDATION.md) and [independent review sheet](pilot_prospect/INDEPENDENT_REVIEW_SHEET.md) to scope a first authorized sample. The [synthetic pilot rehearsal](qa/pilot_readiness.md) reproduces the full preparation and analysis path on complete and damaged inputs.

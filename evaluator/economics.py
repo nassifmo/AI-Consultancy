@@ -140,7 +140,7 @@ def _invoice_lines(data, issues, groups_out=None):
     back to an estimate labelled as complete.
     """
     groups_out = groups_out if groups_out is not None else []
-    company = data.metadata.get("dataset_origin") == "company"
+    needs_finance_control = not data.reviewed_synthetic_fixture
     controls, control_conflicts = _reconciliation_controls(data, issues)
     rows_by_key = defaultdict(list)
     blocked = set()
@@ -209,9 +209,8 @@ def _invoice_lines(data, issues, groups_out=None):
                                        "approved_by": control["approved_by"], "source_ref": control["source_ref"]}
             if subtotal is None or abs(subtotal - control["expected_amount"]) > CENT:
                 group["reasons"].append("reconciliation_mismatch")
-        elif company or grain != "monthly_aggregate":
-            # Company costs, and any identified invoice lines, count as a complete total only
-            # against an approved finance control total for the period, category and currency.
+        elif needs_finance_control or grain != "monthly_aggregate":
+            # Imported costs, and any identified invoice lines, require an approved control total.
             group["reasons"].append("finance_reconciliation_missing")
 
         if group["reasons"]:

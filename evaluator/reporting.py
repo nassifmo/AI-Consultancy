@@ -27,6 +27,7 @@ METRIC_NAMES = {
     "unknown_rate": "Unknown outcomes",
     "time_to_first_reply_minutes": "Time to first delivered reply (median)",
     "time_to_first_substantive_reply_minutes": "Time to first substantive reply (median)",
+    "time_to_first_useful_answer_minutes": "Time to first verified useful answer (median)",
     "resolution_time_minutes": "Time to verified resolution (median)",
     "human_minutes_per_request": "Active human minutes per request",
     "cost_per_request": "Cost per request",
@@ -228,6 +229,14 @@ def _summary_html(result):
     provenance = result.get("run_provenance", {})
     origin = readiness.get("dataset_origin")
     origin_label = "Synthetic demonstration" if origin == "synthetic" else "Imported exports"
+    audit = provenance.get("intake_audit") or {}
+    audit_html = ""
+    if audit:
+        problems = "".join(f"<li>{escape(problem)}</li>" for problem in audit.get("problems", []))
+        audit_html = (f"<p>Normalized exports {escape(label(audit['exports']))}. "
+                      f"Source audit {escape(label(audit['source_audit']))}. "
+                      f"{escape(audit.get('lineage_label') or '')}</p>"
+                      + (f"<ul>{problems}</ul>" if problems else ""))
     period = readiness.get("study_period") or []
     period_label = " to ".join(map(str, period)) if len(period) == 2 else "Unavailable"
     summary_rows = []
@@ -350,6 +359,7 @@ th {{ color: #fff; background: #222; }}
 Eligible initial requests {escape(str(readiness.get('eligible_roots', 'unavailable')))}.</p>
 <p>Analysis {escape(str(provenance.get('run_id') or 'unavailable'))}.
 Grading policy {escape(str(provenance.get('policy_version') or 'unavailable'))}.</p>
+{audit_html}
 {f'<h2>Evidence readiness</h2><div class="table">{evidence_table}</div>' if evidence_table else ''}
 {quality_html}
 <h2>Service quality, human effort, and cost</h2>

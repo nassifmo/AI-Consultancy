@@ -12,11 +12,11 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
-from evaluator.cohorts import ARMS, METHODS
+from evaluator.cohorts import ARMS, METHODS, request_intent
 from evaluator.company_qa import _mapping as qa_mapping
 from evaluator.economics import _invoice_lines
 from evaluator.exports import MEASURED_WORK_METHODS
-from evaluator.tracking import Tracking, creation_time_is_visibility
+from evaluator.tracking import Tracking
 
 IN_SCOPE_TYPES = frozenset({"status", "delay"})
 ASSIGNMENT_FIELDS = ("assigned_arm", "assignment_at", "assignment_method")
@@ -30,13 +30,16 @@ REASONS = {
     "receipt_time_unusable": "The enquiry receipt time has no unambiguous instant.",
     "no_linked_reply": "No sent reply is linked to the enquiry.",
     "reply_time_unusable": "The linked reply has no unambiguous send time.",
+    "cutoff_time_unusable": "The export has no unambiguous evidence cutoff.",
     "reply_before_receipt": "The linked reply is timestamped before the enquiry was received.",
+    "reply_after_cutoff": "The linked reply was sent after the evidence cutoff.",
     "responses_coverage_unconfirmed": "The reply export is not confirmed complete, so absence cannot be distinguished from omission.",
     "missing_question_text": "The original customer question is missing.",
     "missing_reply_text": "The sent reply text or authorized transcript is missing.",
     "shipment_unresolved": "The stated reference does not resolve to one shipment owned by this customer.",
-    "no_tracking_for_shipment": "No tracking record is available for the linked shipment.",
-    "tracking_availability_unknown": "Tracking updates lack an availability time and no source-owner confirmation covers the creation-time proxy.",
+    "tracking_unavailable_at_reply": "The relevant tracking milestone or ETA was unavailable when the reply was sent.",
+    "tracking_availability_unknown": "A relevant tracking update lacks a usable availability time.",
+    "tracking_evidence_unusable": "The tracking records cannot establish the requested milestone or ETA at reply time.",
     "tracking_coverage_unconfirmed": "Tracking history is not confirmed complete.",
     "case_history_missing": "A linked case has no case history.",
     "cases_coverage_unconfirmed": "Case or case-history exports are not confirmed complete.",
@@ -69,25 +72,30 @@ class _Measurement:
     def add(self, record_id, arm, reasons):
         self.records[record_id] = (arm, sorted(set(reasons)))
 
-    def result(self):
-        total = len(self.records)
-        unknown = {rid: reasons for rid, (_, reasons) in self.records.items() if reasons}
+    @staticmethod
+    def _summary(records):
+        total = len(records)
+        unknown = {rid: reasons for rid, reasons in records.items() if reasons}
         reason_counts = Counter(reason for reasons in unknown.values() for reason in reasons)
-        groups = defaultdict(lambda: [0, 0])
-        for arm, reasons in self.records.values():
-            groups[arm][0] += 1
-            groups[arm][1] += not reasons
         affected = sorted(unknown)
         return {
-            "measurement": self.key, "title": self.title, "population_basis": self.basis,
-            "source_files": self.sources, "population": total, "usable": total - len(unknown),
+            "population": total, "usable": total - len(unknown),
             "unknown": len(unknown), "coverage": (total - len(unknown)) / total if total else None,
+            "coverage_reason": None if total else "No records meet this measurement's population definition.",
             "affected_ids": affected[:MAX_LISTED_IDS], "affected_ids_truncated": len(affected) > MAX_LISTED_IDS,
             "reasons": [{"reason": reason, "count": count, "detail": REASONS[reason]}
                         for reason, count in reason_counts.most_common()],
-            "by_assignment": {arm: {"population": n, "usable": usable, "unknown": n - usable,
-                                    "coverage": usable / n if n else None}
-                              for arm, (n, usable) in sorted(groups.items())},
+        }
+
+    def result(self):
+        groups = defaultdict(dict)
+        for record_id, (arm, reasons) in self.records.items():
+            groups[arm][record_id] = reasons
+        return {
+            "measurement": self.key, "title": self.title, "population_basis": self.basis,
+            "source_files": self.sources,
+            **self._summary({record_id: reasons for record_id, (_, reasons) in self.records.items()}),
+            "by_assignment": {arm: self._summary(records) for arm, records in sorted(groups.items())},
             "preliminary": True,
         }
 
@@ -118,10 +126,49 @@ def _decimal(value):
     return number if number.is_finite() and number >= 0 else None
 
 
+def _reply_time_issue(sent, received, cutoff):
+    if sent is None:
+        return "reply_time_unusable"
+    if received is not None and sent < received:
+        return "reply_before_receipt"
+    if cutoff is None:
+        return "cutoff_time_unusable"
+    if sent > cutoff:
+        return "reply_after_cutoff"
+    return None
+
+
+def _historical_tracking_gaps(tracking, enquiry, sent):
+    target = tracking.for_request(enquiry, sent)
+    if target is None:
+        return ["shipment_unresolved"]
+    if not tracking.data.is_complete("tracking_events"):
+        return ["tracking_coverage_unconfirmed"]
+
+    intent = request_intent(enquiry) or {}
+    container_status = "discharge" in intent.get("milestones", ())
+    snapshot = tracking.snapshot(target, sent, status_subject="container" if container_status else None)
+    need_eta = intent.get("eta")
+    need_status = intent.get("status") or intent.get("milestones") or not need_eta
+    unavailable = []
+    if need_eta and snapshot.eta is None:
+        unavailable.append(snapshot.eta_refs)
+    if need_status and snapshot.status is None:
+        unavailable.append(snapshot.status_refs)
+    reasons = []
+    for refs in unavailable:
+        if not refs:
+            reasons.append("tracking_unavailable_at_reply")
+        elif any(event.available is None and event.ref in refs for event in tracking._scoped(target, sent)):
+            reasons.append("tracking_availability_unknown")
+        else:
+            reasons.append("tracking_evidence_unusable")
+    return reasons
+
+
 def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
     """Per-measurement population, usable and unknown counts, coverage, affected IDs and reasons."""
     tracking = Tracking(data)
-    proxy_ok = creation_time_is_visibility(data.metadata)
     tables = data.tables
     responses = defaultdict(list)
     for row in tables.get("responses", ()):
@@ -138,9 +185,6 @@ def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
     runs = defaultdict(list)
     for row in tables.get("agent_runs", ()):
         runs[row.get("enquiry_id")].append(row)
-    events = defaultdict(list)
-    for row in tables.get("tracking_events", ()):
-        events[(row.get("booking_ref") or "").strip().upper()].append(row)
     labour_rate = _decimal((data.cost_parameters or {}).get("labor_rate_per_hour"))
     rates, _ = _invoice_lines(data, [])
     verified_periods = {period for period, _ in rates}
@@ -180,15 +224,15 @@ def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
 
         replies = responses.get(rid, [])
         speed = list(receipt)
-        times = [data.time("responses", r.get("sent_at")) for r in replies]
         if not replies:
             speed.append("no_linked_reply" if data.is_complete("responses") else "responses_coverage_unconfirmed")
-        elif any(t is None for t in times):
-            speed.append("reply_time_unusable")
-        elif received is not None and min(times) < received:
-            speed.append("reply_before_receipt")
-        if replies and not data.is_complete("responses"):
-            speed.append("responses_coverage_unconfirmed")
+        else:
+            if not data.is_complete("responses"):
+                speed.append("responses_coverage_unconfirmed")
+            for reply in replies:
+                issue = _reply_time_issue(data.time("responses", reply.get("sent_at")), received, data.cutoff)
+                if issue:
+                    speed.append(issue)
         m["speed"].add(rid, arm, speed)
 
         accuracy = list(receipt)
@@ -197,19 +241,15 @@ def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
         answers = [r for r in replies if r.get("purpose") in {"answer", "correction"}] or replies
         if not answers or any(not _present(r.get("message_text")) for r in answers):
             accuracy.append("missing_reply_text" if answers else "no_linked_reply")
-        target = tracking.for_request(row, data.cutoff) if data.cutoff is not None else None
-        if target is None:
-            accuracy.append("shipment_unresolved")
-        else:
-            booking = target.shipment["booking_ref"].strip().upper()
-            shipment_events = events.get(booking, [])
-            if not shipment_events:
-                accuracy.append("no_tracking_for_shipment")
-            elif not proxy_ok and any(data.time("tracking_events", e.get("event_available_datetime")) is None
-                                      for e in shipment_events):
-                accuracy.append("tracking_availability_unknown")
-            if not data.is_complete("tracking_events"):
-                accuracy.append("tracking_coverage_unconfirmed")
+        if not data.is_complete("responses"):
+            accuracy.append("responses_coverage_unconfirmed")
+        for reply in answers:
+            sent = data.time("responses", reply.get("sent_at"))
+            issue = _reply_time_issue(sent, received, data.cutoff)
+            if issue:
+                accuracy.append(issue)
+            elif _present(reply.get("message_text")):
+                accuracy.extend(_historical_tracking_gaps(tracking, row, sent))
         m["accuracy_relevance"].add(rid, arm, accuracy)
 
         linked_cases = cases.get(rid, [])
@@ -283,6 +323,7 @@ def measurement_readiness(data, *, follow_up_days=DEFAULT_FOLLOW_UP_DAYS):
         results.append({"measurement": "company_qa", "title": "Company QA reference",
                         "population_basis": "No company QA file supplied.", "source_files": ["company_qa.csv"],
                         "population": 0, "usable": 0, "unknown": 0, "coverage": None, "affected_ids": [],
+                        "coverage_reason": "The export contains no company QA review rows.",
                         "affected_ids_truncated": False, "reasons": [], "by_assignment": {}, "preliminary": True})
     return results
 

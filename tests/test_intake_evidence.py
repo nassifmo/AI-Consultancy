@@ -17,14 +17,15 @@ def write_csv(path, rows):
     writer = csv.DictWriter(text, fieldnames=list(rows[0]))
     writer.writeheader()
     writer.writerows(rows)
-    path.write_text(text.getvalue(), encoding="utf-8")
+    path.write_bytes(text.getvalue().encode("utf-8"))
 
 
 def build(root, *, blank_replies=0, total=100, assign=False):
     exports = Path(root) / "exports"
     exports.mkdir()
-    meta = {"dataset_origin": "synthetic", "data_cutoff": "2026-03-30T00:00:00+00:00",
-            "study_period": ["2026-03-01T00:00:00+00:00", "2026-03-15T00:00:00+00:00"]}
+    meta = {"dataset_origin": "company", "data_cutoff": "2026-03-30T00:00:00+00:00",
+            "study_period": ["2026-03-01T00:00:00+00:00", "2026-03-15T00:00:00+00:00"],
+            "source_completeness": {"responses": "complete", "tracking_events": "complete"}}
     (exports / "export_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
     enquiries, responses = [], []
     for n in range(total):
@@ -45,7 +46,8 @@ def build(root, *, blank_replies=0, total=100, assign=False):
     (exports / "tracking_events.json").write_text(json.dumps([{
         "event_id": "T1", "booking_ref": "BKG-1", "event_type": "TRANSPORT", "event_type_code": "DEPA",
         "classifier": "ACT", "event_datetime": "2026-03-04T09:00:00+00:00",
-        "event_created_datetime": "2026-03-04T09:10:00+00:00"}]), encoding="utf-8")
+        "event_created_datetime": "2026-03-04T09:10:00+00:00",
+        "event_available_datetime": "2026-03-04T09:15:00+00:00"}]), encoding="utf-8")
     return exports
 
 
@@ -76,26 +78,74 @@ class MeasurementReadinessTests(unittest.TestCase):
                          {"missing_reply_text": 2, "missing_question_text": 1})
         self.assertEqual(set(accuracy["by_assignment"]), {"agent_v1", "human_baseline"})
         self.assertEqual(sum(g["population"] for g in accuracy["by_assignment"].values()), 10)
+        baseline = accuracy["by_assignment"]["human_baseline"]
+        self.assertEqual(baseline["affected_ids"], ["E000"])
+        self.assertEqual({r["reason"]: r["count"] for r in baseline["reasons"]},
+                         {"missing_reply_text": 1, "missing_question_text": 1})
 
     def test_empty_population_has_null_coverage(self):
         with TemporaryDirectory() as temporary:
             results = by_key(measurement_readiness(load_exports(build(temporary, total=3), analysis=True)))
         self.assertEqual(results["case_handling"]["population"], 0)
         self.assertIsNone(results["case_handling"]["coverage"])
+        self.assertTrue(results["case_handling"]["coverage_reason"])
         self.assertIsNone(results["company_qa"]["coverage"])
+        self.assertTrue(results["company_qa"]["coverage_reason"])
 
     def test_company_coverage_and_tracking_availability_are_required(self):
         with TemporaryDirectory() as temporary:
             exports = build(temporary, total=2)
-            meta = json.loads((exports / "export_metadata.json").read_text())
-            meta["dataset_origin"] = "company"
-            meta["source_completeness"] = {"responses": "complete", "tracking_events": "complete"}
-            (exports / "export_metadata.json").write_text(json.dumps(meta))
+            history = exports / "tracking_events.json"
+            events = json.loads(history.read_text())
+            del events[0]["event_available_datetime"]
+            history.write_text(json.dumps(events))
             results = by_key(measurement_readiness(load_exports(exports, analysis=True)))
+            metadata = exports / "export_metadata.json"
+            meta = json.loads(metadata.read_text())
+            meta["tracking_creation_visibility_ref"] = "Reviewed publication log PL-1."
+            metadata.write_text(json.dumps(meta))
+            confirmed = by_key(measurement_readiness(load_exports(exports, analysis=True)))
         self.assertEqual(results["speed"]["unknown"], 0)
         reasons = {r["reason"] for r in results["accuracy_relevance"]["reasons"]}
         self.assertIn("tracking_availability_unknown", reasons)
+        self.assertEqual(confirmed["accuracy_relevance"]["usable"], 2)
         self.assertIn("work_coverage_unconfirmed", {r["reason"] for r in results["human_work"]["reasons"]})
+
+    def test_tracking_published_after_the_reply_cannot_support_it(self):
+        with TemporaryDirectory() as temporary:
+            exports = build(temporary, total=2, assign=True)
+            history = exports / "tracking_events.json"
+            events = json.loads(history.read_text())
+            events[0]["event_available_datetime"] = "2026-03-05T09:06:00+00:00"
+            history.write_text(json.dumps(events))
+            replies_file = exports / "responses.csv"
+            with replies_file.open(encoding="utf-8", newline="") as stream:
+                replies = list(csv.DictReader(stream))
+            replies[1]["sent_at"] = "2026-03-05T09:06:00+00:00"
+            write_csv(replies_file, replies)
+            results = by_key(inspect_exports(exports)["measurements"])
+        accuracy = results["accuracy_relevance"]
+        self.assertEqual(results["speed"]["usable"], 2)
+        self.assertEqual((accuracy["usable"], accuracy["unknown"], accuracy["affected_ids"]), (1, 1, ["E000"]))
+        self.assertEqual(accuracy["by_assignment"]["human_baseline"]["unknown"], 1)
+        self.assertEqual(accuracy["by_assignment"]["agent_v1"]["usable"], 1)
+        self.assertEqual(accuracy["reasons"][0]["reason"], "tracking_unavailable_at_reply")
+
+    def test_status_history_cannot_support_eta_or_equipment_discharge(self):
+        with TemporaryDirectory() as temporary:
+            exports = build(temporary, total=3)
+            enquiry_file = exports / "enquiries.csv"
+            with enquiry_file.open(encoding="utf-8", newline="") as stream:
+                enquiries = list(csv.DictReader(stream))
+            enquiries[0]["customer_message"] = "Could you confirm the ETA?"
+            enquiries[1]["customer_message"] = "Has my container been unloaded?"
+            enquiries[1]["stated_reference"] = "SYNU1234567"
+            enquiries[2]["stated_reference"] = "BKG-WRONG"
+            write_csv(enquiry_file, enquiries)
+            result = by_key(inspect_exports(exports)["measurements"])["accuracy_relevance"]
+        self.assertEqual((result["usable"], result["unknown"]), (0, 3))
+        self.assertEqual({reason["reason"]: reason["count"] for reason in result["reasons"]},
+                         {"tracking_unavailable_at_reply": 2, "shipment_unresolved": 1})
 
     def test_company_qa_records_check_responses_and_approved_mapping(self):
         with TemporaryDirectory() as temporary:

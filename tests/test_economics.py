@@ -63,6 +63,7 @@ def finance_data():
     }
     data = ExportData(
         tables=tables, available=set(tables),
+        reviewed_synthetic_fixture="finance-unit-test",
         metadata={"billing_timezone": "UTC", "agent_run_usage_complete": True},
         cutoff=datetime.fromisoformat("2026-01-13T00:00:00Z"),
         cost_parameters={"currency": "USD", "valid_from": "2026-01-01", "labor_rate_per_hour": 60,

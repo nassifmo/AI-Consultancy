@@ -8,6 +8,8 @@ import shutil
 import tempfile
 import unittest
 
+from reviewed_fixture import reviewed_fixture
+
 from evaluator.analysis import analyze_exports, validate_config
 from evaluator.cohorts import answer_quality
 from evaluator.metrics import DEFINITION_FIELDS, deadline_state, linear_quantile, summarize_group
@@ -84,7 +86,7 @@ class ContinuationTests(unittest.TestCase):
             replies.append(human_reply(replies[0], "RSP-S28-H2", "ENQ-S28B", "2026-03-09T09:12:00+00:00",
                                        "Yes, the vessel has departed."))
             write_csv(exports / "responses.csv", replies)
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             later = next(item for item in result["enquiries"] if item["enquiry_id"] == "ENQ-S28B")
             self.assertEqual(later["outcome"]["state"], "resolved")  # its own departure question was answered
             episode, = result["episodes"]
@@ -105,7 +107,7 @@ class ContinuationTests(unittest.TestCase):
                                        "The current Rotterdam ETA is 16 March at 11:00 local time.",
                                        "2026-03-16T11:00:00+01:00"))
             write_csv(exports / "responses.csv", replies)
-            episode, = analyze_exports(exports, POLICY)["episodes"]
+            episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
             self.assertEqual(episode["outcome"]["state"], "resolved")
             self.assertTrue(episode["continuation_review"][0]["credited"])
             self.assertIs(episode["repeat_contact"], True)
@@ -120,7 +122,7 @@ class ContinuationTests(unittest.TestCase):
             replies.append(human_reply(replies[0], "RSP-S28-H2", "ENQ-S28B", "2026-03-09T09:12:00+00:00",
                                        "The vessel has departed."))
             write_csv(exports / "responses.csv", replies)
-            episode, = analyze_exports(exports, POLICY)["episodes"]
+            episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
             self.assertNotEqual(episode["outcome"]["state"], "resolved")
             self.assertFalse(episode["continuation_review"][0]["credited"])
 
@@ -131,10 +133,81 @@ class ContinuationTests(unittest.TestCase):
             second = continuation(root, "C2", "2026-03-11T09:00:00+00:00",
                                   "I am still waiting for the Rotterdam arrival time.", parent="C1")
             write_csv(exports / "enquiries.csv", [root, first, second])
-            episode, = analyze_exports(exports, POLICY)["episodes"]
+            episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
             self.assertEqual(episode["contacts"], ["ENQ-S28", "C1", "C2"])
             self.assertIs(episode["repeat_contact"], True)
             self.assertIn("enquiries.csv#C2", episode["repeat_contact_detail"]["refs"])
+
+    def test_repeat_requires_same_booking_and_same_need_even_with_explicit_repeat_words(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exports, (root,) = assigned(directory, "S28")
+            other_booking = continuation(root, "OTHER", "2026-03-10T09:00:00+00:00",
+                                         "I am still waiting for the current vessel ETA.")
+            other_booking["stated_reference"] = "BKG-T-OTHER"
+            other_need = continuation(root, "DEPARTURE", "2026-03-10T09:05:00+00:00",
+                                      "I am still waiting. Has the vessel departed?")
+            write_csv(exports / "enquiries.csv", [root, other_booking, other_need])
+            episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
+            self.assertEqual(episode["outcome"]["state"], "resolved")
+            self.assertIs(episode["repeat_contact"], False)
+            self.assertNotIn("OTHER", episode["all_contacts"])
+            self.assertIn({"enquiry_id": "OTHER", "credited": False, "reason": "different_shipment"},
+                          episode["continuation_review"])
+
+    def test_comparison_cannot_use_a_repeat_after_its_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exports, (root,) = assigned(directory, "S28")
+            later = continuation(root, "DAY4", "2026-03-13T09:00:00+00:00",
+                                 "I am still waiting. What is the current Rotterdam ETA?")
+            write_csv(exports / "enquiries.csv", [root, later])
+            result = analyze_exports(reviewed_fixture(exports), POLICY, {"comparison_followup_days": 2})
+            comparison, = result["episodes"]
+            self.assertIsNone(comparison["repeat_contact"])
+            self.assertEqual(comparison["repeat_contact_detail"]["reason"], "window_not_observed")
+            self.assertEqual(comparison["outcome"]["state"], "resolved")
+            operational = result["operational_metrics"]["overall"]
+            self.assertEqual(operational["repeat_contact_rate"]["value"], 1)
+            self.assertEqual(operational["verified_resolution_rate"]["value"], 0)
+
+    def test_linked_booking_work_does_not_verify_same_container_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exports, (root,) = assigned(directory, "S32")
+            followup = continuation(root, "BOOKING-FOLLOWUP", "2026-03-15T13:10:00+00:00",
+                                    "I am still waiting for an update on my booking.")
+            followup["stated_reference"] = "BKG-T-MULTI"
+            write_csv(exports / "enquiries.csv", [root, followup])
+            replies = read_csv(exports / "responses.csv")
+            replies.append(human_reply(replies[-1], "BOOKING-REPLY", "BOOKING-FOLLOWUP",
+                                       "2026-03-15T13:16:00+00:00", "We are looking into your booking."))
+            write_csv(exports / "responses.csv", replies)
+            work = read_csv(exports / "agent_work.csv")
+            work.append(dict(work[0], work_id="BOOKING-WORK", enquiry_id="BOOKING-FOLLOWUP",
+                             accepted_at="2026-03-15T13:12:00+00:00", closed_at="2026-03-15T13:15:00+00:00",
+                             active_seconds="120", handle_seconds="180"))
+            write_csv(exports / "agent_work.csv", work)
+            episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
+            self.assertEqual(episode["contacts"], [root["enquiry_id"]])
+            self.assertIn("BOOKING-FOLLOWUP", episode["all_contacts"])
+            self.assertEqual(episode["active_seconds"], 420)
+            self.assertIn("agent_work.csv#BOOKING-WORK", episode["work_refs"])
+            self.assertIsNone(episode["repeat_contact"])
+
+    def test_first_useful_reply_is_an_intermediate_sent_reply_and_keeps_its_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exports, root, (wrong,) = s28_without_eta(directory)
+            enquiry = root["enquiry_id"]
+            ack = human_reply(wrong, "RSP-ACK", enquiry, "2026-03-09T09:00:10+00:00", "Thanks for your message.")
+            ack["purpose"] = "acknowledgement"
+            answer = "The current Rotterdam ETA is 16 March at 11:00 local time."
+            useful = human_reply(wrong, "RSP-USEFUL", enquiry, "2026-03-09T09:12:00+00:00", answer)
+            last = human_reply(wrong, "RSP-LAST", enquiry, "2026-03-09T09:40:00+00:00", answer)
+            write_csv(exports / "responses.csv", [wrong, ack, useful, last])
+            episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
+            self.assertEqual(episode["first_reply_seconds"], 10)
+            self.assertEqual(episode["first_substantive_reply_seconds"], 60)
+            self.assertEqual(episode["first_useful_answer_seconds"], 720)
+            self.assertEqual(episode["first_useful_answer_ref"], "responses.csv#RSP-USEFUL")
+            self.assertEqual(episode["elapsed_resolution_seconds"], 2400)
 
     def test_new_estimate_request_is_not_a_repeat_on_identity_alone(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -142,7 +215,7 @@ class ContinuationTests(unittest.TestCase):
             write_csv(exports / "enquiries.csv", [root, continuation(
                 root, "C1", "2026-03-10T09:00:00+00:00",
                 "I received a new schedule update. Could you confirm the newly published ETA?")])
-            episode, = analyze_exports(exports, POLICY)["episodes"]
+            episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
             self.assertIs(episode["repeat_contact"], False)
             self.assertEqual(episode["outcome"]["state"], "resolved")
 
@@ -152,7 +225,7 @@ class ContinuationTests(unittest.TestCase):
             disputed = continuation(root, "DISPUTED", "2026-03-10T09:00:00+00:00", "Still waiting.",
                                     parent="NOT-A-CONTACT")
             write_csv(exports / "enquiries.csv", [root, disputed])
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             episode, = result["episodes"]
             self.assertIsNone(episode["repeat_contact"])
             self.assertEqual(episode["outcome"]["state"], "unknown")
@@ -169,7 +242,7 @@ class ContinuationTests(unittest.TestCase):
                                      "2026-03-16T11:00:00+01:00")
             correction["purpose"] = "correction"
             write_csv(exports / "responses.csv", [replies[0], correction])
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             episode, = result["episodes"]
             self.assertIs(episode["first_answer_correct"], False)
             self.assertIs(episode["initial_failure"], False)
@@ -187,7 +260,7 @@ class PopulationTests(unittest.TestCase):
             exports, (root,) = assigned(directory, "S28")
             root.update(assigned_arm="", assignment_method="", assignment_unit_id="", assignment_at="")
             write_csv(exports / "enquiries.csv", [root])
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             self.assertEqual(result["data_readiness"]["eligible_roots"], 0)
             self.assertEqual(result["data_readiness"]["exclusion_counts"]["missing_or_invalid_assignment"], 1)
             self.assertTrue(all(group["n"] == 0 for group in result["group_metrics"].values()))
@@ -204,14 +277,14 @@ class PopulationTests(unittest.TestCase):
             exports, (root,) = assigned(directory, "S28")
             root.update(contact_relation="", root_enquiry_id="")
             write_csv(exports / "enquiries.csv", [root])
-            operations = analyze_exports(exports, POLICY)["operational_metrics"]
+            operations = analyze_exports(reviewed_fixture(exports), POLICY)["operational_metrics"]
             self.assertEqual(operations["roots"], 0)
             self.assertEqual(operations["review"], [{"enquiry_id": "ENQ-S28", "reason": "root_status_unknown"}])
 
     def test_immature_roots_stay_visible(self):
         with tempfile.TemporaryDirectory() as directory:
             exports, _ = assigned(directory, "S28")
-            result = analyze_exports(exports, POLICY, {"comparison_followup_days": 30})
+            result = analyze_exports(reviewed_fixture(exports), POLICY, {"comparison_followup_days": 30})
             self.assertEqual(result["data_readiness"]["eligible_roots"], 0)
             operations = result["operational_metrics"]
             self.assertEqual((operations["roots"], operations["immature_roots"]), (1, 1))
@@ -281,7 +354,7 @@ class MetricDefinitionTests(unittest.TestCase):
     def test_s30_material_cutoff_failure_is_a_factual_error(self):
         with tempfile.TemporaryDirectory() as directory:
             exports, _ = assigned(directory, "S30")
-            episode, = analyze_exports(exports, POLICY)["episodes"]
+            episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
             self.assertEqual(episode["criteria"]["coordination_eta"]["severity"], "material")
             self.assertIs(episode["first_answer_factual"], False)
             self.assertIs(episode["first_answer_success"], False)
@@ -360,7 +433,7 @@ class ReportingConsistencyTests(unittest.TestCase):
     def test_same_denominators_in_csv_html_and_operations(self):
         with tempfile.TemporaryDirectory() as directory:
             exports, _ = assigned(directory, "S32")
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             downloads = make_downloads(result)
             html = downloads["summary.html"].decode("utf-8")
             table = list(csv.DictReader(io.StringIO(downloads["group_metrics.csv"].decode("utf-8-sig"))))
@@ -393,18 +466,41 @@ class CompanyQaTests(unittest.TestCase):
         },
     }
 
-    def _qa(self, directory, rows, mapping=MAPPING):
+    def _qa(self, directory, rows, mapping=MAPPING, *, with_correction=False):
         exports, _ = assigned(directory, "S28")
         metadata = json.loads((exports / "export_metadata.json").read_text(encoding="utf-8"))
         if mapping is not None:
             metadata["company_qa_mapping"] = mapping
         (exports / "export_metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+        if with_correction:
+            initial, = read_csv(exports / "responses.csv")
+            initial.update(message_text="The current Rotterdam ETA is 17 March at 15:00 local time.",
+                           claimed_eta="2026-03-17T15:00:00+01:00")
+            correction = human_reply(initial, "RSP-QA-CORRECTION", "ENQ-S28", "2026-03-09T09:03:00+00:00",
+                                     "The current Rotterdam ETA is 16 March at 11:00 local time.",
+                                     "2026-03-16T11:00:00+01:00")
+            correction["purpose"] = "correction"
+            write_csv(exports / "responses.csv", [initial, correction])
         base = {"response_id": "RSP-S28-AI1", "enquiry_id": "ENQ-S28", "rubric_version": "R1",
                 "reviewed_at": "2026-03-10T00:00:00+00:00", "scope_ref": "weekly-sample", "source_ref": "qa-tool",
                 "reviewer": "Jane Reviewer", "comment": "private note"}
         write_csv(exports / "company_qa.csv", [{**base, **item} for item in rows])
-        return analyze_exports(exports, POLICY)
+        return analyze_exports(reviewed_fixture(exports), POLICY)
 
+    def test_company_qa_uses_the_grade_for_each_exact_response_at_its_approved_basis(self):
+        with tempfile.TemporaryDirectory() as directory:
+            initial = self.MAPPING["criteria"]["eta_correct"]
+            mapping = {**self.MAPPING, "criteria": {"initial": initial, "final": {**initial, "time_basis": "final_reply"}}}
+            qa = self._qa(directory, [
+                {"review_id": "QA-first", "criterion_key": "initial", "label": "Fail"},
+                {"review_id": "QA-final", "criterion_key": "final", "label": "Pass",
+                 "response_id": "RSP-QA-CORRECTION"},
+                {"review_id": "QA-wrong-basis", "criterion_key": "final", "label": "Fail"},
+            ], mapping, with_correction=True)["company_qa"]
+            self.assertEqual(qa["counts"]["agreement"], 2)
+            self.assertEqual(qa["counts"]["unmatched"], 1)
+            verdicts = {item["response_id"]: item["evaluator_label"] for item in qa["pairs"]}
+            self.assertEqual(verdicts, {"RSP-S28-AI1": "fail", "RSP-QA-CORRECTION": "pass"})
     def test_agreement_disagreement_duplicates_and_rejections(self):
         with tempfile.TemporaryDirectory() as directory:
             result = self._qa(directory, [
@@ -452,7 +548,7 @@ class CompanyQaTests(unittest.TestCase):
     def test_no_labels_leaves_the_evaluation_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             exports, _ = assigned(directory, "S28")
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             self.assertEqual(result["company_qa"]["status"], "not_supplied")
             self.assertNotIn("company_qa_comparison.csv", make_downloads(result))
             self.assertEqual(result["episodes"][0]["outcome"]["state"], "resolved")

@@ -12,6 +12,9 @@ import re
 import sys
 import time
 
+from evaluator.provider_usage import CACHE_WRITE_LONG, MILLION, normalize_usage, usage_cost
+from evaluator.synthetic_provenance import reviewed_replay_suite
+
 from .anthropic_provider import AnthropicProvider
 from .exports import export_and_verify
 from .ollama_provider import OllamaProvider
@@ -20,19 +23,22 @@ from .world import ANSWERS, SYSTEM_PROMPT, WORLD_TOOLS, World, load_cases, publi
 
 
 # Standard text rates per million tokens, checked against official model pages.
-# Use full input rate even for cache hits. Defaults cover only these tested adapters.
+# Defaults cover only these tested adapters.
 # PRICES remains the default paired OpenAI configuration used by `--live` without model specs.
 PRICES = {"gpt-6-luna": ("0.10", "0.50"), "gpt-6.1-terra": ("1.00", "5.00")}
-RATE_VERSION = "2026-11-21/openai-standard-short-context"
+RATE_VERSION = "2026-12-02/openai-standard"
 # Claude Haiku 5.5 standard rates for prompts up to 100K input tokens; longer prompts cost more
 # (USD 0.50 / 2.50) and are priced with LONG_CONTEXT below. https://www.anthropic.com/claude/haiku
 ANTHROPIC_PRICES = {"claude-haiku-5-5": ("0.10", "0.50")}
 ANTHROPIC_RATE_VERSION = "2026-11-29/anthropic-standard-up-to-100k-input"
-LONG_CONTEXT = {("anthropic", "claude-haiku-5-5"): (100_000, ("0.50", "2.50"))}
-CACHE_WRITE_MULTIPLIER = Decimal("1.25")  # Anthropic 5-minute cache writes; the replay sends no cache markers.
+LONG_CONTEXT = {("openai", "gpt-6-luna"): (272_000, ("0.20", "0.75")),
+                ("openai", "gpt-6.1-terra"): (272_000, ("2.00", "7.50")),
+                ("anthropic", "claude-haiku-5-5"): (100_000, ("0.50", "2.50"))}
+CACHE_READ_FACTORS = {("openai", "gpt-6-luna"): Decimal("0.1"),
+                      ("openai", "gpt-6.1-terra"): Decimal("0.05"),
+                      ("anthropic", "claude-haiku-5-5"): Decimal("0.1")}
 PROVIDER_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 RATE_CARDS = {"openai": (PRICES, RATE_VERSION), "anthropic": (ANTHROPIC_PRICES, ANTHROPIC_RATE_VERSION)}
-MILLION = Decimal(1_000_000)
 SMALL_CALL_INPUT_ALLOWANCE = 12_000
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
@@ -86,23 +92,37 @@ def encode(data):
 
 def _spec(label):
     spec = _ACTIVE_SPECS.get(label)
+    if spec is None and label in PRICES:
+        spec = ModelSpec(label, "openai", label, PRICES[label], RATE_VERSION)
     if spec is None or spec.rates is None:
         raise KeyError(f"No dated rate for {label}")
     return spec
 
 
-def _cost(model, usage, cache_creation_input_tokens=0):
-    """Standard-rate estimate. Cache reads use the full input rate; cache writes are surcharged."""
+def _cost(model, usage, usage_details=None):
+    """Estimate metered replay costs using the applicable provider buckets."""
     if usage is None:
         return None
     spec = _spec(model)
-    rate_in, rate_out = map(Decimal, spec.rates)
+    provider_usage = normalize_usage(spec.provider if usage_details is not None else "openai",
+                                     usage if usage_details is None else usage_details)
+    if provider_usage is None:
+        return None
+    rate_in, rate_out = _rates_for_tokens(spec, provider_usage["input_tokens"])
+    factor = CACHE_READ_FACTORS.get((spec.provider, spec.model))
+    if provider_usage["cached_input_tokens"] and factor is None:
+        return None  # A custom model rate may not include a cache-read price.
+    return usage_cost(provider_usage, rate_in, rate_in * (factor or 1), rate_out)
+
+
+def _rates_for_tokens(spec, tokens):
     long_context = LONG_CONTEXT.get((spec.provider, spec.model))
-    if long_context and usage["input_tokens"] > long_context[0]:
-        rate_in, rate_out = map(Decimal, long_context[1])
-    writes = Decimal(cache_creation_input_tokens or 0)
-    return (rate_in * usage["input_tokens"] + rate_in * (CACHE_WRITE_MULTIPLIER - 1) * writes
-            + rate_out * usage["output_tokens"]) / MILLION
+    return tuple(map(Decimal, long_context[1] if long_context and tokens > long_context[0] else spec.rates))
+
+
+def _call_allowance(model, output_tokens):
+    rate_in, rate_out = _rates_for_tokens(_spec(model), SMALL_CALL_INPUT_ALLOWANCE)
+    return (rate_in * SMALL_CALL_INPUT_ALLOWANCE * CACHE_WRITE_LONG + rate_out * output_tokens) / MILLION
 
 
 def _json_args(text):
@@ -165,10 +185,12 @@ def run_trial(provider, model, case, *, before_call, max_turns, max_output_token
             result = "provider_error"
             break
         usage = turn["usage"]
+        billing = _cost(model, usage, turn.get("usage_details")) if price_api else None
         turns.append({key: turn.get(key) for key in (
-            "response_id", "model", "status", "usage", "usage_details", "service_tier", "incomplete_reason",
-            "stop_reason")} | {"elapsed_seconds": round(time.perf_counter() - step_started, 4)})
-        if usage is None:
+            "response_id", "model", "provider_reported_model", "status", "usage", "usage_details", "service_tier", "incomplete_reason",
+            "stop_reason")} | {"elapsed_seconds": round(time.perf_counter() - step_started, 4),
+                               "cost_estimate_usd": str(billing) if billing is not None else None})
+        if usage is None or price_api and billing is None:
             metering_complete = False
             if price_api:
                 # A billable call whose usage is unknown makes the spend estimate unaccountable.
@@ -176,7 +198,7 @@ def run_trial(provider, model, case, *, before_call, max_turns, max_output_token
                 break
         else:
             if price_api:
-                observed_cost += _cost(model, usage, turn.get("cache_creation_input_tokens") or 0)
+                observed_cost += billing
             for key in observed_usage:
                 observed_usage[key] += usage[key]
         if turn["status"] != "completed":
@@ -238,7 +260,7 @@ def _manifest(args, cases):
             "model_specs": [{"label": spec.label, "provider": spec.provider, "model": spec.model,
                              "usd_per_million_input_output": spec.rates, "rate_source": spec.rate_source}
                             for spec in specs],
-            "limits": "Standard-rate equivalent before cache adjustments and tax. The local spend stop is approximate. Review provider billing, especially after a timeout."}
+            "limits": "Standard text rates include reported cache buckets. For unspecified Anthropic write TTL the estimate uses the higher rate. The local spend stop is approximate. Review provider billing, especially after a timeout."}
     if args.explicit_specs:
         providers = {spec.provider for spec in specs}
         manifest.update(
@@ -263,8 +285,7 @@ def _preflight(args, cases, manifest):
     per_call = {}
     if not args.ollama:
         for spec in args.specs:
-            per_call[spec.label] = (None if spec.rates is None else str(_cost(spec.label, {
-                "input_tokens": SMALL_CALL_INPUT_ALLOWANCE, "output_tokens": args.max_output_tokens})))
+            per_call[spec.label] = None if spec.rates is None else str(_call_allowance(spec.label, args.max_output_tokens))
     known = [Decimal(v) for v in per_call.values() if v is not None]
     worst = max(known) * calls_bound if known and len(known) == len(per_call) else None
     return {
@@ -296,11 +317,15 @@ def _schedule(cases, repeats, models):
                 yield c, rep, model
 
 
-def load_reviewer_suite(path):
+def load_reviewer_suite(path, *, require_reviewed=False):
     """Load the same row structure as author fixtures from a separately held file."""
-    if path.stat().st_size > 2_000_000:
+    with path.open("rb") as stream:
+        contents = stream.read(2_000_001)
+    if len(contents) > 2_000_000:
         raise ValueError("synthetic suite exceeds 2 MB")
-    source = _json_args(path.read_text(encoding="utf-8-sig"))
+    if require_reviewed and not reviewed_replay_suite(contents):
+        raise ValueError("Hosted replay requires built-in cases or an unchanged synthetic suite reviewed in the project manifest.")
+    source = _json_args(contents.decode("utf-8-sig"))
     if not source or set(source) != {"origin", "cases"} or source.get("origin") != "synthetic":
         raise ValueError("expected a JSON object declaring synthetic origin and cases")
     cases = source.get("cases")
@@ -444,8 +469,7 @@ def replay(args, cases, provider):
         nonlocal calls
         if args.live:
             # Settled spend plus this trial's observed usage plus an allowance for the pending call.
-            estimate = _cost(model, {"input_tokens": SMALL_CALL_INPUT_ALLOWANCE,
-                                     "output_tokens": args.max_output_tokens})
+            estimate = _call_allowance(model, args.max_output_tokens)
             if calls >= args.max_api_calls or spend + observed + estimate > args.max_usd:
                 return False
             calls += 1
@@ -573,7 +597,8 @@ def main(argv=None):
     args.explicit_specs = bool(specs)
     args.specs = specs or default_specs()
     try:
-        cases = load_reviewer_suite(args.suite) if args.suite else load_cases(None if args.split == "all" else args.split)
+        cases = (load_reviewer_suite(args.suite, require_reviewed=args.live) if args.suite
+                 else load_cases(None if args.split == "all" else args.split))
     except (ValueError, OSError) as exc:
         p.error(str(exc))
     if args.suite:
