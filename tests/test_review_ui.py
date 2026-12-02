@@ -186,3 +186,53 @@ class ReviewDownloadTests(unittest.TestCase):
             self.assertIn(text, html)
         self.assertIn(b"Not estimated", out["comparison_metrics.csv"])
         self.assertIn(b"comparison,open", out["decision_gates.csv"])
+
+
+@unittest.skipUnless((DEMO / "experiment_manifest.json").exists(), "demo dataset with allocations not generated")
+class RunBindingTests(AppCase):
+    """Finance and decision state belong to one run; the form accepts every input the gates require."""
+
+    def held(self, name):
+        state = self.app.session_state.filtered_state
+        return {key: value for key, value in state.items() if str(key).startswith(f"review:{name}:")}
+
+    def test_state_keys_name_the_run(self):
+        first = ui_review._state("finance", "cmp1", {"run_provenance": {"run_id": "runA"}})
+        second = ui_review._state("finance", "cmp1", {"run_provenance": {"run_id": "runB"}})
+        self.assertNotEqual(first, second)
+
+    def test_form_records_safety_approval_downside_value_and_incidents(self):
+        self.show("Upgrade value")
+        click(self.app, "Recalculate scenario")
+        entries = {"Critical failure definition": "Wrong shipment status or missed escalation",
+                   "Limits approval reference": "SVC-LIMITS-7", "Maximum critical failure rate (0-1)": "0.05",
+                   "Minimum service rate (0-1)": "0.5", "Maximum degradation (0-1)": "0.05",
+                   "Safety approval reference": "SAFETY-APPROVAL-3",
+                   "Downside assessment reference": "DOWNSIDE-REVIEW-2",
+                   "Value per extra success": "25", "Value evidence reference": "FIN-VALUE-9"}
+        for widget in self.app.text_input:
+            if widget.label in entries:
+                widget.input(entries[widget.label])
+        next(w for w in self.app.selectbox if w.label.startswith("Material downside")).select("Yes")
+        click(self.app, "Assess decision")
+        self.assertFalse(self.app.error, [item.value for item in self.app.error])
+        decision = next(iter(self.held("decision").values()))
+        bindings = decision["bindings"]
+        self.assertEqual(bindings["safety"]["approval_ref"], "SAFETY-APPROVAL-3")
+        self.assertEqual(bindings["downside"], {"material": True, "assessed": True, "reference": "DOWNSIDE-REVIEW-2"})
+        self.assertEqual(bindings["value"]["evidence_ref"], "FIN-VALUE-9")
+        downside = next(gate for gate in decision["gates"] if gate["gate"] == "downside")
+        self.assertEqual(downside["status"], "passed")
+        self.assertIsNotNone(bindings["comparison"]["population"])
+
+    def test_a_new_run_does_not_show_the_older_package_or_decision(self):
+        self.show("Upgrade value")
+        click(self.app, "Recalculate scenario")
+        click(self.app, "Assess decision")
+        self.assertTrue(self.held("finance") and self.held("decision"))
+        for key, held in self.held("finance").items():
+            stale = json.loads(json.dumps(held))
+            stale["package"]["bindings"]["run_id"] = "run-older"
+            self.app.session_state[key] = stale
+        self.app.run()
+        self.assertTrue(any("No finance package yet" in item.value for item in self.app.caption))

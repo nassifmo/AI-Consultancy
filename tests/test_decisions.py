@@ -52,6 +52,8 @@ def record(**changes):
         "scope": {"population": "in-scope roots", "enrolment_window": ["2026-03-01", "2026-03-15"],
                   "checkpoint_days": 7, "unit": "enquiry"},
         "validation": {"status": "decision_grade", "design_valid": True, "reasons": []},
+        "population_ids": {"human_baseline": [f"H{i}" for i in range(200)],
+                           "agent_v2": [f"A{i}" for i in range(200)]},
         "metrics": {"verified_resolution_rate": {
             "verified_rate": {"human_baseline": 0.8, "agent_v2": 0.9},
             "difference": {"point": 0.1, "unknown_range": [0.1, 0.1],
@@ -183,7 +185,7 @@ def test_material_intermediate_failures_count_toward_safety(tmp_path):
     ({"bindings": {"run_id": RUN_ID, "comparison_id": "cmpOTHER", "outcome": "verified_resolution"}},
      "finance_wrong_pair"),
     ({"views": {"handling": {"status": "modeled", "delta_per_enquiry": "0.80"},
-                "downstream": {"status": "reconciled", "net_per_enquiry": {"a": "1", "b": "1"}}}},
+                "downstream": {"status": "reconciled", "net_per_enquiry": {"human_baseline": "1", "agent_v2": "1"}}}},
      "handling_cost_incomplete"),
 ])
 def test_finance_gate_rejects_placeholder_wrong_pair_unreviewed_and_modeled(tmp_path, change, problem):
@@ -215,7 +217,7 @@ def test_wrong_comparison_pair_and_descriptive_design_cannot_pass(tmp_path):
 def test_lower_cost_cannot_bypass_service_requirements(tmp_path):
     candidate = [episode(f"A{i}", "agent_v2", resolved=i < 100) for i in range(200)]
     cheap = finance(views={"handling": {"status": "complete", "delta_per_enquiry": "-3.00"},
-                           "downstream": {"status": "reconciled", "net_per_enquiry": {"h": "1", "a": "0"}},
+                           "downstream": {"status": "reconciled", "net_per_enquiry": {"human_baseline": "1", "agent_v2": "0"}},
                            "scenario": {"status": "conditional", "worst_case": "1.00"}})
     decision = decide(analysis(None, candidate), package=cheap, tmp_path=tmp_path)
     assert decision["suggested_action"] in {"retain_comparator", "targeted_retest"}
@@ -226,7 +228,7 @@ def test_costlier_candidate_without_evidenced_value_is_not_expanded(tmp_path):
     # Net change: 0.80 handling - 1.30 downstream = -0.50, so cheaper; expansion allowed.
     assert decision["suggested_action"] == "propose_monitored_expansion"
     costly = finance(views={"handling": {"status": "complete", "delta_per_enquiry": "4.00"},
-                            "downstream": {"status": "reconciled", "net_per_enquiry": {"h": "0", "a": "0"}},
+                            "downstream": {"status": "reconciled", "net_per_enquiry": {"human_baseline": "0", "agent_v2": "0"}},
                             "scenario": {"status": "conditional", "worst_case": "40.00"}})
     decision = decide(package=costly, tmp_path=tmp_path / "b")
     assert decision["suggested_action"] == "collect_evidence"
@@ -504,3 +506,49 @@ def test_evidence_summary_is_an_allowlist(tmp_path):
     accepted, rejected = validate_items([{"kind": "discrepancy", "statement": "Check Q1", "evidence_ids": ["Q1"],
                                           "numbers": []}], set(package["evidence_ids"]), set())
     assert accepted and not rejected
+
+
+# ---------------------------------------------------------------- binding to the compared enquiries
+
+
+def test_clean_enquiries_outside_the_comparison_cannot_dilute_critical_failures(tmp_path):
+    """20 critical failures in 200 compared enquiries stay 10% when 600 clean enquiries are added elsewhere."""
+    candidate = [episode(f"A{i}", "agent_v2", critical=i < 20) for i in range(200)]
+    outside = [episode(f"X{i}", "agent_v2") for i in range(600)]
+    decision = decide(analysis(None, candidate + outside), tmp_path=tmp_path)
+    assert decision["suggested_action"] != "propose_monitored_expansion"
+    assert gate(decision, "serious_incident")["status"] == "failed"
+    assert decision["arms"]["candidate"]["n"] == 200
+    assert decision["arms"]["candidate"]["critical_failures"] == 20
+
+
+def test_later_critical_errors_count_not_only_the_first_reply(tmp_path):
+    candidate = [episode(f"A{i}", "agent_v2", any_reply=i < 20) for i in range(200)]
+    decision = decide(analysis(None, candidate), tmp_path=tmp_path)
+    assert gate(decision, "serious_incident")["status"] == "failed"
+
+
+def test_comparison_without_its_enquiry_list_cannot_pass(tmp_path):
+    bare = record()
+    bare.pop("population_ids")
+    decision = decide(comparison=bare, tmp_path=tmp_path)
+    assert gate(decision, "comparison")["status"] == "open"
+    assert decision["suggested_action"] != "propose_monitored_expansion"
+
+
+def test_downstream_direction_survives_a_sorted_json_round_trip(tmp_path):
+    """Saving and reopening a package sorts keys; the downstream delta is read by policy name, not order."""
+    package = finance(views={"handling": {"status": "complete", "delta_per_enquiry": "0.80"},
+                             "downstream": {"status": "reconciled",
+                                            "net_per_enquiry": {"human_baseline": "2.00", "agent_v2": "0.70"}},
+                             "scenario": {"status": "conditional", "break_even_per_extra_success": "8.00",
+                                          "worst_case": "12.00"}})
+    reopened = json.loads(json.dumps(package, sort_keys=True))
+    assert list(reopened["views"]["downstream"]["net_per_enquiry"]) == ["agent_v2", "human_baseline"]
+    first = decide(package=package, tmp_path=tmp_path)
+    second = decide(package=reopened, tmp_path=tmp_path / "b")
+    assert first["suggested_action"] == second["suggested_action"]
+    assert gate(first, "economic_direction") == gate(second, "economic_direction")
+    unnamed = finance(views={**package["views"], "downstream": {"status": "reconciled",
+                                                                 "net_per_enquiry": {"x": "1", "y": "0"}}})
+    assert decide(package=unnamed, tmp_path=tmp_path / "c")["suggested_action"] != "propose_monitored_expansion"

@@ -111,10 +111,8 @@ class InterfaceTests(unittest.TestCase):
         show_view(app, "Upgrade value")
         threshold = "Break-even value per extra success"
         self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "9.75 USD")
-        self.assertTrue(any("Agree on the critical failure limit" in item.value for item in app.markdown))
-        next(item for item in app.number_input if item.label == "Maximum critical failure rate (%)").set_value(1.0).run()
-        self.assertTrue(any("Review failures and retest" in item.value for item in app.markdown))
-        self.assertTrue(any("7 of 348 eligible enquiries" in item.value for item in app.markdown))
+        self.assertTrue(any("7 verified" in item.value and "348 eligible" in item.value for item in app.caption),
+                        [item.value for item in app.caption])
         self.assertTrue(any("Shipment or container mismatch · 6 enquiries" in item.value for item in app.markdown))
         self.assertTrue(any("Required escalation step missed · 1 enquiry" in item.value for item in app.markdown))
         app.selectbox(key="upgrade_priority").select("verified_resolution").run()
@@ -131,29 +129,19 @@ class InterfaceTests(unittest.TestCase):
         self.assertAlmostEqual(float(metrics["Cost change per request with assumed loss"].split()[0]),
                                float(metrics["Cost change per request"].split()[0]) + 1, places=2)
 
-    def test_decision_value_and_approval_are_scoped_to_the_outcome(self):
+    def test_failure_panel_suggests_no_action_and_takes_no_decision_inputs(self):
+        """One decision engine: the failure panel shows evidence; limits and value evidence go to its form."""
         app = AppTest.from_file(ROOT / "app.py", default_timeout=25).run()
         app.number_input[1].set_value(200)
         next(button for button in app.button if button.label == "Run evaluation").click().run()
         show_view(app, "Upgrade value")
-
-        def get_widget(widgets, label):
-            return next(item for item in widgets if item.label.startswith(label))
-
-        get_widget(app.number_input, "Value of one additional success").set_value(20.0).run()
-        get_widget(app.selectbox, "Basis for the value").select("company_estimate").run()
-        get_widget(app.text_input, "Source or assumption").set_value("Approved for this $20 scenario").run()
-        get_widget(app.number_input, "Value of one additional success").set_value(25.0).run()
-        self.assertEqual(get_widget(app.selectbox, "Basis for the value").value, "illustrative")
-        self.assertFalse(any(item.label.startswith("Source or assumption") for item in app.text_input))
-
-        get_widget(app.selectbox, "Basis for the value").select("company_estimate").run()
-        get_widget(app.text_input, "Source or assumption").set_value("Approval for one-hour outcome only").run()
-        get_widget(app.number_input, "Resolution time target").set_value(120).run()
         self.assertFalse(app.exception)
-        self.assertIsNone(get_widget(app.number_input, "Value of one additional success").value)
-        self.assertEqual(get_widget(app.selectbox, "Basis for the value").value, "illustrative")
-        self.assertFalse(any(item.label.startswith("Source or assumption") for item in app.text_input))
+        self.assertIn("Critical failures to review", [item.value for item in app.subheader])
+        self.assertNotIn("Decision and next action", [item.value for item in app.subheader])
+        labels = [item.label for item in app.number_input] + [item.label for item in app.selectbox]
+        self.assertFalse(any(label.startswith(("Maximum critical failure rate (%)", "Basis for the value"))
+                             for label in labels))
+        self.assertFalse(any(item.label == "Download decision brief" for item in app.get("download_button")))
 
     def test_upload_only_materializes_recognized_exports_in_a_temporary_folder(self):
         body = zip_bytes((

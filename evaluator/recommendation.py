@@ -61,8 +61,11 @@ NEXT_ACTIONS = {
 
 
 def _critical_risk(rows, limit):
-    failures = [row["root_enquiry_id"] for row in rows if row.get("initial_failure") is True]
-    unknown = [row["root_enquiry_id"] for row in rows if row.get("initial_failure") is None]
+    """Critical failures at any reply, counted exactly as evaluator.decisions counts them."""
+    from .decisions import _critical
+
+    failures = [row["root_enquiry_id"] for row in rows if _critical(row) is True]
+    unknown = [row["root_enquiry_id"] for row in rows if _critical(row) is None]
     counts = {"eligible": len(rows), "verified_failures": len(failures), "unknown": len(unknown)}
     bounds = [len(failures) / len(rows), (len(failures) + len(unknown)) / len(rows)] if rows else None
     status = "unavailable"

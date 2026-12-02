@@ -15,8 +15,8 @@ import streamlit as st
 from evaluator.analysis import DEFAULT_CONFIG, analyze_exports
 from evaluator.claim_reader import OllamaClaimReader
 from evaluator.exports import TABLES
-from evaluator.reporting import format_measure, label, make_downloads, metric_basis, metric_evidence, metric_rows, operational_rows, render_decision_brief, write_run_bundle
-from evaluator.recommendation import VALUE_BASES, assess_recommendation, case_review_actions
+from evaluator.reporting import format_measure, label, make_downloads, metric_basis, metric_evidence, metric_rows, operational_rows, write_run_bundle
+from evaluator.recommendation import assess_recommendation, case_review_actions
 from evaluator.upgrade_value import assess_error_loss_scenario, assess_upgrade
 from evaluator.verification import _settings
 from evaluator.grading import grade_enquiry
@@ -565,35 +565,16 @@ def _upgrade_value(result):
 
 
 def _render_decision(result, assessment, decision_scope, value_scope, *, additional_loss_per_1000=None):
-    st.subheader("Decision and next action")
+    """Failure evidence only. The suggested action comes from the single decision engine further down."""
+    st.subheader("Critical failures to review")
     if (result.get("input_quality") or {}).get("review_required", {}).get("required"):
         st.warning("Data issues need review before expansion. See Data readiness for the affected records.")
-    left, right = st.columns(2)
-    limit = left.number_input("Maximum critical failure rate (%)", min_value=0.0, max_value=100.0,
-                              value=None, step=0.5, key=f"decision_critical_limit:{decision_scope}", placeholder="Set a limit",
-                              help="Use the limit agreed with the service owner. Unknown results can increase the possible failure rate.")
-    value_scope += f":{assessment['value_per_success']}"
-    basis = right.selectbox("Basis for the value per success", list(VALUE_BASES),
-                            format_func=VALUE_BASES.get, key=f"decision_value_basis:{value_scope}",
-                            disabled=assessment["value_per_success"] is None)
-    value_evidence = None
-    if basis != "illustrative" and assessment["value_per_success"] is not None:
-        value_evidence = st.text_input("Source or assumption for this business value", max_chars=280,
-                                       key=f"decision_value_evidence:{value_scope}:{basis}",
-                                       help="Give a short reference to the finance record or approved estimate. Leave out private details.")
     decision = assess_recommendation(
         result, assessment["comparator"], assessment["treatment"], assessment["priority"],
-        target_seconds=assessment["target_seconds"], value_per_success=assessment["value_per_success"],
-        value_basis=basis if assessment["value_per_success"] is not None else None,
-        value_evidence=value_evidence,
-        max_critical_rate=limit / 100 if limit is not None else None,
-        additional_loss_per_1000=additional_loss_per_1000,
+        target_seconds=assessment["target_seconds"], value_per_success=None,
     )
-    st.markdown(f"**{decision['title']}**")
-    st.write(decision["reason"])
-    st.write(decision["next_step"])
-    st.write(f"**Suggested reviewers**  {decision['suggested_reviewer']}")
-    st.write(f"**What would change the recommendation**  {decision['reconsider_when']}")
+    st.caption("This panel lists evidence only. The suggested action, its limits and its review are in "
+               "**Suggested action and review** below, which uses only the enquiries of the validated comparison.")
     failure_reviews = decision["failure_reviews"]
     if failure_reviews:
         st.markdown(f"**What failed under {label(assessment['treatment'])}**")
@@ -607,29 +588,13 @@ def _render_decision(result, assessment, decision_scope, value_scope, *, additio
     critical = decision["critical_check"]
     if critical["bounds"]:
         lower, upper = (format_measure(value, "rate") for value in critical["bounds"])
-        st.caption(f"Possible critical failure rate in this sample: {lower} to {upper}. "
-                   f"{critical['verified_failures']:,} verified, {critical['unknown']:,} unknown, {critical['eligible']:,} eligible.")
-    if decision["net_uncertainty"]:
-        interval = decision["net_uncertainty"]
-        lower, upper = (format_measure(value, assessment["currency"]) for value in interval["bounds"])
-        st.caption(f"Modeled net value range with sampling and missing outcomes: {lower} to {upper} per request "
-                   f"({interval['confidence_level']:.0%} clustered bootstrap).")
-        if interval["critical_upper"] is not None:
-            st.caption(f"Upper critical failure estimate including unknowns and sampling: "
-                       f"{format_measure(interval['critical_upper'], 'rate')}.")
-        st.caption("The range holds the selected value and cost allocation rules fixed.")
-    elif decision["uncertainty_gap"]:
-        st.caption(decision["uncertainty_gap"])
-    loss_scenario = decision["downstream_loss_scenario"]
-    if loss_scenario and loss_scenario["sampling_net_value_bounds"] is not None:
-        lower, upper = (format_measure(value, assessment["currency"]) for value in loss_scenario["sampling_net_value_bounds"])
-        st.caption(f"With the assumed downstream loss, the modeled range is {lower} to {upper} per request.")
-    st.caption("The service owner reviews the recommendation. Synthetic examples illustrate the decision rules.")
-    with st.expander("Decision evidence and downloads"):
+        st.caption(f"Critical failures at any reply in this sample: {lower} to {upper}. "
+                   f"{critical['verified_failures']:,} verified, {critical['unknown']:,} unknown, "
+                   f"{critical['eligible']:,} eligible.")
+    with st.expander("Failure evidence and download"):
         if critical["failure_episode_ids"]:
-            examples = critical["failure_episode_ids"][:8]
-            st.write("**Verified critical enquiry IDs**  " + ", ".join(examples))
-            st.caption("Find an ID in Enquiry evidence. The result file includes the full list.")
+            st.write("**Verified critical enquiry IDs**  " + ", ".join(critical["failure_episode_ids"][:8]))
+            st.caption("Find an ID in Enquiry evidence. The download includes the full list.")
         if critical["unknown_episode_ids"]:
             st.write("**Enquiry IDs with unknown critical checks**  " + ", ".join(critical["unknown_episode_ids"][:8]))
         if failure_reviews:
@@ -637,11 +602,13 @@ def _render_decision(result, assessment, decision_scope, value_scope, *, additio
                 {"Finding": review["finding"], "Enquiry": case["enquiry_id"], "Source records": ", ".join(case["refs"])}
                 for review in failure_reviews for case in review["cases"][:5]
             ], hide_index=True)
-        left, right = st.columns(2)
-        left.download_button("Download decision brief", render_decision_brief(decision),
-                             file_name="shipment_ai_decision.html", mime="text/html", on_click="ignore")
-        right.download_button("Download decision evidence", json.dumps(decision, indent=2, allow_nan=False),
-                              file_name="shipment_ai_decision.json", mime="application/json", on_click="ignore")
+        evidence = {"comparator": assessment["comparator"], "candidate": assessment["treatment"],
+                    "critical_check": {key: value for key, value in critical.items() if key not in ("limit", "status")},
+                    "failure_reviews": failure_reviews,
+                    "unclassified_failure_episode_ids": decision["unclassified_failure_episode_ids"],
+                    "note": "Evidence only. The suggested action is in decision.json from Suggested action and review."}
+        st.download_button("Download failure evidence", json.dumps(evidence, indent=2, allow_nan=False),
+                           file_name="critical_failure_evidence.json", mime="application/json", on_click="ignore")
 
 
 def _reply_details(verification):

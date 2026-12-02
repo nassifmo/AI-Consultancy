@@ -57,7 +57,7 @@ Use the [replay guide](docs/REPLAY_QUICKSTART.md) for the scripted rehearsal, lo
 
 ### Compare cost against your service priority
 
-The **Decision and next action** panel shows the finding that drives the recommendation, the suggested reviewers, and the evidence that would change the recommendation. It checks the selected critical failure limit, attribution evidence, comparable costs and the basis for the business value. For verified identity and escalation failures it groups the affected enquiries and proposes replay tests tied to those checks. Open **Decision evidence and downloads** for case IDs, source references and the decision brief. Reviewers confirm the cause, choose a fix and approve any change to the rollout.
+The **Critical failures to review** panel lists verified critical failures at any reply, the affected enquiries and the replay tests proposed for identity and escalation failures. It suggests no action. The single suggested action comes from **Suggested action and review**, which uses only the enquiries of the validated comparison, the saved finance package of the same run, and the service, safety, downside and value evidence entered in its form. Reviewers confirm the cause, choose a fix and approve any change to the rollout.
 
 After running an evaluation, open **Upgrade value**. Choose a pair of handling policies and the outcome you want to value. You can use a verified correct first answer, a verified resolution, or a verified resolution within a time target you set. Each outcome uses all eligible requests as its denominator. The existing **Comparison** view also reports first-answer accuracy among assessable replies.
 

@@ -191,8 +191,14 @@ def load_bundle_analysis(bundle_path) -> tuple[dict, dict]:
 # ---------------------------------------------------------------- per-arm evidence
 
 
-def _rows(analysis, arm):
-    return [row for row in analysis.get("episodes", ()) if row.get("eligible") and row.get("assigned_arm") == arm]
+def _rows(analysis, arm, record=None):
+    """Eligible enquiries of one arm, limited to the comparison record's population when it names one."""
+    rows = [row for row in analysis.get("episodes", ()) if row.get("eligible") and row.get("assigned_arm") == arm]
+    population = ((record or {}).get("population_ids") or {}).get(arm)
+    if population is not None:
+        allowed = set(population)
+        rows = [row for row in rows if row["root_enquiry_id"] in allowed]
+    return rows
 
 
 def _critical(row):
@@ -378,14 +384,24 @@ def _finance_problems(package, record, analysis, requirements):
     return blocking, continuing
 
 
-def _economic_direction(package, degradation, requirements):
+def _downstream_delta(downstream, comparator, candidate):
+    """Candidate minus comparator downstream expense per enquiry, by named policy (never key order)."""
+    if downstream.get("status") == "reconciled" and downstream.get("delta_per_enquiry") is not None:
+        return Decimal(str(downstream["delta_per_enquiry"]))
+    if downstream.get("scope") in ("out_of_scope", "not_assessed") or not downstream.get("net_per_enquiry"):
+        return Decimal(0)
+    net = downstream["net_per_enquiry"]
+    if net.get(comparator) is None or net.get(candidate) is None:
+        raise ValueError("The downstream view does not name both compared policies.")
+    return Decimal(str(net[candidate])) - Decimal(str(net[comparator]))
+
+
+def _economic_direction(package, degradation, requirements, comparator, candidate):
     """retain, expand or value_needed from the reviewed finance package and the service change."""
     views = package.get("views") or {}
     try:
         handling = Decimal(str((views.get("handling") or {}).get("delta_per_enquiry")))
-        downstream = (views.get("downstream") or {}).get("net_per_enquiry") or {}
-        values = [Decimal(str(value)) for value in downstream.values()]
-        downstream_delta = values[1] - values[0] if len(values) == 2 else Decimal(0)
+        downstream_delta = _downstream_delta(views.get("downstream") or {}, comparator, candidate)
     except (InvalidOperation, ValueError, TypeError):
         return "value_needed", "The finance package does not state a usable cost change."
     net_change = handling + downstream_delta
@@ -430,8 +446,8 @@ def assess_decision(analysis, comparison_record, finance_package, requirements=N
     origin = (analysis.get("data_readiness") or {}).get("dataset_origin", "unconfirmed")
     illustrative = origin == "synthetic"
 
-    arms = {"comparator": arm_evidence(_rows(analysis, comparator), req),
-            "candidate": arm_evidence(_rows(analysis, candidate), req)}
+    arms = {"comparator": arm_evidence(_rows(analysis, comparator, record), req),
+            "candidate": arm_evidence(_rows(analysis, candidate, record), req)}
     verdicts = {role: _arm_verdict(arms[role], req) for role in arms}
     combined = {role: _combined(verdicts[role]) for role in arms}
     degradation = _degradation(arms, req)
@@ -482,8 +498,15 @@ def assess_decision(analysis, comparison_record, finance_package, requirements=N
                            f"The comparison is {status}: {', '.join(filter(None, reasons)) or 'no reason recorded'}.",
                            "Resolve the design and allocation findings, then rerun the comparison.",
                            reasons=reasons))
+    elif not all(isinstance((record.get("population_ids") or {}).get(arm), list) for arm in (comparator, candidate)):
+        gates.append(_gate("comparison", "open", "collect_evidence",
+                           "The comparison record does not list the enquiries it compared.",
+                           "Rerun the comparison so the decision is bound to its exact enquiries."))
     else:
-        gates.append(_gate("comparison", "passed", None, "The pair has a decision-grade comparison.", None))
+        gates.append(_gate("comparison", "passed", None,
+                           "The pair has a decision-grade comparison; service, safety and finance use only its "
+                           f"{sum(len(record['population_ids'][arm]) for arm in (comparator, candidate))} enquiries.",
+                           None))
 
     # 4. Evidence coverage.
     review = (analysis.get("input_quality") or {}).get("review_required") or {}
@@ -583,7 +606,7 @@ def assess_decision(analysis, comparison_record, finance_package, requirements=N
     # 10. Economic direction (only meaningful once finance passes).
     finance_ok = gates[-2]["status"] == "passed"
     if finance_ok:
-        direction, detail = _economic_direction(finance_package, degradation, req)
+        direction, detail = _economic_direction(finance_package, degradation, req, comparator, candidate)
         if direction == "retain":
             gates.append(_gate("economic_direction", "failed", "retain_comparator", detail,
                                "New cost, outcome or value evidence could change the comparison."))
@@ -617,7 +640,9 @@ def assess_decision(analysis, comparison_record, finance_package, requirements=N
         "bundle": {"run_id": (bundle or {}).get("run_id"), "bundle_sha256": (bundle or {}).get("bundle_sha256")},
         "run_id": run_id,
         "pair": {"comparator": comparator, "candidate": candidate},
-        "comparison": {"comparison_id": (record or {}).get("comparison_id"), "scope": (record or {}).get("scope")},
+        "comparison": {"comparison_id": (record or {}).get("comparison_id"), "scope": (record or {}).get("scope"),
+                       "population": canonical_hash((record or {}).get("population_ids") or {}),
+                       "validation_status": ((record or {}).get("validation") or {}).get("status")},
         "outcome": {"outcome": req["outcome"], "target_seconds": req["target_seconds"]},
         "service": req["service"], "safety": req["safety"], "downside": req["downside"],
         "value": {"value_per_success": req["value_per_success"], "evidence_ref": req["value_evidence_ref"]},

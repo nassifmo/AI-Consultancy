@@ -41,8 +41,10 @@ def record_pairs(result):
     return [(record["comparator"], record["candidate"]) for record in result.get("comparison_records", ())]
 
 
-def _state(name, comparison_id):
-    return f"review:{name}:{comparison_id}"
+def _state(name, comparison_id, result=None):
+    """Session key for one run and one comparison, so a new run never shows an older package or decision."""
+    run_id = ((result or {}).get("run_provenance") or {}).get("run_id") or "unsaved"
+    return f"review:{name}:{run_id}:{comparison_id}"
 
 
 # ------------------------------------------------------------------ comparison record
@@ -277,7 +279,7 @@ def _finance_form(result, record):
 
 def render_finance(result, policy, record):
     st.subheader("Financial assessment")
-    key = _state("finance", record["comparison_id"])
+    key = _state("finance", record["comparison_id"], result)
     try:
         inputs = _finance_form(result, record)
     except (ValueError, UnicodeDecodeError) as error:
@@ -288,10 +290,15 @@ def render_finance(result, policy, record):
             bundle = write_run_bundle(RUNS, result, policy)
             package = build_finance_package(bundle, record["comparison_id"], inputs)
             st.session_state[key] = {"package": package, "bundle": str(bundle)}
-            st.session_state.pop(_state("decision", record["comparison_id"]), None)
+            st.session_state.pop(_state("decision", record["comparison_id"], result), None)
         except (OSError, ValueError, KeyError) as error:
             st.error(str(error))
     held = st.session_state.get(key)
+    run_id = (result.get("run_provenance") or {}).get("run_id")
+    if held and ((held["package"].get("bindings") or {}).get("run_id") != run_id
+                 or (held["package"].get("bindings") or {}).get("comparison_id") != record["comparison_id"]):
+        st.session_state.pop(key, None)
+        held = None
     if not held:
         st.caption("No finance package yet for this comparison.")
         return None, None
@@ -351,18 +358,39 @@ def _requirements_form(record):
         max_critical = first.text_input("Maximum critical failure rate (0-1)", value="")
         min_service = second.text_input("Minimum service rate (0-1)", value="")
         degradation = third.text_input("Maximum degradation (0-1)", value="")
+        st.write("**Safety approval**")
+        first, second = st.columns(2)
+        confidence = first.text_input("Safety confidence (one-sided, 0.5-0.999)", value="0.95")
+        safety_ref = second.text_input("Safety approval reference", value="",
+                                       help="The reference of the approval that sets the safety confidence.")
+        st.write("**Downside evidence**")
+        first, second = st.columns(2)
+        material = first.selectbox("Material downside from wrong answers", ["Not assessed", "No", "Yes"])
+        downside_ref = second.text_input("Downside assessment reference", value="",
+                                         help="Required when a material downside exists.")
+        st.write("**Business value and incidents**")
+        first, second, third = st.columns(3)
+        value = first.text_input("Value per extra success", value="")
+        value_ref = second.text_input("Value evidence reference", value="")
+        incidents = third.text_input("Serious incident enquiry IDs (comma separated)", value="")
         submitted = st.form_submit_button("Assess decision")
     if not submitted:
         return None
     service = {"critical_failure_definition": definition.strip() or None, "approval_ref": approval.strip() or None,
                "max_critical_rate": max_critical.strip() or None, "min_service_rate": min_service.strip() or None,
                "max_degradation": degradation.strip() or None}
-    return {"outcome": outcome, "service": service}
+    downside = {"material": {"Not assessed": None, "No": False, "Yes": True}[material]}
+    if downside["material"] and downside_ref.strip():
+        downside.update(assessed=True, reference=downside_ref.strip())
+    return {"outcome": outcome, "service": service,
+            "safety": {"confidence": confidence.strip() or "0.95", "approval_ref": safety_ref.strip() or None},
+            "downside": downside, "value_per_success": value.strip() or None,
+            "value_evidence_ref": value_ref.strip() or None, "serious_incident_ids": _refs(incidents)}
 
 
 def render_decision(result, record, package, bundle):
     st.subheader("Suggested action and review")
-    key = _state("decision", record["comparison_id"])
+    key = _state("decision", record["comparison_id"], result)
     if package is None:
         st.caption("Build the finance package first; the decision binds to it.")
         return None, None

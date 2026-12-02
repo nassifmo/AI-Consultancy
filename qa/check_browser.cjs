@@ -79,25 +79,10 @@ async function check() {
     await show("Upgrade value");
     await until(() => see("9.73 USD"), "one-hour break-even value", debug);
     await shot("upgrade-value");
-    await reveal("h3", "Decision and next action");
-    await until(() => see("Agree on the critical failure limit"), "unset quality limit", debug);
-    await js(`(() => {
-      const field = Array.from(document.querySelectorAll('[data-testid="stNumberInput"]'))
-        .find(item => item.querySelector('label')?.textContent.includes('Maximum critical failure rate'));
-      const input = field?.querySelector('input');
-      if (!input) throw Error('Decision limit is missing');
-      input.scrollIntoView({block: 'center'});
-      input.focus();
-      input.select();
-    })()`);
-    await cdp("Input.insertText", {text: "1"});
-    await cdp("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13});
-    await cdp("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
-    await js("document.activeElement?.blur()");
-    await until(() => see("Review failures and retest"), "critical failure recommendation", debug);
-    await click("summary", "Decision evidence and downloads");
-    await until(async () => await see("Verified critical enquiry IDs") && await see("Download decision brief"),
-      "decision evidence and export", debug);
+    await reveal("h3", "Critical failures to review");
+    await until(() => see("Suggested action and review"), "single decision engine", debug);
+    await click("summary", "Failure evidence and download");
+    await until(async () => await see("Download failure evidence"), "failure evidence export", debug);
     await shot("decision");
     await show("Costs and settings");
     await shot("costs");
