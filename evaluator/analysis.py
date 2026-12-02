@@ -11,7 +11,7 @@ import platform
 from .cohorts import ARMS, assemble_episodes, assemble_operational_roots
 from .attribution import DEFAULT_SAFETY_CONFIDENCE, build_comparison_records
 from .company_qa import compare_company_qa
-from .comparisons import compare, design_diagnostics
+from .comparisons import apply_validated_status, compare, design_diagnostics
 from .economics import build_cost_ledger, overlapping_work_ids
 from .exports import load_exports, reference
 from .input_quality import assess_input_quality
@@ -215,6 +215,7 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
     comparisons = compare(groups, rows, diagnostics["comparison_status"], config, ledger)
     comparison_records = build_comparison_records(verifier, episodes, config,
                                                   legacy_status=diagnostics["comparison_status"])
+    apply_validated_status(comparisons, comparison_records)
     for row in enquiries:
         key = row["enquiry_id"]
         result = latest[key]

@@ -188,6 +188,46 @@ def compare(groups, group_rows, status, config, ledger):
     return output
 
 
+def apply_validated_status(comparisons, records):
+    """Bind each legacy dataset-wide comparison to the pair's validated comparison record.
+
+    The legacy comparison uses the dataset-wide assignment fields. It may be read causally only when the
+    validated record for the same pair (comparison-1.0, built from the experiment manifest and the
+    allocation roster) is decision-grade. Otherwise every metric is marked descriptive and the record's
+    status and reasons are carried, so no summary can show a causal reading the record does not support.
+    Legacy keys are kept; the added keys are ``validated_status``, ``validated_reasons``,
+    ``comparison_id`` and, per metric, ``validated_status``.
+    """
+    by_pair = {(record.get("comparator"), record.get("candidate")): record for record in records or ()}
+    for comparison in comparisons:
+        record = by_pair.get((comparison["comparator"], comparison["treatment"]))
+        if record is None:
+            status, reasons, comparison_id = "descriptive", [{
+                "code": "no_comparison_record",
+                "detail": "No validated comparison record exists for this pair."}], None
+        else:
+            validation = record.get("validation") or {}
+            status, reasons = validation.get("status", "descriptive"), list(validation.get("reasons") or ())
+            comparison_id = record.get("comparison_id")
+        comparison.update(validated_status=status, validated_reasons=reasons, comparison_id=comparison_id)
+        if status == "decision_grade":
+            for metric in comparison["metrics"].values():
+                metric["validated_status"] = status
+            continue
+        codes = ", ".join(reason.get("code", "") for reason in reasons) or "no reason recorded"
+        note = f"Validated comparison record is {status.replace('_', ' ')} ({codes}); shown as descriptive."
+        comparison["reason"] = f"{note} {comparison['reason']}" if comparison.get("reason") else note
+        for metric in comparison["metrics"].values():
+            metric["causal_interpretation"] = False
+            metric["validated_status"] = status
+            if metric.get("estimate") is not None:
+                metric["interpretation_limit"] = " ".join(
+                    part for part in (metric.get("interpretation_limit"), note) if part)
+        if comparison.get("capacity_status") == "randomized_estimate":
+            comparison["capacity_status"] = "descriptive"
+    return comparisons
+
+
 def _randomization_limit(rollout, eligible):
     dates = [date.fromisoformat(row["assignment_at"][:10]) for row in eligible]
     start, end = min(dates), max(dates)

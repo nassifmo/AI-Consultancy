@@ -58,7 +58,8 @@ class Fixture:
             run_delay=60, run_version=None, block="B1", allocate=True, duplicate=None, minutes=5.0):
         self.count += 1
         eid = f"E{self.count:04d}"
-        received = START + timedelta(hours=self.count % 500)
+        # Spread arrivals over the whole 30-day enrolment window so the roster covers every period.
+        received = START + timedelta(minutes=(self.count * 1297) % 43200)
         self.enquiries.append({"enquiry_id": eid, "customer_id": customer or f"C{self.count:04d}",
                                "received_at": iso(received), "enquiry_type": "status",
                                "contact_relation": "initial", "root_enquiry_id": eid})
@@ -247,6 +248,43 @@ def test_missing_allocation_keeps_the_roster_incomplete():
     record = fixture.record("human_baseline", "agent_v1")
     assert "missing_allocation" in codes(record)
     assert record["allocation"]["missing_allocation_ids"] == [f"E{fixture.count:04d}"]
+    assert record["allocation"]["roster_complete"] is False
+    assert record["validation"]["status"] == "blocked"
+    fixture.manifest = manifest(fixture.probabilities, extra={"explained_discrepancies": [
+        {"code": "missing_allocation", "review_ref": "REVIEW-ALLOC-9"}]})
+    record = fixture.record("human_baseline", "agent_v1")
+    assert "missing_allocation_explained" in codes(record)
+    assert record["validation"]["status"] == "descriptive"
+    assert record["allocation"]["roster_complete"] is False
+
+
+def test_roster_missing_a_whole_period_is_not_decision_grade():
+    """Removing a week of enquiries and allocations together leaves every allocation matched, but the roster
+    no longer covers the declared enrolment window."""
+    fixture = balanced(n=150)
+    assert fixture.record("human_baseline", "agent_v1")["validation"]["status"] == "decision_grade"
+    late = {row["enquiry_id"] for row in fixture.enquiries
+            if row["received_at"] >= "2026-03-20T00:00:00+00:00"}
+    assert late
+    fixture.enquiries = [row for row in fixture.enquiries if row["enquiry_id"] not in late]
+    fixture.allocations = [row for row in fixture.allocations if row["enquiry_id"] not in late]
+    fixture.episodes = [row for row in fixture.episodes if row["root_enquiry_id"] not in late]
+    record = fixture.record("human_baseline", "agent_v1")
+    assert "roster_period_gap" in codes(record)
+    assert record["allocation"]["period_gaps"][0]["first_day"] == "2026-03-20"
+    assert record["allocation"]["roster_complete"] is False
+    assert record["validation"]["status"] == "blocked"
+
+
+def test_allocations_dated_outside_the_window_are_not_decision_grade():
+    fixture = balanced()
+    for row in fixture.allocations[:10]:
+        row["assigned_at"] = "2026-02-15T00:00:00+00:00"
+    record = fixture.record("human_baseline", "agent_v1")
+    assert record["allocation"]["problems"]["allocation_outside_window"] == 10
+    assert "allocation_outside_window" in codes(record)
+    assert record["allocation"]["roster_complete"] is False
+    assert record["validation"]["status"] == "blocked"
 
 
 def test_crossovers_stay_in_their_assigned_group():
@@ -388,3 +426,46 @@ def test_generator_emits_experiment_files_only_for_randomized_designs():
     assert allocations[0].startswith("allocation_id,experiment_id,block_id,enquiry_id")
     manifest_doc = json.loads((DEMO / "experiment_manifest.json").read_text(encoding="utf-8"))
     assert manifest_doc["schema_version"] == "experiment-1.0"
+
+
+def test_legacy_comparisons_follow_the_validated_record(tmp_path):
+    """The dataset-wide comparison may not read causally when the pair's validated record is not
+    decision-grade, and the HTML summary and CSV carry the validated status."""
+    import csv
+    import shutil
+
+    from evaluator.reporting import make_downloads
+    from tests.reviewed_fixture import reviewed_fixture
+
+    policy = json.loads((PROJECT / "evaluator" / "policy.json").read_text(encoding="utf-8"))
+    clean = analyze_exports(DEMO, policy)
+    legacy = {(c["comparator"], c["treatment"]): c for c in clean["comparisons"]}
+    for record in clean["comparison_records"]:
+        pair = legacy[(record["comparator"], record["candidate"])]
+        assert pair["validated_status"] == record["validation"]["status"]
+        assert pair["comparison_id"] == record["comparison_id"]
+
+    exports = tmp_path / "exports"
+    shutil.copytree(DEMO, exports)
+    with (exports / "allocations.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    for row in rows[:40]:
+        row["assigned_at"] = "2025-12-15T00:00:00+00:00"
+    with (exports / "allocations.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    analysis = analyze_exports(reviewed_fixture(exports), policy)
+    assert {r["validation"]["status"] for r in analysis["comparison_records"]} == {"blocked"}
+    for comparison in analysis["comparisons"]:
+        assert comparison["validated_status"] == "blocked"
+        assert "allocation_outside_window" in {r["code"] for r in comparison["validated_reasons"]}
+        assert not any(m["causal_interpretation"] for m in comparison["metrics"].values())
+        assert comparison["capacity_status"] != "randomized_estimate"
+        assert "status" in comparison and "metrics" in comparison  # legacy keys kept
+    files = make_downloads(analysis)
+    html = files["summary.html"].decode("utf-8")
+    assert "Validated record" in html and "Randomized estimate" not in html and "Blocked" in html
+    table = list(csv.DictReader(files["comparisons.csv"].decode("utf-8-sig").splitlines()))
+    assert table and {row["validated_status"] for row in table} == {"blocked"}
+    assert {row["causal_interpretation"] for row in table} == {"False"}

@@ -34,9 +34,11 @@ Inputs (optional, through reviewed intake):
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import math
 
 import numpy as np
 from scipy import stats
@@ -225,6 +227,8 @@ def reconcile_allocations(data, verifier, experiment, enquiries_by_id):
             problems["undeclared_arm_or_block"] += 1
             continue
         status = "valid"
+        if at is not None and window is not None and not window[0] <= at < window[1]:
+            problems["allocation_outside_window"] += 1
         if at is None:
             status = "unverified_chronology"
         elif received is not None and at > received:
@@ -244,7 +248,63 @@ def reconcile_allocations(data, verifier, experiment, enquiries_by_id):
     missing = [enquiry_id for enquiry_id, enquiry in enquiries_by_id.items()
                if enquiry_id not in allocations and _is_population_root(data, enquiry, population_types, window)]
     problems["missing_allocation"] = len(missing)
-    return allocations, roster, problems, missing
+    gaps = roster_period_gaps(data, enquiries_by_id, population_types, window)
+    if gaps:
+        problems["roster_period_gap"] = len(gaps)
+    return allocations, roster, problems, missing, gaps
+
+
+GAP_ALPHA = 0.001
+MIN_ROOTS_FOR_GAP_CHECK = 20
+
+
+def roster_period_gaps(data, enquiries_by_id, population_types, window):
+    """Runs of whole days in the enrolment window with no in-scope enquiries, at an implausible length.
+
+    The roster can only cover the experiment if the export covers its enrolment window. Days are
+    counted in UTC over the window, limited to the export's study period and data cutoff. A run of
+    empty days is flagged when, at the observed daily rate, a Poisson count of zero over that run
+    has probability below 0.001 divided by the number of days (exp(-rate * L) < alpha / days).
+    """
+    if window is None:
+        return []
+    start, end = window
+    period = data.metadata.get("study_period")
+    if isinstance(period, (list, tuple)) and len(period) == 2:
+        bounds = [data.time("export_metadata", value) for value in period]
+        if bounds[0] is not None and bounds[0] > start:
+            start = bounds[0]
+        if bounds[1] is not None and bounds[1] < end:
+            end = bounds[1]
+    cutoff = getattr(data, "cutoff", None)
+    if cutoff is not None and cutoff < end:
+        end = cutoff
+    if end <= start:
+        return []
+    first_day, last_day = start.date(), (end - timedelta(microseconds=1)).date()
+    days = (last_day - first_day).days + 1
+    counts = Counter()
+    for enquiry in enquiries_by_id.values():
+        if _is_population_root(data, enquiry, population_types, window):
+            received = data.time("enquiries", enquiry.get("received_at"))
+            if start <= received < end:
+                counts[received.date()] += 1
+    total = sum(counts.values())
+    if total < MIN_ROOTS_FOR_GAP_CHECK:
+        return []
+    rate = total / days
+    limit = math.log(days / GAP_ALPHA)
+    gaps, run = [], []
+    for offset in range(days + 1):
+        day = first_day + timedelta(days=offset) if offset < days else None
+        if day is not None and counts.get(day, 0) == 0:
+            run.append(day)
+            continue
+        if run and rate * len(run) > limit:
+            gaps.append({"first_day": run[0].isoformat(), "last_day": run[-1].isoformat(), "days": len(run),
+                         "expected_enquiries": round(rate * len(run), 1)})
+        run = []
+    return gaps
 
 
 def _is_population_root(data, enquiry, population_types, window):
@@ -499,7 +559,7 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
     enquiries_by_id = {row["enquiry_id"]: row for row in data.tables.get("enquiries", ())}
     status = "descriptive"
     design_valid = False
-    blocks, allocations, roster, problems, missing_ids = [], {}, {}, Counter(), []
+    blocks, allocations, roster, problems, missing_ids, period_gaps = [], {}, {}, Counter(), [], []
     window = None
     refs = []
 
@@ -549,7 +609,8 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
         for item in _relevant_rollout_overrides(data, comparator, candidate, window):
             reasons.append(item)
 
-        allocations, roster, problems, missing_ids = reconcile_allocations(data, verifier, experiment, enquiries_by_id)
+        allocations, roster, problems, missing_ids, period_gaps = reconcile_allocations(
+            data, verifier, experiment, enquiries_by_id)
         blocks = allocation_blocks(experiment, roster)
         for row in blocks:
             if row["test"] == "invalid_probabilities":
@@ -565,8 +626,26 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
         for row in explained:
             reason("allocation_mismatch_explained", f"Block {row['block']} mismatch has a recorded explanation; "
                                                     "it stays descriptive.")
+        # Roster coverage: every eligible original enquiry in the window has one allocation dated inside
+        # the window, and no whole period is missing. These block unless a reviewed explanation names them.
+        explained_codes = {item.get("code") for item in experiment.get("explained_discrepancies") or ()
+                           if isinstance(item, dict) and item.get("code") and item.get("review_ref")}
+        coverage = []
+        gap_text = ", ".join(f"{gap['first_day']} to {gap['last_day']}" for gap in period_gaps[:5])
         for code, detail in (
-            ("missing_allocation", "Eligible enquiries have no allocation record."),
+            ("missing_allocation", "Eligible enquiries received in the enrolment window have no allocation record."),
+            ("allocation_outside_window", "Allocations are dated outside the declared enrolment window."),
+            ("roster_period_gap", f"Whole days of the enrolment window have no in-scope enquiries ({gap_text})."),
+        ):
+            if not problems.get(code):
+                continue
+            if code in explained_codes:
+                reason(f"{code}_explained", f"{detail} Count {problems[code]}; a reviewed explanation is recorded, "
+                                            "so the comparison stays descriptive.")
+            else:
+                reason(code, f"{detail} Count {problems[code]}; the roster does not cover the declared experiment.")
+                coverage.append(code)
+        for code, detail in (
             ("conflicting_assignment", "An enquiry has allocation records naming different policies or blocks."),
             ("post_handling", "An assignment was recorded after the first treatment-relevant event."),
             ("unverified_chronology", "The order of assignment and first handling cannot be established."),
@@ -600,7 +679,7 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
                  "enrolment_window": experiment.get("enrolment_window"), "checkpoint_days": days, "unit": "enquiry"}
         refs.extend(ref for row in population for ref in row["allocation_refs"][:1])
         design_valid = not [r for r in reasons if r["code"] not in {"allocation_diagnostic_insufficient"}]
-        status = "blocked" if unexplained else "descriptive"
+        status = "blocked" if unexplained or coverage else "descriptive"
 
     clusters = [len({row["customer_id"] for row in rows}) for rows in (left, right)]
     minimum = config["minimum_customers_per_arm_for_interval"]
@@ -626,7 +705,9 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
                        "statistical_precision": {metric: values["difference"]["precision_status"]
                                                  for metric, values in metrics.items()}},
         "allocation": {"blocks": blocks, "roster_complete": experiment is not None and not missing_ids
-                       and not problems.get("conflicting_assignment"),
+                       and not problems.get("conflicting_assignment")
+                       and not problems.get("allocation_outside_window") and not period_gaps,
+                       "period_gaps": period_gaps,
                        "problems": dict(problems), "missing_allocation_ids": sorted(missing_ids)[:200]},
         "counts": {"assigned": dict(assigned), "eligible": {comparator: len(left), candidate: len(right)},
                    "excluded": dict(excluded), "crossovers": crossovers["overrides"],

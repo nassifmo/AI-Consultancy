@@ -330,7 +330,8 @@ def _summary_html(result):
                 record.get("reason") or comparison.get("reason"), record.get("interpretation_limit"),
             ) if value)
             comparison_rows.append((
-                name, label(metric), format_measure(estimate, unit), limits, coverage_bounds, interpretation, reason,
+                name, label(metric), format_measure(estimate, unit), limits, coverage_bounds,
+                label(comparison.get("validated_status") or "not_validated"), interpretation, reason,
             ))
     ledger = result.get("cost_ledger", {})
     capabilities = result.get("readiness_assessment", {}).get("capabilities", [])
@@ -357,7 +358,7 @@ def _summary_html(result):
     confidence = config.get("confidence_level", 0.95)
     comparison_headings = (
         "Comparison", "Measure", "Difference", f"{confidence:.0%} sampling interval",
-        "Bounds with unknown outcomes", "Interpretation", "Reason",
+        "Bounds with unknown outcomes", "Validated record", "Interpretation", "Reason",
     )
     limitations = "".join(
         f"<li>{escape(str(item.get('message', item)) if isinstance(item, dict) else str(item))}</li>"
@@ -410,6 +411,33 @@ Grading policy {escape(str(provenance.get('policy_version') or 'unavailable'))}.
 """
 
 
+COMPARISON_FIELDS = (
+    "comparator", "treatment", "metric", "estimate", "unit", "interval_low", "interval_high",
+    "validated_status", "validated_reasons", "comparison_id", "causal_interpretation", "reason",
+    "interpretation_limit",
+)
+
+
+def comparison_rows(result):
+    """One row per legacy comparison metric, with the validated comparison record's status."""
+    rows = []
+    for comparison in result.get("comparisons", []):
+        reasons = ";".join(item.get("code", "") for item in comparison.get("validated_reasons") or ())
+        for metric, record in comparison.get("metrics", {}).items():
+            interval = record.get("interval") or (None, None)
+            rows.append({
+                "comparator": comparison["comparator"], "treatment": comparison["treatment"], "metric": metric,
+                "estimate": record.get("estimate"), "unit": record.get("unit"),
+                "interval_low": interval[0], "interval_high": interval[1],
+                "validated_status": comparison.get("validated_status") or "not_validated",
+                "validated_reasons": reasons, "comparison_id": comparison.get("comparison_id"),
+                "causal_interpretation": bool(record.get("causal_interpretation")),
+                "reason": record.get("reason") or comparison.get("reason"),
+                "interpretation_limit": record.get("interpretation_limit"),
+            })
+    return rows
+
+
 def make_downloads(result):
     """Render the same analysis for machine use, a spreadsheet, and review."""
     ledger = result.get("cost_ledger", {})
@@ -422,6 +450,8 @@ def make_downloads(result):
         ),
         "summary.html": _summary_html(result).encode("utf-8"),
     }
+    if result.get("comparisons"):
+        downloads["comparisons.csv"] = _csv(comparison_rows(result), COMPARISON_FIELDS)
     if "input_quality" in result:
         downloads["input_quality.csv"] = input_quality_csv(result)
     if result.get("operational_metrics"):

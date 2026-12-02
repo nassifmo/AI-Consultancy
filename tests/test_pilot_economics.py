@@ -135,3 +135,30 @@ def test_cli_returns_machine_readable_result():
     )
     data = json.loads(result.stdout)
     assert Decimal(data["observed_net_expense_reduction_per_enquiry"]) == Decimal(".50")
+
+
+def test_identical_invoice_source_lines_count_once_in_the_cli(input_data, tmp_path):
+    spend = input_data["buckets"][0]["candidate"]
+    spend.append(dict(spend[0], entry_id="DEMO-SUP-2-copy"))  # the same source line under another entry ID
+    spend.append(dict(spend[0]))  # an exact repeat of the row
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps(input_data), encoding="utf-8")
+    result = subprocess.run([sys.executable, "-m", "evaluator.pilot_economics", str(path)],
+                            cwd=ROOT, capture_output=True, text=True, check=True)
+    data = json.loads(result.stdout)
+    assert Decimal(data["incremental_handling_expense_per_enquiry"]) == Decimal(".80")
+    assert Decimal(data["observed_net_expense_reduction_per_enquiry"]) == Decimal(".50")
+    assert [(row["entry_id"], row["reason"]) for row in data["deduplicated_source_lines"]] == [
+        ("DEMO-SUP-2-copy", "repeated_source_line"), ("DEMO-SUP-2", "repeated_entry")]
+
+
+def test_conflicting_duplicate_source_lines_are_rejected(input_data, tmp_path):
+    spend = input_data["buckets"][0]["candidate"]
+    spend.append(dict(spend[0], entry_id="DEMO-SUP-2-copy", amount="331.00"))
+    with pytest.raises(ValueError, match="conflicting duplicate invoice source line"):
+        assess_pilot_economics(input_data)
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps(input_data), encoding="utf-8")
+    result = subprocess.run([sys.executable, "-m", "evaluator.pilot_economics", str(path)],
+                            cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 2 and "conflicting duplicate invoice source line" in result.stderr
