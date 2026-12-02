@@ -386,6 +386,12 @@ def _finance_problems(package, record, analysis, requirements):
 
 def _downstream_delta(downstream, comparator, candidate):
     """Candidate minus comparator downstream expense per enquiry, by named policy (never key order)."""
+    named = downstream.get("difference") or {}
+    if named:
+        if (named.get("comparator"), named.get("candidate")) != (comparator, candidate):
+            raise ValueError("The downstream view names a different pair of policies.")
+        if named.get("candidate_minus_comparator") is not None:
+            return Decimal(str(named["candidate_minus_comparator"]))
     if downstream.get("status") == "reconciled" and downstream.get("delta_per_enquiry") is not None:
         return Decimal(str(downstream["delta_per_enquiry"]))
     if downstream.get("scope") in ("out_of_scope", "not_assessed") or not downstream.get("net_per_enquiry"):

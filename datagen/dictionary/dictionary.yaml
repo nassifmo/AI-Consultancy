@@ -153,7 +153,7 @@ files:
     filename: case_history.csv
     format: csv
     primary_key: history_id
-    partner_source: Case field history (e.g. Salesforce CaseHistory2)
+    partner_source: Case field history (for example Salesforce CaseHistory, depending on the source system and enabled tracking)
     owner: CRM admin
     fields:
       - {name: history_id, type: string, required: true, description: "Unique change ID"}
@@ -183,7 +183,7 @@ files:
       - {name: handle_seconds, type: integer, required: false, description: "Accept to close"}
       - {name: acw_seconds, type: integer, required: false, description: "After-conversation work"}
       - {name: activity, type: enum, required: true, values: [handle_enquiry, handle_case, correct_ai_answer, follow_up], description: "Type of work"}
-      - {name: measurement_method, type: enum, required: true, values: [logged, timed, estimated], description: "Timing method. Use logged or timed only for observed active work. Estimated values are retained as evidence and excluded from measured effort and labour cost."}
+      - {name: measurement_method, type: enum, required: true, values: [logged, timed, estimated], description: "Use `logged` or `timed` only for observed active work. `estimated` is retained as evidence and excluded from measured effort and labour cost."}
 
   ai_invoice:
     id: E9

@@ -552,3 +552,12 @@ def test_downstream_direction_survives_a_sorted_json_round_trip(tmp_path):
     unnamed = finance(views={**package["views"], "downstream": {"status": "reconciled",
                                                                  "net_per_enquiry": {"x": "1", "y": "0"}}})
     assert decide(package=unnamed, tmp_path=tmp_path / "c")["suggested_action"] != "propose_monitored_expansion"
+
+
+def test_downstream_difference_for_another_pair_is_rejected(tmp_path):
+    views = finance()["views"]
+    swapped = {**views, "downstream": {**views["downstream"], "difference": {
+        "comparator": "agent_v2", "candidate": "human_baseline", "direction": "candidate_minus_comparator",
+        "candidate_minus_comparator": "1.30"}}}
+    decision = decide(package=finance(views=swapped), tmp_path=tmp_path)
+    assert decision["suggested_action"] != "propose_monitored_expansion"

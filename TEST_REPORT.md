@@ -1,5 +1,37 @@
 # Shipment evaluator meeting release verification
 
+## Fixes from Bahaa's review of 69b806e, 2 December 2026
+
+Bahaa's Windows run of `69b806e` gave 680 passed, 12 failed and 4 errors. We fixed each gap he
+listed and added a regression test for each.
+
+- **Windows demo.** Fixture writers in `datagen/` and `qa/` write `\n` line endings, and
+  `.gitattributes` stops Git converting fixture bytes. `tests/test_fixture_bytes.py` rejects a
+  new text write without an explicit newline. *Not yet verified on Windows:* Bahaa should
+  regenerate the datasets after pulling and rerun the suite.
+- **Intake, reader and KPI (sections 1–3).** The preview keeps enquiries whose required case never
+  opened. A reply over 6,000 characters is read up to a sentence or clause boundary, and only
+  claims inside the read part count. KPI exports list numerator, assessable-denominator and
+  unknown IDs separately. Uploads accept `company_qa.csv` and `ai_invoice_reconciliation.csv`.
+- **Comparison (section 4).** The older comparison table and HTML summary use the validated pair
+  record. A roster with allocations outside the enrolment window, missing allocations or an
+  implausible run of empty days blocks the comparison.
+- **Finance (section 5).** Differences are read by policy name. Handling, downstream and capacity
+  use only the comparison's enquiries and the declared period. A reversal must match the
+  original's payer, currency and enquiries and cannot exceed it. The standalone finance command
+  drops repeated invoice lines.
+- **Decision (section 6).** The decision engine uses only the comparison's enquiries; adding
+  600 clean enquiries outside a comparison with 20 critical failures in 200 no longer proposes
+  expansion. Critical failures count at any reply. The older suggested-action panel now lists
+  failure evidence only. Finance and decision state are keyed by run, and the decision form takes
+  safety approval, downside, value and incident evidence.
+- **Observed.** **729 tests and 233 subtests passed** on Linux, Python 3.11.18. The clean demo
+  package, pilot rehearsal, dictionary check and a nine-step browser walkthrough (intake, blocked
+  mismatch, timeline, finance, save, new revision, review, download, costs) passed with no
+  exceptions.
+- **Demo change.** With a January-only horizon, 18 February follow-up handling entries in the
+  clean demo are now excluded and listed, so that package's handling difference changes.
+
 ## Merge of the attribution, finance and decision work with the 2 December closeout
 
 Merged Bahaa's `472b484` with the attribution, finance and decision commits (`eb62d7d`). Conflicts
