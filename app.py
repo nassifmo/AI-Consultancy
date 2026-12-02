@@ -14,8 +14,8 @@ import streamlit as st
 
 from evaluator.analysis import DEFAULT_CONFIG, analyze_exports
 from evaluator.claim_reader import OllamaClaimReader
-from evaluator.exports import TABLES
-from evaluator.reporting import format_measure, label, make_downloads, metric_basis, metric_evidence, metric_rows, operational_rows, render_decision_brief, write_run_bundle
+from evaluator.exports import EXPORT_FILENAMES
+from evaluator.reporting import format_measure, label, make_downloads, metric_basis, metric_evidence, metric_id_rows, metric_rows, operational_rows, render_decision_brief, write_run_bundle
 from evaluator.recommendation import VALUE_BASES, assess_recommendation, case_review_actions
 from evaluator.upgrade_value import assess_error_loss_scenario, assess_upgrade
 from evaluator.verification import _settings
@@ -34,10 +34,8 @@ RUNS = HERE / "runs"
 POLICY = HERE / "evaluator" / "policy.json"
 MAX_UPLOAD = 100 * 1024**2
 MAX_EXPANSION = 300 * 1024**2
-EXPORT_FILES = {filename for filename, _ in TABLES.values()} | {
-    "export_metadata.json", "ai_invoice.csv", "staffing.csv", "rollout_log.csv",
-    "cost_parameters.json", "service_rules.yaml", "experiment_manifest.json", "allocations.csv", APPROVAL_FILENAME,
-}
+# Every file the evaluator loads, plus the copied service rules and the intake approval record.
+EXPORT_FILES = set(EXPORT_FILENAMES) | {"service_rules.yaml", APPROVAL_FILENAME}
 DEMONSTRATIONS = {
     "Three handling policies · clean demo": DATASETS / "release_1" / "demo" / "exports",
     "Tiny dataset": DATASETS / "release_1" / "tiny" / "exports",
@@ -271,7 +269,7 @@ def _metric_table_row(row, value, basis):
 def _metric_request_trace(rows, scope):
     sources = {
         f"{label(row['arm'])} · {row.get('label') or _metric_name(row['metric'])}": row
-        for row in rows if row.get("numerator_ids") or row.get("denominator_only_ids")
+        for row in rows if metric_id_rows(row)
     }
     if sources:
         with st.expander("Requests behind a measure"):
@@ -279,9 +277,8 @@ def _metric_request_trace(rows, scope):
             row = sources[key]
             st.write(metric_basis(row))
             st.dataframe(
-                [{"Initial enquiry": enquiry, "Counted in numerator": counted}
-                 for field, counted in (("numerator_ids", "Yes"), ("denominator_only_ids", "No"))
-                 for enquiry in row.get(field, [])],
+                [{"Initial enquiry": entry["id"], "Role in the calculation": entry["role"]}
+                 for entry in metric_id_rows(row)],
                 hide_index=True,
             )
             st.caption("Search for an ID in Enquiry evidence to review the shipment, replies and case records.")

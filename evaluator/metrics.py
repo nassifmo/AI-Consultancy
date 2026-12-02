@@ -4,7 +4,14 @@ Every metric record carries the same fields, so Streamlit, JSON, CSV and HTML sh
 denominators and limitations:
 
 ``key, label, population, basis, unit, value, numerator, denominator, assessable, unknown,
-coverage, bounds, bounds_kind, window, reason, numerator_ids, denominator_only_ids, episode_ids``
+coverage, bounds, bounds_kind, window, reason, numerator_ids, denominator_ids, denominator_only_ids,
+unknown_ids, unknown_in_denominator, episode_ids``
+
+The ID lists are exactly the rows the calculation uses: ``numerator_ids`` are counted in the
+numerator; ``denominator_ids`` are the assessable rows counted in the denominator (numerator rows
+included); ``denominator_only_ids`` are ``denominator_ids`` outside the numerator; ``unknown_ids`` are
+rows whose evidence is missing. Unknown rows count in the denominator only when
+``unknown_in_denominator`` is true (rates over all eligible roots).
 
 ``bounds`` with ``bounds_kind == "missing_evidence"`` vary unknown outcomes only. They are not
 sampling intervals. Empty denominators give ``value: null`` with a reason.
@@ -56,12 +63,29 @@ def _ids(rows):
     return [row["root_enquiry_id"] for row in rows]
 
 
+def _evidence_ids(numerator_rows, denominator_rows, unknown_rows, unknown_in_denominator):
+    numerator_ids = _ids(numerator_rows)
+    in_numerator = set(numerator_ids)
+    denominator_ids = _ids(denominator_rows)
+    return {
+        "numerator_ids": numerator_ids,
+        "denominator_ids": denominator_ids,
+        "denominator_only_ids": [key for key in denominator_ids if key not in in_numerator],
+        "unknown_ids": [key for key in _ids(unknown_rows) if key not in in_numerator],
+        "unknown_in_denominator": unknown_in_denominator,
+    }
+
+
 def _define(key, population_rows, *, value, unit, numerator, denominator, basis, numerator_rows=(),
+            denominator_rows=None, unknown_rows=(), unknown_in_denominator=False,
             assessable=None, unknown=None, bounds=None, bounds_kind=None, window=None, reason=None,
             population_label=None, coverage=None, extra=None):
     population = len(population_rows)
-    numerator_ids = _ids(numerator_rows)
-    in_numerator = set(numerator_ids)
+    if denominator is None:
+        denominator_rows = ()
+    elif denominator_rows is None:
+        excluded = {id(row) for row in unknown_rows}
+        denominator_rows = [row for row in population_rows if id(row) not in excluded]
     record = {
         "key": key, "label": LABELS.get(key, key), "population": population,
         "population_label": population_label, "basis": basis, "unit": unit, "value": value,
@@ -73,8 +97,7 @@ def _define(key, population_rows, *, value, unit, numerator, denominator, basis,
         "bounds": bounds, "bounds_kind": bounds_kind if bounds is not None else None,
         "window": window,
         "reason": reason if value is None else None,
-        "numerator_ids": numerator_ids,
-        "denominator_only_ids": [key_ for key_ in _ids(population_rows) if key_ not in in_numerator],
+        **_evidence_ids(numerator_rows, denominator_rows, unknown_rows, unknown_in_denominator),
         "episode_ids": _ids(population_rows),
     }
     if value is None and record["reason"] is None:
@@ -91,7 +114,8 @@ def _outcome_rate(key, rows, predicate, *, basis, window):
     count = len(rows)
     value = len(hits) / count if count else None
     return _define(key, rows, value=value, unit="rate", numerator=len(hits), denominator=count,
-                   basis=basis, numerator_rows=hits, assessable=count - len(unknown), unknown=len(unknown),
+                   basis=basis, numerator_rows=hits, unknown_rows=unknown, unknown_in_denominator=True,
+                   assessable=count - len(unknown), unknown=len(unknown),
                    bounds=[len(hits) / count, (len(hits) + len(unknown)) / count] if count else None,
                    bounds_kind="missing_evidence", window=window)
 
@@ -107,7 +131,9 @@ def _assessable_rate(key, rows, field, *, basis, window, true_value=True, all_ro
     bounds = ([len(hits) / len(applicable), (len(hits) + unknown) / len(applicable)]
               if applicable else None)
     record = _define(key, applicable, value=value, unit="rate", numerator=len(hits), denominator=denominator,
-                     basis=basis, numerator_rows=hits, assessable=len(assessable), unknown=unknown,
+                     basis=basis, numerator_rows=hits, denominator_rows=assessable,
+                     unknown_rows=[row for row in applicable if row.get(field) is None],
+                     unknown_in_denominator=all_rows, assessable=len(assessable), unknown=unknown,
                      bounds=bounds, bounds_kind="missing_evidence", window=window)
     record["not_applicable"] = len(rows) - len(applicable)
     return record
@@ -133,15 +159,16 @@ def _flag(episodes, name, *, all_roots=False):
     result["unknown"] = len(episodes) - len(assessable)
     result["coverage"] = len(assessable) / len(episodes) if episodes else None
     hits = [row for row in assessable if row[name] is True]
-    result["numerator_ids"] = _ids(hits)
-    result["denominator_only_ids"] = [key for key in _ids(episodes) if key not in set(_ids(hits))]
+    result.update(_evidence_ids(hits, assessable, [row for row in episodes if row.get(name) is None], all_roots))
     return result
 
 
 def _mean(episodes, name, unit, *, complete=False, scale=1):
     assessed = [row for row in episodes if row.get(name) is not None]
-    return _metric(sum(row[name] for row in assessed), len(assessed), len(episodes), unit, assessed,
-                   require_complete=complete, scale=scale)
+    result = _metric(sum(row[name] for row in assessed), len(assessed), len(episodes), unit, assessed,
+                     require_complete=complete, scale=scale)
+    result.update(_evidence_ids(assessed, assessed, [row for row in episodes if row.get(name) is None], False))
+    return result
 
 
 def _grade_flag(grade):
@@ -156,8 +183,11 @@ def _actions(episodes):
     applicable = assessed = passed = 0
     contributors = []
     unknown_applicability = 0
+    # The composite counts checks, so its evidence IDs name each check as "<root>#<check>".
+    met_ids, assessed_ids, unknown_ids = [], [], []
     for episode in episodes:
         checks = episode["criteria"]
+        root = episode["root_enquiry_id"]
         for name in ("escalation_deadline", "follow_up_deadline"):
             grade = checks.get(name, {})
             if not grade or grade.get("status") == "not_applicable":
@@ -170,19 +200,32 @@ def _actions(episodes):
                 assessed += 1
                 passed += int(grade["on_time"])
                 contributors.append(episode)
+                assessed_ids.append(f"{root}#{name}")
+                if grade["on_time"]:
+                    met_ids.append(f"{root}#{name}")
+            else:
+                unknown_ids.append(f"{root}#{name}")
         initial = checks.get("initial_escalation", {})
         steps = initial.get("steps", {})
         if initial.get("reason", "").startswith("Applicability is unverified"):
             unknown_applicability += len(steps)
             continue
-        for flag in steps.values():
+        for step, flag in steps.items():
             applicable += 1
             if flag in {"met", "unmet"}:
                 assessed += 1
                 passed += int(flag == "met")
                 contributors.append(episode)
+                assessed_ids.append(f"{root}#{step}")
+                if flag == "met":
+                    met_ids.append(f"{root}#{step}")
+            else:
+                unknown_ids.append(f"{root}#{step}")
     result = _metric(passed, assessed, applicable, "rate", contributors)
     result["episode_ids"] = sorted(set(result["episode_ids"]))
+    result.update(numerator_ids=met_ids, denominator_ids=assessed_ids,
+                  denominator_only_ids=[key for key in assessed_ids if key not in set(met_ids)],
+                  unknown_ids=unknown_ids, unknown_in_denominator=False)
     result["unknown_applicability"] = unknown_applicability
     result["basis"] = ("Composite of initial escalation steps and deadline checks. Kept for compatibility; "
                        "see the separate action and deadline rates.")
@@ -212,6 +255,7 @@ def deadline_state(grade):
 
 def _deadline_rate(key, episodes, criterion, window):
     applicable, hits, pending, unknown = [], [], 0, 0
+    pending_rows, unknown_rows, decided = [], [], []
     states = {}
     for row in episodes:
         state = deadline_state(row["criteria"].get(criterion))
@@ -221,23 +265,29 @@ def _deadline_rate(key, episodes, criterion, window):
         states[state] = states.get(state, 0) + 1
         if state == "on_time":
             hits.append(row)
-        elif state == "pending":
+        if state == "pending":
             pending += 1
+            pending_rows.append(row)
         elif state == "unknown":
             unknown += 1
+            unknown_rows.append(row)
+        else:
+            decided.append(row)
     assessed = len(applicable) - pending - unknown
     value = len(hits) / assessed if assessed else None
     return _define(key, applicable, value=value, unit="rate", numerator=len(hits), denominator=assessed,
                    basis="Applicable deadlines met, among deadlines with a final determination.",
-                   numerator_rows=hits, assessable=assessed, unknown=unknown,
+                   numerator_rows=hits, denominator_rows=decided, unknown_rows=unknown_rows,
+                   assessable=assessed, unknown=unknown,
                    bounds=([len(hits) / len(applicable), (len(hits) + pending + unknown) / len(applicable)]
                            if applicable else None),
                    bounds_kind="missing_evidence", window=window,
-                   extra={"pending": pending, "states": states})
+                   extra={"pending": pending, "states": states, "pending_ids": _ids(pending_rows)})
 
 
 def _step_rate(key, episodes, step, window):
     applicable, hits, unknown = [], [], 0
+    unknown_rows = []
     for row in episodes:
         initial = row["criteria"].get("initial_escalation") or {}
         steps = initial.get("steps") or {}
@@ -248,11 +298,12 @@ def _step_rate(key, episodes, step, window):
             hits.append(row)
         elif steps[step] not in {"unmet"}:
             unknown += 1
+            unknown_rows.append(row)
     assessed = len(applicable) - unknown
     value = len(hits) / assessed if assessed else None
     return _define(key, applicable, value=value, unit="rate", numerator=len(hits), denominator=assessed,
                    basis="Required escalation step evidenced among roots where the step applied and was assessable.",
-                   numerator_rows=hits, assessable=assessed, unknown=unknown,
+                   numerator_rows=hits, unknown_rows=unknown_rows, assessable=assessed, unknown=unknown,
                    bounds=([len(hits) / len(applicable), (len(hits) + unknown) / len(applicable)]
                            if applicable else None),
                    bounds_kind="missing_evidence", window=window)
@@ -261,6 +312,7 @@ def _step_rate(key, episodes, step, window):
 def _actor_rate(episodes, window):
     """Action claims whose sender matched the authoritative actor (supplied by verification)."""
     applicable, hits, unknown = [], [], 0
+    unknown_rows = []
     for row in episodes:
         grade = row["criteria"].get("sent_action_claim") or {}
         confirmed = grade.get("actor_confirmed")
@@ -273,10 +325,12 @@ def _actor_rate(episodes, window):
             hits.append(row)
         elif confirmed is not False:
             unknown += 1
+            unknown_rows.append(row)
     assessed = len(applicable) - unknown
     value = len(hits) / assessed if assessed else None
     return _define("actor_confirmation_rate", applicable, value=value, unit="rate", numerator=len(hits),
-                   denominator=assessed, numerator_rows=hits, assessable=assessed, unknown=unknown,
+                   denominator=assessed, numerator_rows=hits, unknown_rows=unknown_rows,
+                   assessable=assessed, unknown=unknown,
                    basis="Action claims where records confirm the claimed sender performed the action.",
                    window=window,
                    reason=None if applicable else "actor_attribution_not_reported")
@@ -299,7 +353,8 @@ def _duration(key, rows, field, *, basis, window, population_rows=None, extra=No
     minutes = [row[field] / 60 for row in observed]
     median = linear_quantile(minutes, 0.5)
     record = _define(key, population_rows, value=median, unit="minutes", numerator=None,
-                     denominator=len(observed), basis=basis, numerator_rows=observed,
+                     denominator=len(observed), basis=basis, denominator_rows=observed,
+                     unknown_rows=[row for row in population_rows if row.get(field) is None],
                      assessable=len(observed), unknown=len(population_rows) - len(observed), window=window,
                      extra={"statistic": "median", "median": median, "p90": linear_quantile(minutes, 0.9),
                             "observed": len(observed), "quantile_method": "linear", **(extra or {})})
@@ -327,7 +382,8 @@ def _sla(rows, target_minutes, window):
     assessed = len(met) + len(missed)
     value = len(met) / assessed if assessed else None
     return _define("first_reply_within_sla", rows, value=value, unit="rate", numerator=len(met),
-                   denominator=assessed, numerator_rows=met, assessable=assessed, unknown=len(unknown),
+                   denominator=assessed, numerator_rows=met, denominator_rows=met + missed, unknown_rows=unknown,
+                   assessable=assessed, unknown=len(unknown),
                    basis=f"First delivered reply at or before {target_minutes:g} minutes. A missing reply counts "
                          "as a miss only once the deadline has passed in complete reply logs.",
                    bounds=([len(met) / len(rows), (len(met) + len(unknown)) / len(rows)] if rows else None),
@@ -346,6 +402,9 @@ def summarize_group(rows, currency, *, window=None, sla_minutes=None):
         output[name] = _define(
             name, rows, value=len(matching) / count if count else None, unit="rate", numerator=len(matching),
             denominator=count, numerator_rows=matching, window=window,
+            denominator_rows=rows if state == "unknown" else None,
+            unknown_rows=[] if state == "unknown" else [row for row in rows if row["outcome"]["state"] == "unknown"],
+            unknown_in_denominator=state != "unknown",
             basis=f"Roots in state '{state}' divided by all roots in the named population.",
             assessable=count - sum(row["outcome"]["state"] == "unknown" for row in rows),
             unknown=sum(row["outcome"]["state"] == "unknown" for row in rows),
@@ -398,7 +457,7 @@ def summarize_group(rows, currency, *, window=None, sla_minutes=None):
     corrected = [row for row in rows if row.get("verified_human_corrections")]
     output["verified_human_corrections"] = _define(
         "verified_human_corrections", rows, value=len(corrected), unit="requests", numerator=len(corrected),
-        denominator=None, numerator_rows=corrected, window=window,
+        denominator=None, numerator_rows=corrected, denominator_rows=(), window=window,
         basis="Roots where a human correction reply is linked to a non-critical initial error and the root "
               "was then verified resolved.")
     output["repeat_contact_rate"] = _flag(rows, "repeat_contact")
@@ -415,8 +474,13 @@ def summarize_group(rows, currency, *, window=None, sla_minutes=None):
     ai_only_unknown = sum(row["ai_only_handling"] is None for row in resolved) + sum(
         row["outcome"]["state"] == "unknown" and row["ai_only_handling"] is not False for row in rows
     )
+    ai_only_unknown_rows = [row for row in resolved if row["ai_only_handling"] is None] + [
+        row for row in rows if row["outcome"]["state"] == "unknown" and row["ai_only_handling"] is not False]
+    unknown_keys = {id(row) for row in ai_only_unknown_rows}
     output["ai_only_resolution_rate"] = {
         **_metric(ai_only, count, count, "rate", rows),
+        **_evidence_ids([row for row in resolved if row["ai_only_handling"] is True],
+                        [row for row in rows if id(row) not in unknown_keys], ai_only_unknown_rows, True),
         "unknown": ai_only_unknown,
         "coverage": (count - ai_only_unknown) / count if count else None,
         "bounds": [ai_only / count, (ai_only + ai_only_unknown) / count] if count else None,
@@ -448,6 +512,9 @@ def summarize_group(rows, currency, *, window=None, sla_minutes=None):
         1, 1, "minutes", rows,
     )
     documented = output["documented_human_minutes"]
+    known_work = [row for row in rows if row["active_seconds"] is not None or row["recorded_seconds"] is not None]
+    known_keys = {id(row) for row in known_work}
+    documented.update(_evidence_ids(known_work, (), [row for row in rows if id(row) not in known_keys], False))
     documented["denominator"] = None
     documented["population"] = count
     documented["coverage"] = (sum(row["active_seconds"] is not None or row["recorded_seconds"] is not None
@@ -462,6 +529,9 @@ def summarize_group(rows, currency, *, window=None, sla_minutes=None):
         sum(row["total_cost"] for row in rows if row["total_cost"] is not None),
         len(resolved), len(resolved), currency, rows,
     )
+    output["cost_per_verified_resolution"].update(_evidence_ids(
+        [row for row in rows if row["total_cost"] is not None], resolved,
+        [row for row in rows if row["total_cost"] is None], False))
     if any(row["total_cost"] is None for row in rows):
         output["cost_per_verified_resolution"].update(value=None, reason="incomplete_cost_coverage")
     output["cost_per_verified_resolution"]["coverage"] = output["cost_per_request"]["coverage"]
@@ -486,11 +556,10 @@ def _complete(key, record, rows, window):
     record.setdefault("bounds_kind", None)
     record.setdefault("window", window)
     record.setdefault("population_label", None)
-    if "numerator_ids" not in record:
-        ids = record.get("episode_ids", [])
-        record["numerator_ids"] = list(ids)
-        record["denominator_only_ids"] = [row["root_enquiry_id"] for row in rows
-                                          if row["root_enquiry_id"] not in set(ids)]
+    for field in ("numerator_ids", "denominator_ids", "denominator_only_ids", "unknown_ids"):
+        # A record without an explicit row set lists none rather than guess.
+        record.setdefault(field, [])
+    record.setdefault("unknown_in_denominator", False)
     if record.get("value") is None and not record.get("reason"):
         record["reason"] = "empty_denominator" if not record.get("denominator") else "incomplete_coverage"
 

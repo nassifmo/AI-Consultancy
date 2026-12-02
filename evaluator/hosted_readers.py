@@ -319,7 +319,14 @@ class HostedClaimReader(BoundedClaimReader):
         self._authorized_structured.add(message)
 
     def _within_reviewed_snapshot(self, texts):
-        return texts[-1] in self._reviewed_replies and (len(texts) == 1 or texts[0] in self._reviewed_questions)
+        """Allow a reviewed reply, or an exact prefix of one (the part read within the input cap)."""
+        reply = texts[-1]
+        if len(texts) > 1 and texts[0] not in self._reviewed_questions:
+            return False
+        if reply in self._reviewed_replies:
+            return True
+        return bool(reply.strip()) and any(
+            len(reviewed) > len(reply) and reviewed.startswith(reply) for reviewed in self._reviewed_replies)
 
     # Accounting --------------------------------------------------------------
 

@@ -36,7 +36,8 @@ METRIC_NAMES = {
 SUMMARY_METRICS = tuple(METRIC_NAMES)
 METRIC_FIELDS = ("arm", "metric", "label", "value", "unit", "numerator", "denominator", "population",
                  "assessable", "unknown", "coverage", "bounds", "bounds_kind", "basis", "window", "reason",
-                 "numerator_ids", "denominator_only_ids")
+                 "numerator_ids", "denominator_ids", "denominator_only_ids", "unknown_ids",
+                 "unknown_in_denominator")
 
 
 def label(key):
@@ -195,6 +196,36 @@ def metric_basis(row):
     if row.get("metric") in {"cost_per_request", "cost_per_verified_resolution"}:
         return f"{numerator:,.2f} {row.get('unit', '')} / {denominator:,}"
     return f"{numerator} / {denominator}"
+
+
+ID_ROLES = (
+    ("numerator_ids", "Numerator"),
+    ("denominator_only_ids", "Denominator only"),
+    ("unknown_ids", "Unknown"),
+)
+
+
+def metric_id_rows(row):
+    """One entry per evidence ID, with the role it plays in the calculation."""
+    unknown_role = "Unknown (in denominator)" if row.get("unknown_in_denominator") else "Unknown (excluded)"
+    return [{"id": identifier, "role": unknown_role if field == "unknown_ids" else role}
+            for field, role in ID_ROLES for identifier in row.get(field) or ()]
+
+
+def metric_ids_html(rows):
+    """Evidence ID lists for each summary measure, taken from the calculation's row sets."""
+    items = []
+    for row in rows:
+        if row["metric"] not in SUMMARY_METRICS:
+            continue
+        parts = []
+        for entry_role in dict.fromkeys(entry["role"] for entry in metric_id_rows(row)):
+            ids = [entry["id"] for entry in metric_id_rows(row) if entry["role"] == entry_role]
+            parts.append(f"<p><strong>{escape(entry_role)}</strong> ({len(ids):,}): {escape(', '.join(ids))}</p>")
+        if parts:
+            items.append(f"<details><summary>{escape(label(row['arm']))} · {escape(label(row['metric']))}"
+                         f"</summary>{''.join(parts)}</details>")
+    return ("<h2>Requests behind each measure</h2>" + "".join(items)) if items else ""
 
 
 def metric_evidence(row):
@@ -365,6 +396,7 @@ Grading policy {escape(str(provenance.get('policy_version') or 'unavailable'))}.
 <h2>Service quality, human effort, and cost</h2>
 <p>Bounds marked missing-evidence vary unknown outcomes only. They are not sampling intervals.</p>
 <div class="table">{_html_table(('Group', 'Measure', 'Result', 'Basis', 'Evidence', 'Evidence gap'), summary_rows)}</div>
+{metric_ids_html(metric_rows(result))}
 {operations_html}
 {qa_html}
 <h2>Deployment comparisons</h2>

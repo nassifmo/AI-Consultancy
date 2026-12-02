@@ -63,6 +63,7 @@ Earlier reports, research notes and scripts live on Bahaa's machine (`C:/Users/u
 not in this repo yet.
 
 ## Decisions log
+- 2026-12-02: Review fixes for Components 1–3. The intake preview keeps enquiries whose required case never opened in the case-handling population, using the evaluator's escalation window; a status enquiry whose threshold was crossed only after its first reply is flagged as depending on that reply's review. Uploads accept every file the evaluator loads. A reply over the 6,000-character reader cap is read up to the last sentence or clause boundary outside a quotation; only claims quoted inside the read part count, the read and unread character ranges are recorded, and the reply stays in review. Hosted readers accept an exact prefix of a reviewed reply and nothing else. KPI exports list numerator, assessable-denominator and unknown IDs separately, from the rows each calculation uses.
 - 2026-12-02: First implementation plan closeout verifies the original intake at use, records per-reply and metric evidence, and verifies synthetic inputs before hosted tests. See the [closeout report](../TEST_REPORT.md#first-implementation-plan-closeout-2-december-2026). Hosted preflight and live testing have separate recorded results. Carrier validation remains pending.
 - 2026-11: Scope set to AI customer-service agent; workflow = shipment-status/delay enquiries; CMA CGM first pilot target.
 - 2026-11-03: Workflow and architecture plan concluded (see `docs/ARCHITECTURE_PLAN.md`); stack Python/SQLite/FastAPI/Streamlit.

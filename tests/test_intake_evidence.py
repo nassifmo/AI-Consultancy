@@ -92,6 +92,33 @@ class MeasurementReadinessTests(unittest.TestCase):
         self.assertIsNone(results["company_qa"]["coverage"])
         self.assertTrue(results["company_qa"]["coverage_reason"])
 
+    def test_required_case_that_never_opened_stays_in_case_population(self):
+        with TemporaryDirectory() as temporary:
+            exports = build(temporary, total=3)
+            rows = list(csv.DictReader((exports / "enquiries.csv").open(encoding="utf-8")))
+            rows[0]["enquiry_type"] = "delay"
+            write_csv(exports / "enquiries.csv", rows)
+            write_csv(exports / "shipments.csv", [{"booking_ref": "BKG-1", "customer_id": "C1",
+                                                   "container_refs": "SYNU1234567", "destination": "NLRTM",
+                                                   "planned_arrival": "2026-03-10T00:00:00+00:00"}])
+            events = json.loads((exports / "tracking_events.json").read_text())
+            # The revised ETA is three days past plan and becomes available at 09:30. E000 is a
+            # delay enquiry, so its window runs to the cutoff and a case was required. The status
+            # enquiries were answered at 09:05, before the revision, so whether a case was
+            # required depends on whether that first reply is supported.
+            events.append({"event_id": "T2", "booking_ref": "BKG-1", "event_type": "TRANSPORT",
+                           "event_type_code": "ARRI", "classifier": "EST", "location": "NLRTM",
+                           "event_datetime": "2026-03-13T00:00:00+00:00",
+                           "event_created_datetime": "2026-03-05T09:30:00+00:00",
+                           "event_available_datetime": "2026-03-05T09:30:00+00:00"})
+            (exports / "tracking_events.json").write_text(json.dumps(events))
+            cases = by_key(measurement_readiness(load_exports(exports, analysis=True)))["case_handling"]
+        self.assertEqual((cases["population"], cases["usable"], cases["unknown"]), (3, 0, 3))
+        self.assertEqual(cases["affected_ids"], ["E000", "E001", "E002"])
+        counts = {r["reason"]: r["count"] for r in cases["reasons"]}
+        self.assertEqual(counts["required_case_not_opened"], 1)
+        self.assertEqual(counts["case_requirement_depends_on_reply"], 2)
+
     def test_company_coverage_and_tracking_availability_are_required(self):
         with TemporaryDirectory() as temporary:
             exports = build(temporary, total=2)

@@ -306,7 +306,58 @@ class MetricDefinitionTests(unittest.TestCase):
         self.assertEqual([round(bound, 6) for bound in verified["bounds"]], [0.6, 0.8])
         self.assertEqual(verified["bounds_kind"], "missing_evidence")
         self.assertEqual(sorted(verified["numerator_ids"]), [f"OK{i}" for i in range(6)])
-        self.assertEqual(sorted(verified["denominator_only_ids"]), ["BAD0", "BAD1", "UNK0", "UNK1"])
+        self.assertEqual(sorted(verified["denominator_only_ids"]), ["BAD0", "BAD1"])
+        self.assertEqual(sorted(verified["unknown_ids"]), ["UNK0", "UNK1"])
+        self.assertTrue(verified["unknown_in_denominator"])
+        self.assertEqual(sorted(assessable["unknown_ids"]), ["UNK0", "UNK1"])
+        self.assertFalse(assessable["unknown_in_denominator"])
+        for record in (assessable, verified):
+            self.assertNotIn("UNK0", record["numerator_ids"] + record["denominator_ids"])
+
+    def test_evidence_ids_are_exactly_the_rows_each_calculation_uses(self):
+        rows = [
+            row("A", first_answer_correct=True, first_answer_success=True, initial_failure=False,
+                repeat_contact=False, active_seconds=600, recorded_seconds=600, total_cost=2.0,
+                elapsed_resolution_seconds=600, first_reply_seconds=60, ai_only_handling=True,
+                criteria={"escalation_deadline": {"status": "met", "on_time": True},
+                          "initial_escalation": {"steps": {"opened_case": "met"}}}),
+            row("B", state="failed", first_answer_correct=False, first_answer_success=False,
+                initial_failure=True, repeat_contact=True, total_cost=3.0, first_reply_seconds=900,
+                criteria={"escalation_deadline": {"status": "unmet", "on_time": False},
+                          "initial_escalation": {"steps": {"opened_case": "unmet"}}}),
+            row("C", state="unknown", first_answer_success=None, first_reply_seconds=None,
+                criteria={"escalation_deadline": {"status": "unknown", "deadline_state": "unknown"},
+                          "initial_escalation": {"steps": {"opened_case": None}}}),
+        ]
+        metrics = summarize_group(rows, "USD", sla_minutes=10)
+        checked = 0
+        for key, record in metrics.items():
+            if not isinstance(record, dict) or "value" not in record:
+                continue
+            with self.subTest(metric=key):
+                numerator, denominator = set(record["numerator_ids"]), set(record["denominator_ids"])
+                unknown, only = set(record["unknown_ids"]), set(record["denominator_only_ids"])
+                self.assertFalse(unknown & (numerator | denominator), "an unknown row is listed as assessed")
+                self.assertEqual(only, denominator - numerator)
+                if record["unit"] == "rate" and isinstance(record.get("numerator"), int) and record["denominator"]:
+                    checked += 1
+                    self.assertEqual(len(numerator), record["numerator"])
+                    self.assertTrue(numerator <= denominator)
+                    expected = len(denominator) + (len(unknown) if record["unknown_in_denominator"] else 0)
+                    if key != "required_action_compliance":
+                        self.assertEqual(expected, record["denominator"])
+        self.assertGreater(checked, 5)
+        deadline = metrics["escalation_deadline_rate"]
+        self.assertEqual((deadline["numerator_ids"], deadline["denominator_ids"], deadline["unknown_ids"]),
+                         (["A"], ["A", "B"], ["C"]))
+        self.assertEqual(metrics["required_action_compliance"]["unknown_ids"],
+                         ["C#escalation_deadline", "C#opened_case"])
+        timing = metrics["time_to_first_reply_minutes"]
+        self.assertEqual((timing["numerator_ids"], timing["denominator_ids"], timing["unknown_ids"]),
+                         ([], ["A", "B"], ["C"]))
+        cost = metrics["cost_per_verified_resolution"]
+        self.assertEqual((cost["numerator_ids"], cost["denominator_ids"], cost["unknown_ids"]),
+                         (["A", "B"], ["A"], ["C"]))
 
     def test_every_metric_has_the_shared_definition_fields(self):
         metrics = summarize_group([row("A"), row("B", state="unknown")], "USD")
