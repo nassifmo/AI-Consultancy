@@ -226,6 +226,9 @@ def _readiness(result):
             st.json(record.get("usage") or {}, expanded=False)
     elif extraction:
         st.write(f"**Reply reader**  Local Ollama · {extraction['model']}")
+        if not extraction.get("reads"):
+            st.warning("The local model read no replies in this run, so reply findings stay unknown. "
+                       "Check that Ollama is running and the model is installed, then run again.")
         st.caption(f"Local model calls {extraction['reads']} of {extraction['max_reads']} allowed. "
                    "Each extracted claim is checked against operational records. See Enquiry evidence for review items.")
     else:
@@ -1005,6 +1008,8 @@ def main():
             if use_reader and use_hosted:
                 raise ValueError("Choose either the local Ollama reader or a hosted reader.")
             reader = OllamaClaimReader(model, max_reads=int(max_reads)) if use_reader else None
+            if reader is not None and (problem := reader.check_ready()):
+                raise ValueError(f"The local AI reader cannot run. {problem}")
             if use_hosted:
                 if dataset == UPLOAD:
                     raise ValueError("Hosted reads are limited to the bundled synthetic demonstrations. "

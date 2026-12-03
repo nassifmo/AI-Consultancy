@@ -45,6 +45,9 @@ class InterfaceTests(unittest.TestCase):
             def __init__(self, model, *, max_reads):
                 self.model, self.max_reads = model, max_reads
 
+            def check_ready(self):
+                return None
+
             def __call__(self, text):
                 messages.append(text)
                 return ReplyClaims(status_claims=(StatusClaim("departed", "vessel", "The vessel has departed."),))
@@ -235,6 +238,22 @@ class InterfaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocalReaderTests(unittest.TestCase):
+    def test_missing_ollama_stops_the_run_with_a_clear_message(self):
+        from evaluator.claim_reader import OllamaClaimReader
+
+        with patch.object(OllamaClaimReader, "check_ready",
+                          lambda self: "Ollama is not running on this computer. Install it from ollama.com."):
+            app = AppTest.from_file(ROOT / "app.py", default_timeout=60).run()
+            app.selectbox(key="shipment_source").select("S28 · Vessel status and ETA").run()
+            app.checkbox(key="shipment_read_claims").check().run()
+            next(button for button in app.button if button.label == "Run evaluation").click().run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("The local AI reader cannot run. Ollama is not running" in item.value
+                            for item in app.error), [item.value for item in app.error])
+        self.assertIsNone(app.session_state["shipment_analysis"] if "shipment_analysis" in app.session_state else None)
 
 
 class DrillDownTests(unittest.TestCase):

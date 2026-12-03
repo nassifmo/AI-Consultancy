@@ -55,6 +55,8 @@ def main() -> int:
         if options.ollama_model is not None:
             limit = 25 if options.max_claim_reads is None else options.max_claim_reads
             reader = OllamaClaimReader(options.ollama_model, max_reads=limit)
+            if problem := reader.check_ready():
+                raise ValueError(f"The local AI reader cannot run. {problem}")
         elif options.claim_provider is not None:
             from .hosted_readers import hosted_reader_for_exports, load_rate_card, preflight
 

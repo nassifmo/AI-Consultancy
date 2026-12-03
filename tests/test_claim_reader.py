@@ -202,3 +202,29 @@ def test_transport_failure_stops_further_chat_attempts():
 def test_truncated_output_requires_review():
     reader = reader_with_responses(chat_response(done_reason="length"))
     assert reader("A genuine sent reply") == ReplyClaims(state="needs_review")
+
+
+@pytest.mark.parametrize("response, expected", [
+    (requests.ConnectionError("refused"), "Ollama is not running on this computer"),
+    (OllamaResponse({"error": "model not found"}, status_code=404), "ollama pull local:instruct"),
+    (OllamaResponse({"capabilities": ["completion"], "remote_host": "https://example.com"}), "remote host"),
+    (OllamaResponse({"capabilities": ["embedding"]}), "cannot generate text"),
+    (OllamaResponse({"capabilities": ["completion"]}), None),
+])
+def test_check_ready_names_the_reason_before_any_reply_is_read(response, expected):
+    reader = OllamaClaimReader("local:instruct")
+    reader._session.post = Mock(side_effect=[response])
+    problem = reader.check_ready()
+    assert problem is None if expected is None else expected in problem
+    assert reader._session.post.call_args.args == ("http://127.0.0.1:11434/api/show",)
+
+
+def test_command_line_stops_with_a_clear_message_when_ollama_is_missing(monkeypatch, capsys):
+    from evaluator import __main__ as cli
+
+    monkeypatch.setattr(OllamaClaimReader, "check_ready", lambda self: "Ollama is not running on this computer.")
+    monkeypatch.setattr("sys.argv", ["evaluator", "--exports", "datagen/datasets/scenarios/S28/exports",
+                                     "--ollama-model", "qwen2.5:7b-instruct"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert "The local AI reader cannot run. Ollama is not running" in capsys.readouterr().err

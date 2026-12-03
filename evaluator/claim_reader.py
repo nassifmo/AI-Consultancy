@@ -385,6 +385,24 @@ class OllamaClaimReader(BoundedClaimReader):
     def _ready(self) -> bool:
         return self._local_model_is_ready()
 
+    def check_ready(self) -> str | None:
+        """None when Ollama runs locally with this model; otherwise a plain reason and how to fix it."""
+        try:
+            info = self._post("show", {"model": self.model})
+        except requests.HTTPError:
+            return (f"The model {self.model} is not installed in Ollama. "
+                    f"Run: ollama pull {self.model}")
+        except (requests.RequestException, ValueError, RecursionError):
+            return ("Ollama is not running on this computer (nothing answers at 127.0.0.1:11434). "
+                    "Install it from ollama.com, start it, then run the evaluation again.")
+        if info.get("remote_model") or info.get("remote_host"):
+            return f"The model {self.model} runs on a remote host. Use a model installed on this computer."
+        capabilities = info.get("capabilities")
+        if not (isinstance(capabilities, list) and "completion" in capabilities):
+            return f"The model {self.model} cannot generate text. Choose a chat model such as qwen2.5:7b-instruct."
+        self._model_ready = True
+        return None
+
     def _transport_failed(self) -> None:
         self._model_ready = False
 
