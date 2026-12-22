@@ -1,14 +1,9 @@
-# FYP: Independent AI Value Evaluator
+# FYP 78: Independent AI Value Evaluator
 
-Read `docs/PROJECT_CONTEXT.md` and `docs/ARCHITECTURE_PLAN.md` before doing any work.
+@AGENTS.md
 
-Working rules:
-- Base claims on trusted, checked sources (papers, official docs, reputable institutions). Never invent facts or sources.
-- Separate what is established from what is proposed or unverified.
-- Reports for the advisor: concise, main points only, written as "we".
-- Word output: black and white, 12pt minimum, footer = page number only.
-- Record new decisions in `docs/PROJECT_CONTEXT.md` (Decisions log).
+Read `AGENTS.md` (imported above) before any work. It holds the shared project context for every agent and team member. Then read `docs/PROJECT_CONTEXT.md` and, for design questions, the Fall final report on branch `fyp-78-project-documents`.
 
-Code:
-- Synthetic data generator lives in `datagen/` (see `datagen/README.md`). Run `python -m pytest -q datagen` before committing.
-- `docs/DATA_DICTIONARY.md` is generated from `datagen/dictionary/dictionary.yaml`; edit the YAML, then run `python -m datagen.dictionary_tools render`.
+Claude-specific notes:
+- Keep the rules in `AGENTS.md` section 4; they override convenience.
+- Record new decisions in `docs/PROJECT_CONTEXT.md` (Decisions log) and update `AGENTS.md` in the same change.
