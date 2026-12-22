@@ -1,0 +1,192 @@
+\chapter{Detailed Project Schedule}
+\label{app:schedule}
+
+\section{Calendar and Milestones}
+
+AUB's Spring 2026--27 classes run from 13 January to 27 April 2027 \cite{aubcal}. The plan counts 16 project weeks from Wednesday 13 January; each week ends on a Tuesday, and Week~16 ends on 4 May 2027 for final packaging and the defense. Work on the shipment core continues over the winter break. These dates are planning targets; official EECE~502 deadlines take precedence. Table~\ref{tab:milestones} lists the five milestones.
+
+\begin{table}[htbp]
+\centering
+\caption{Spring 2027 milestones.}
+\label{tab:milestones}
+\begin{tabularx}{\textwidth}{@{}P{1.0cm}P{1.2cm}P{2.3cm}Y@{}}
+\toprule
+\textbf{ID} & \textbf{Week} & \textbf{Date} & \textbf{Milestone and evidence} \\
+\midrule
+M1 & W2 & 26 Jan 2027 & Shipment core frozen: acceptance suite D2 passes, including ST1; held-out set frozen \\
+M2 & W6 & 23 Feb 2027 & Pilot go/no-go (latest date); benchmark results D3 delivered \\
+M3 & W10 & 23 Mar 2027 & Pilot or fallback findings D5 and the criteria-to-value workflow D4 \\
+M4 & W14 & 20 Apr 2027 & Transfer assessment D6 \\
+M5 & W16 & 4 May 2027 & Final release D1, final report and defense D7 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section[Work Packages, Dependencies, Effort and Division of Labor]{Work Packages, Dependencies, Effort\ and Division of Labor}
+
+Table~\ref{tab:workplan} lists the seven work packages with their dates, durations, dependencies (the ``Needs'' column), planned effort in hours and owners. Where both students share a package, the table names each student's part. Planned effort assumes about 12 hours per student per project week, with extra hours over the winter break for T1; it totals about 215 hours for Bahaa (B) and 190 hours for Mohamad (M). Mohamad acts as the analyst in the held-out benchmark, so Bahaa builds and labels the held-out set and Mohamad takes the I7 changes of T1 (Section~\ref{sec:testplan}); this keeps the held-out cases hidden from the analyst.
+
+\begingroup\small
+\begin{longtable}{@{}P{2.6cm}P{2.1cm}P{1.25cm}P{1.45cm}P{1.3cm}P{5.2cm}@{}}
+\caption{Spring 2027 work packages, dates, dependencies, planned effort and owners.}\label{tab:workplan}\\
+\toprule
+\textbf{Work package} & \textbf{Period} & \textbf{Weeks} & \textbf{Needs} & \textbf{Hours} & \textbf{Owner, tasks and output} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Work package} & \textbf{Period} & \textbf{Weeks} & \textbf{Needs} & \textbf{Hours} & \textbf{Owner, tasks and output} \\
+\midrule
+\endhead
+T1 Finish and freeze the shipment core & Winter break to W2 (to 26 Jan) & 2 + break & Fall prototype & B 15, M 25 & \textbf{Both.} Bahaa: container-matching fix and retest from the demonstration findings; ST1 on the final build. Mohamad: the I7 changes (coverage-gap flag, known-outcome estimate with tipping point, unknown-outcome limit, cross-file content-defect checks, streamed output); acceptance suite D2. Output: M1. \\
+\midrule
+T2 Pilot preparation and outreach & W1--W6 (13 Jan -- 23 Feb) & 6 & -- & B 30 & \textbf{Bahaa.} Follow up with CMA CGM and the companies identified with the MSFEA Career Center; data agreement, export specification, criteria document and reviewers. Output: M2 go/no-go. \\
+\midrule
+T3 Held-out benchmark against an analyst & W2--W5 (20 Jan -- 16 Feb) & 4 & M1 (T1) for scoring & B 35, M 30 & \textbf{Both.} Bahaa: freeze 300 held-out cases with at least 60 seeded critical failures by 26 Jan (fixture checkpoint), from new scenario variants, configuration and seed that the analyst does not see; first reference labels; ST2 after M1. Mohamad: analyst run with configured tools (ST6), then second labels once the analyst findings are frozen; ST3 (hosted models on synthetic cases). Both: adjudication. Output: D3. If gaps appear, the core is fixed and re-tested before the pilot. \\
+\midrule
+T4 Pilot or synthetic fallback & W7--W12 (24 Feb -- 6 Apr) & 6 & M2 (T2), D3 (T3) & B 40, M 40 & \textbf{Both.} Bahaa: intake, mapping and approvals; Mohamad: verification and adjudication. ST7. Findings at M3; Weeks 11--12 close the follow-up windows and run the targeted retest. Output: D5. \\
+\midrule
+T5 Company criteria to value and options & W4--W10 (3 Feb -- 23 Mar) & 7 & M1 (T1); pilot data from T4 & B 40, M 40 & \textbf{Both.} Bahaa: criteria document, AI-drafted formulas and Finance approval (C5), ST4; Mohamad: AI diagnosis and five-run ranking (C6), ST5. First on synthetic data, then on pilot data. Output: D4 at M3. \\
+\midrule
+T6 Expand to new fields & Preparation W8--W10 (3 -- 23 Mar); assessment W11--W14 (24 Mar -- 20 Apr) & 3 + 4 & Preparation: M1 (T1); assessment: M3 (T4, T5) & B 30, M 30 & \textbf{Both.} Preparation on public data: field mappings and criteria for the adjacent shipping workflow (Bahaa) and a second support field from public benchmark domains (Mohamad). Assessment after M3, applying the pilot findings. A pilot from another field is taken here. Output: D6 at M4. \\
+\midrule
+T7 Final release, report and defense & W15--W16 (21 Apr -- 4 May) & 2 & T1--T6 & B 25, M 25 & \textbf{Both.} Mohamad: full regression and release D1; Bahaa: final report; both: defense rehearsal. Output: M5. \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+Each package starts only when the milestones in its ``Needs'' column are reached. The critical path runs T1 $\rightarrow$ T3 $\rightarrow$ T4 $\rightarrow$ T6 assessment $\rightarrow$ T7: the pilot cannot start before the core is frozen (M1), the benchmark has shown the evaluator's accuracy (D3) and the go/no-go is taken (M2), and the expansion assessment needs the pilot findings (M3). T2 has slack until M2, T5 has about one week of slack before M3, and the T6 preparation needs only the frozen core, so it runs in parallel with T4.
+
+\section{Fall 2026 Work from November to the Winter Break}
+
+Table~\ref{tab:fallplan} gives the Fall schedule from November, as executed, and the work planned for the winter break before Spring Week~1. Dates match the iterations of Table~\ref{tab:iterations} and the meeting records of Appendix~\ref{app:minutes}.
+
+\begin{table}[htbp]
+\centering
+\caption{Fall 2026 work from November and the winter-break plan.}
+\label{tab:fallplan}
+\begin{tabularx}{\textwidth}{@{}P{2.6cm}Y P{3.4cm}@{}}
+\toprule
+\textbf{Dates} & \textbf{Work} & \textbf{Evidence or output} \\
+\midrule
+26 Oct -- 3 Nov & Domain comparison; scope fixed to shipment-status and delay enquiries; six-component architecture & Iteration I2; advisor review 3 Nov \\
+14 -- 23 Nov & Synthetic generator, scenario library and agent replay harness & Iteration I3; 61 expected results \\
+21 -- 25 Nov & Prototype tests and fixes (S28, S32, roster check); common core kept apart from each field's setup & Iteration I4; advisor review of the demonstration 24 Nov \\
+29 Nov -- 2 Dec & Finance package, decision gates and scoped ledger & Iteration I5; 729 tests \\
+1 -- 8 Dec & Design review of AI roles and privacy; ground-truth, runtime and local-reader validation & Iterations I6 and I7; Section~\ref{sec:validation} \\
+Dec & Final report and presentation & This report \\
+Winter break & T1 started: container-matching fix and the I7 changes & Feeds M1 (26 Jan) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Meetings and Reviews}
+
+The team holds a weekly review, with its day fixed in Week~1, to update the task board and this schedule. Advisor meetings continue weekly, or on the advisor's schedule, as in Fall (Appendix~\ref{app:minutes}). An advisor checkpoint is held at each milestone (Weeks 2, 6, 10, 14 and 16), and the weekly progress reports required by the course continue throughout the term.
+
+\section{Agile Re-planning Rules}
+
+The plan is re-planned at every milestone, based on the access, resources and results obtained:
+\begin{itemize}
+\item \textbf{No pilot by Week~6.} The unseen synthetic fallback starts, with new tracking histories, identifiers, allocation defects and cost schedules, and measures the same outcomes: traceability, reviewer agreement and review time. Outreach continues, so a late pilot can still run in the T6 window.
+\item \textbf{Pilot in another field.} The expansion track (T6) takes it, and the later milestones shift.
+\item \textbf{Benchmark finds gaps.} The core is fixed and re-tested before the pilot starts.
+\end{itemize}
+
+A pilot can start as soon as four conditions are met, and Week~6 is the latest go/no-go: (i)~the company agrees to participate; (ii)~written authorization covers a bounded, read-only, de-identified export; (iii)~a sample links enquiries to replies, tracking and actions; and (iv)~criteria and Operations and Finance reviewers are agreed. We expect to complete T1--T5 in full, with T4 on company data if authorization arrives by Week~6. T6 is expected to cover the adjacent shipping workflow fully and the second field at least on public benchmark data.
+
+\section{Risk Register}
+
+Table~\ref{tab:risks} lists the main project risks. Likelihood and impact are rated low, medium or high; each risk has a trigger that is checked at the weekly review and an owner who acts on it.
+
+\begingroup\small
+\begin{longtable}{@{}P{3.0cm}P{1.45cm}P{1.45cm}P{2.4cm}P{4.3cm}P{1.3cm}@{}}
+\caption{Project risk register.}\label{tab:risks}\\
+\toprule
+\textbf{Risk} & \textbf{Likeli\-hood} & \textbf{Impact} & \textbf{Trigger} & \textbf{Mitigation} & \textbf{Owner} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Risk} & \textbf{Likeli\-hood} & \textbf{Impact} & \textbf{Trigger} & \textbf{Mitigation} & \textbf{Owner} \\
+\midrule
+\endhead
+No company authorization by the go/no-go & Medium & High & No signed data agreement at W6 & Unseen synthetic fallback measures the same outcomes; outreach continues and a late pilot runs in the T6 window & Bahaa \\
+\midrule
+Company export cannot be linked & Medium & High & Readiness assessment shows missing keys or replies & Request the missing fields from the data dictionary; unknowns are bounded, never guessed; coverage gap reported (I7) & Bahaa \\
+\midrule
+Unequal evidence coverage biases a comparison & High & High & Coverage gap above 5 points between arms & Bounds beside every interval; coverage-gap flag; request delivery confirmations to reduce unknowns & Mohamad \\
+\midrule
+Local reader too inaccurate & Medium & Medium & ST3 below 90\% of the best hosted recall & Abstain to review; rules first; prompt revision; test Llama~3.1~8B and Mistral~7B on the same set (Table~\ref{tab:alt-models}) & Mohamad \\
+\midrule
+Low labelling agreement & Medium & Medium & $\kappa<0.80$ on the first 30 labelled cases & Labelling guide revised, then joint adjudication against the raw records & Bahaa \\
+\midrule
+Analyst sees held-out material before the benchmark & Low & High & Held-out folder opened before timing starts & Held-out set built by Bahaa from new scenario variants, configuration and seed; folder access logged; analyst findings frozen before second labelling & Bahaa \\
+\midrule
+Hosted benchmark cost overrun & Low & Low & Spend above USD~40 of the USD~50 cap & Hard cap in the provider's billing settings; fewer paired trials & Mohamad \\
+\midrule
+Schedule slip from coursework and exams & Medium & Medium & A task more than one week late at a weekly review & Re-plan at the next milestone; T6 scope reduced first & Both \\
+\midrule
+Laptop failure or data loss & Low & High & Hardware fault & Code and synthetic data in the repository and regenerable from seeds; company extracts re-exported from the approved snapshot (NT1) & Both \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\section{Gantt Chart}
+
+Figure~\ref{fig:gantt} shows the schedule. Bar shading shows the owner, and the dependencies of Table~\ref{tab:workplan} set the start of each bar: T3 scoring starts after M1, T4 starts after the M2 go/no-go, and the T6 assessment starts after the M3 findings, while the T6 preparation on public data needs only the frozen core.
+
+\begin{figure}[htbp]
+\centering
+\begingroup
+\setlength{\unitlength}{0.5mm}
+\definecolor{gB}{gray}{0.18}
+\definecolor{gM}{gray}{0.50}
+\definecolor{gJ}{gray}{0.76}
+\definecolor{ggrid}{gray}{0.85}
+\newcommand{\gweek}[2]{\put(\numexpr 125+11*#1\relax,214){\makebox(0,0){\footnotesize #2}}}
+\newcommand{\ggrid}[1]{\put(\numexpr 120+11*#1\relax,12){\color{ggrid}\line(0,1){196}}}
+\newcommand{\glabel}[2]{\put(0,#1){\makebox(0,0)[l]{\footnotesize #2}}}
+\newcommand{\gbar}[5]{%
+  \glabel{#1}{#2}%
+  \put(\numexpr 121+11*#3\relax,\numexpr #1-3\relax){\color{#5}\rule{\dimexpr 5.5mm*#4-1mm\relax}{3mm}}}
+\newcommand{\gmile}[3]{%
+  \glabel{#1}{\textbf{#2}}%
+  \put(\numexpr 125+11*#3\relax,#1){\makebox(0,0){\rotatebox{45}{\rule{1.8mm}{1.8mm}}}}}
+\newcommand{\gdot}[2]{\put(\numexpr 125+11*#2\relax,#1){\makebox(0,0){\(\bullet\)}}}
+\begin{picture}(310,222)
+  \put(0,214){\makebox(0,0)[l]{\footnotesize\textbf{Task or milestone (owner)}}}
+  \gweek{0}{Br}\gweek{1}{1}\gweek{2}{2}\gweek{3}{3}\gweek{4}{4}\gweek{5}{5}\gweek{6}{6}\gweek{7}{7}\gweek{8}{8}
+  \gweek{9}{9}\gweek{10}{10}\gweek{11}{11}\gweek{12}{12}\gweek{13}{13}\gweek{14}{14}\gweek{15}{15}\gweek{16}{16}
+  \ggrid{0}\ggrid{1}\ggrid{2}\ggrid{3}\ggrid{4}\ggrid{5}\ggrid{6}\ggrid{7}\ggrid{8}
+  \ggrid{9}\ggrid{10}\ggrid{11}\ggrid{12}\ggrid{13}\ggrid{14}\ggrid{15}\ggrid{16}\ggrid{17}
+  \gbar{200}{T1 Finish and freeze the core (Both)}{0}{3}{gJ}
+  \gbar{188}{T2 Pilot preparation (B)}{1}{6}{gB}
+  \gbar{176}{T3 Held-out benchmark (Both)}{2}{4}{gJ}
+  \gbar{164}{T4 Pilot or fallback (Both)}{7}{6}{gJ}
+  \gbar{152}{T5 Criteria to value, options (Both)}{4}{7}{gJ}
+  \gbar{140}{T6 Expansion: preparation (Both)}{8}{3}{gJ}
+  \gbar{128}{T6 Expansion: assessment (Both)}{11}{4}{gJ}
+  \gbar{116}{T7 Release, report, defense (Both)}{15}{2}{gJ}
+  \gmile{104}{Fixture checkpoint (B)}{2}
+  \gmile{92}{M1 Core frozen, 26 Jan}{2}
+  \gmile{80}{M2 Pilot go/no-go, 23 Feb}{6}
+  \gmile{68}{M3 Pilot findings, 23 Mar}{10}
+  \gmile{56}{M4 Transfer, 20 Apr}{14}
+  \gmile{44}{M5 Deliverables, 4 May}{16}
+  \glabel{32}{Weekly team review}
+  \gdot{32}{1}\gdot{32}{2}\gdot{32}{3}\gdot{32}{4}\gdot{32}{5}\gdot{32}{6}\gdot{32}{7}\gdot{32}{8}
+  \gdot{32}{9}\gdot{32}{10}\gdot{32}{11}\gdot{32}{12}\gdot{32}{13}\gdot{32}{14}\gdot{32}{15}\gdot{32}{16}
+  \glabel{20}{Advisor checkpoint}
+  \gdot{20}{2}\gdot{20}{6}\gdot{20}{10}\gdot{20}{14}\gdot{20}{16}
+\end{picture}
+
+\vspace{2mm}
+{\footnotesize
+\textcolor{gB}{\rule{4mm}{2.5mm}}~Bahaa lead\quad
+\textcolor{gM}{\rule{4mm}{2.5mm}}~Mohamad lead\quad
+\textcolor{gJ}{\rule{4mm}{2.5mm}}~Both\quad
+$\blacklozenge$~milestone or checkpoint\quad
+$\bullet$~meeting\par}
+\endgroup
+\caption[Spring 2027 Gantt chart.]{Spring 2027 Gantt chart. Br is the winter break; Week~1 starts on 13 January 2027 and Week~16 ends on 4 May 2027 \cite{aubcal}.}
+\label{fig:gantt}
+\end{figure}

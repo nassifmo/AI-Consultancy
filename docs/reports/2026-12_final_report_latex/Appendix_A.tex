@@ -1,0 +1,44 @@
+\chapter{List of Resources and Engineering Tools Needed}
+\label{app:resources}
+
+Table~\ref{tab:resources} lists the hardware, software, data and human resources for the project, with their cost and what each student must learn. Hardware and software cost USD~0; the only metered item is the hosted-model benchmark on synthetic cases, under a provisional cap of USD~50 (NT5). The total planned spending is therefore at most USD~50.
+
+\begin{longtable}{@{}P{3.2cm}P{4.4cm}P{1.9cm}P{5.4cm}@{}}
+\caption{Resources, cost and learning needs (B = Bahaa Hamdan, M = Mohamad Nassif).}\label{tab:resources}\\
+\toprule
+\textbf{Resource} & \textbf{Use and status} & \textbf{Cost (USD)} & \textbf{New to learn} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Resource} & \textbf{Use and status} & \textbf{Cost (USD)} & \textbf{New to learn} \\
+\midrule
+\endhead
+Development laptop: 16~GB RAM, Intel Core i9-12900H, NVIDIA RTX 3060 Laptop GPU (6~GB) & Runs the evaluator and the local LLM; owned & 0 & No \\
+\midrule
+Second team laptop & Development and review; owned & 0 & No \\
+\midrule
+Python 3.11 with pydantic 2.13, pandas 2.3, NumPy 2.2, SciPy 1.16, PyYAML, requests & Intake schemas, statistics, ledger; pinned in \texttt{requirements-}\allowbreak\texttt{lock.txt}; in use & 0 & M: power analysis and Cohen's kappa for the benchmark; B: difference-in-differences for the Spring extension \\
+\midrule
+pytest & Automated tests (729 tests, 233 subtests); in use & 0 & No \\
+\midrule
+Streamlit 1.52 & Local review interface; in use & 0 & No \\
+\midrule
+Ollama 0.32 with Qwen2.5-7B-Instruct (4.7~GB) \cite{ollama,qwen} & Local LLM for every AI step on company data; installed & 0 & B: prompt versioning for formula drafting (C5); M: structured output and quote checks for diagnosis and ranking (C6) \\
+\midrule
+Hosted model APIs (OpenAI, Anthropic) & Spring benchmark on synthetic and public data only; adapters and preflights ready & $\leq$50 (cap) & M: provider usage metering and spending caps \\
+\midrule
+Git and GitHub & Version control and public repository \cite{repo}; in use & 0 & No \\
+\midrule
+Overleaf (\LaTeX) & Reports; in use & 0 & No \\
+\midrule
+Public datasets: $\tau^2$-bench, ABCD, CRMArena, Customer Support on Twitter, Bitext, NOAA AIS, DataCo (Table~\ref{tab:datasets}) & Benchmark cases and realism for the generator & 0 & B and M: license review and conversion to the data dictionary \\
+\midrule
+Synthetic data generator and scenario library & Development and fallback data; in use & 0 & No \\
+\midrule
+Authorized company data (read-only, de-identified) & Pilot; CMA CGM is deciding; further companies identified with the MSFEA Career Center & 0 & B: data agreement and field mapping with the company's data owner \\
+\midrule
+Domain knowledge: finance (cost allocation, break-even) and shipping operations & Criteria document and rates & 0 & B: Finance-approval workflow; M: carrier service rules \\*
+\keeprule
+Reviewer time & Two independent labels for the held-out set and adjudication & 0 & M: adjudication protocol \\
+\bottomrule
+\end{longtable}

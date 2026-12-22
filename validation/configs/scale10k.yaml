@@ -1,0 +1,5 @@
+extends: default.yaml
+dataset_name: scale10k
+world:
+  n_customers: 2100
+  n_shipments: 10500

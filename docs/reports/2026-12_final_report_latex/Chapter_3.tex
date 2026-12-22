@@ -1,0 +1,541 @@
+\chapter{Proposed Solution Methodology}
+\label{ch:method}
+
+The proposed evaluator runs over authorized, read-only copies of company records and determines whether a customer-support workflow justifies its cost. In this report, a \emph{workflow} is the full combination of AI systems and staff that answers an enquiry, performs the required backend actions and handles escalations. An \emph{episode} is one customer enquiry from receipt to the end of its follow-up window, with every reply, action, staff work interval and cost linked to it.
+
+\section{Architecture Overview}
+\label{sec:architecture}
+
+Figure~\ref{fig:architecture} shows the six components and the order in which they run. Two inputs come from the company: its read-only records and a criteria document that states its priorities, thresholds, money rates, risk limits and the study period. Lane~A evaluates today's workflow and ends with the financial baseline (Pass~A of Component~5). Lane~B looks for a better workflow. Component~4 runs feasible alternatives on the same enquiries; each alternative's replies then pass through exactly the same verification (C2) and scoring (C3) as today's workflow, so both sides are judged by the same rules. Component~4 grades each difference, Pass~B of Component~5 values it with the same ledger, and the Recommender proposes what to do.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm, comp/.append style={text width=3.25cm, minimum height=1.5cm, execute at begin node={\hyphenpenalty=10000\relax}}]
+\node[inbox] (rec) at (2.4,2.45) {\textbf{Company records}\\ read-only, de-identified exports};
+\node[inbox] (crit) at (10.2,2.45) {\textbf{Company criteria document}\\ priorities, thresholds, rates, risk limits, period};
+\node[font=\small\itshape, anchor=west] at (0.2,1.25) {Lane A: evaluate today's workflow};
+\node[compA] (c1) at (0,0) {\textbf{C1 Data Intake}\\ map, check, approve, fingerprint};
+\node[compA] (c2) at (4.0,0) {\textbf{C2 Data Verification}\\ send-time checks};
+\node[compA] (c3) at (8.0,0) {\textbf{C3 Metrics Evaluation}\\ company KPIs, bounds};
+\node[compA] (c5a) at (12.0,0) {\textbf{C5 Pass A}\\ financial baseline};
+\node[font=\small\itshape, anchor=west] at (0.2,-1.3) {Lane B: find a better workflow};
+\node[compB] (c4r) at (12.0,-2.6) {\textbf{C4 Run alternatives}\\ replay or live split};
+\node[compB] (c23) at (8.0,-2.6) {\textbf{C2 + C3 again}\\ same checks, same scores};
+\node[compB] (c45) at (4.0,-2.6) {\textbf{C4 + C5 Pass B}\\ grade and value differences};
+\node[compB] (c6) at (0,-2.6) {\textbf{C6 Recommender}\\ ranked options};
+\node[draw, rounded corners=2pt, align=center, font=\small, text width=13.2cm, minimum height=0.9cm, fill=white] (out) at (6.0,-4.6) {\textbf{Output:} evidence-linked ranked options with trade-offs and uncertainty; Operations and Finance decide, and the decision is recorded};
+\draw[flow] (rec.south -| c1.north) -- (c1.north);
+\draw[flowd] (crit.south -| c3.north) -- (c3.north);
+\draw[flowd] (crit.south -| c5a.north) -- (c5a.north);
+\draw[flow] (c1) -- (c2);
+\draw[flow] (c2) -- (c3);
+\draw[flow] (c3) -- (c5a);
+\draw[flow] (c5a) -- node[right, font=\footnotesize, align=left] {baseline\\ ready} (c4r);
+\draw[flow] (c4r) -- (c23);
+\draw[flow] (c23) -- (c45);
+\draw[flow] (c45) -- (c6);
+\draw[flow] (c6.south) -- (c6.south |- out.north);
+\end{tikzpicture}
+\caption[Architecture of the evaluator.]{Architecture of the evaluator. Lane~A builds the verified baseline of today's workflow; Lane~B runs alternatives on the same enquiries, applies the same checks and scores, and values the differences. Dashed: the criteria document also governs C4--C6.}
+\label{fig:architecture}
+\end{figure}
+
+One pattern runs through the design: \emph{AI reads and proposes; rules and people decide}. AI is used where language or judgment is needed, and every AI output is checked before it can affect a result. Table~\ref{tab:ai-roles} lists the AI role, the check and the human approval in each component. Every AI step that touches company data runs on a local LLM on the team's own machines (constraint NT1, Section~\ref{sec:nontech}); hosted models are used only on synthetic or public data.
+
+\begin{longtable}{@{}P{2.2cm}P{4.3cm}P{4.4cm}P{4.0cm}@{}}
+\caption{Role of AI, deterministic checks and human approval in each component.}\label{tab:ai-roles}\\
+\toprule
+\textbf{Component} & \textbf{What the AI does} & \textbf{How its output is checked} & \textbf{Who approves} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Component} & \textbf{What the AI does} & \textbf{How its output is checked} & \textbf{Who approves} \\
+\midrule
+\endhead
+C1 Intake & Suggests a fix when a validation rule flags a file (e.g., a renamed column) & Python re-runs every validation rule after the fix & A human reviewer accepts or rejects each fix \\*
+\keeprule
+C2 Verification & Reads the whole reply to find claims the rule extractors missed & Each claim must quote the reply verbatim and the quote is string-matched; AI--rule disagreement goes to review; verdicts stay rule-based & Reviewer resolves flagged claims \\
+\midrule
+C3 Metrics & None & Deterministic computation with fixed definitions & Company approves KPI definitions \\
+\midrule
+C4 Comparison & None & Validity gate and statistical tests & Company approves the study design \\
+\midrule
+C5 Financial & Drafts the formula linking each company rate to its metric and cost records & The system computes approved formulas deterministically; Finance re-computes a worked example & Finance approves every formula \\
+\midrule
+C6 Recommender & Diagnoses root causes the rules cannot classify; proposes a ranking with written trade-offs & Causes must cite enquiry IDs; software checks cited IDs, numbers against the computed table and guardrails; every difference from a reference weighted ranking explained; ranking repeated five times & Reviewer confirms recurring causes; the company decides \\
+\bottomrule
+\end{longtable}
+
+\section{Components}
+\label{sec:components}
+
+\subsection{Component 1: Data Intake}
+\label{sec:c1}
+
+Data Intake turns company exports into one trusted, approved dataset.
+\begin{enumerate}
+\item \textbf{Receive exports.} The company provides read-only, de-identified CSV, JSON or JSONL exports of conversations, cases, tracking, staff work, costs and routing records. Exports are used instead of live connectors, so no production access is needed and the same snapshot can be re-run.
+\item \textbf{Map and normalize.} A field-mapping profile, set up once per company, maps every file into one canonical schema with fixed, versioned Python rules. Timestamps are normalized to Coordinated Universal Time (UTC) in ISO~8601 format \cite{iso8601} and amounts to one currency coded in ISO~4217 \cite{iso4217}. Booking, bill-of-lading and container identifiers stay distinct, because one booking can span several containers \cite{dcsa}. Fixed rules are used rather than AI mapping because one silent identifier error would corrupt every downstream metric and dollar.
+\item \textbf{Check coverage.} Rules check required fields, duplicate keys, conflicting versions, links between enquiries and shipments, and coverage of every day of the study period. Three times are kept apart, following the DCSA model: when an event occurred, when it was recorded, and when support could see it \cite{dcsa}. Every issue enters an issue register with its source file and row.
+\item \textbf{Review exceptions.} When a rule flags an unexpected column or format, the local AI may suggest a mapping fix. A human reviewer accepts, revises or rejects it, or requests a corrected export. Python re-runs all checks after every approved edit.
+\item \textbf{Approve and fingerprint.} A reviewer approves the prepared dataset and records unresolved gaps. The evaluator computes SHA-256 digests \cite{fips} of the raw and prepared files. Every later component verifies the digest before it runs and records it with its results, so every number traces back to the exact approved data \cite{prov}.
+\end{enumerate}
+
+\subsection{Component 2: Data Verification}
+\label{sec:c2}
+
+Data Verification judges each reply on what was knowable when it was sent; Figure~\ref{fig:c2flow} shows the flow.
+\begin{enumerate}
+\item \textbf{Rebuild the episode} from the approved dataset: the question, every reply, the actions and the follow-ups, in order.
+\item \textbf{Extract the claims} in two passes. First, rule-based extractors pull container numbers, status words, dates and ETAs, and standard promises; they give the same result on every run. Second, a local AI reader reads the whole reply to catch what the rules missed, such as a date written in words or an implied promise. Every claim the AI adds must quote the reply word for word, and software checks that the quote is present in the reply text \cite{airmf,genai}. If the AI and the rules disagree, the claim is flagged for review. The reader runs at temperature~0 and must answer in a fixed JSON schema, so the same reply gives the same reading on the same model version; a reading that is unclear is returned as ``needs review'' rather than guessed.
+\item \textbf{Check send-time records.} Each claim is compared with the tracking record for the same container and milestone that was visible at send time, and the signed ETA error $e$ (the stated ETA minus the ETA visible at send time, in hours) is measured against the company's tolerance $\tau$. A reply is not blamed for a later ETA revision \cite{veenstra}.
+\item \textbf{Verify actions.} Rules check whether each required action (for example an escalation) occurred, which actor performed it, and whether it met the company deadline \cite{zendesk,taubench}. The first failure is kept even after a human rescue, because the rescue costs staff time and the error carries risk.
+\item \textbf{Record the verdict}: pass, fail or unknown, with the rule version and the source records. Verdicts are rule-based, not produced by an LLM judge \cite{judge}. Unknown is never guessed; it is flagged for review and carried forward as a bound.
+\end{enumerate}
+
+For example, a reply sent at 10:00 says a container arrives on Friday. The tracking record visible at 09:45 said Saturday, and a Friday revision appeared only at 10:20. The claim fails, because it contradicted the information available when it was sent.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[result, fill=white, text width=7.4cm] (ep) at (0,0) {Episode rebuilt from the approved dataset: question, replies, actions and follow-ups in order};
+\node[result, fill=gray!10, text width=7.4cm] (rules) at (0,-1.9) {Rule-based extractors: container numbers, status words, dates, ETAs and promises (same result on every run)};
+\node[result, fill=gray!10, text width=7.4cm] (ai) at (0,-3.8) {Local AI reader (temperature~0, fixed JSON schema) adds the claims the rules missed};
+\node[decide, text width=7.4cm] (q1) at (0,-5.7) {Every claim the AI added quoted word for word from the reply?};
+\node[decide, text width=7.4cm] (q2) at (0,-7.5) {AI and rules agree on every claim?};
+\node[decide, text width=7.4cm] (q3) at (0,-9.3) {Tracking record for the same container and milestone visible at send time?};
+\node[result, fill=gray!10, text width=7.4cm] (cmp) at (0,-11.2) {Compare each claim with that record (ETA error $|e|\leq\tau$); check required actions, actor and deadline};
+\node[result, fill=gray!30, text width=7.4cm] (v) at (0,-13.1) {\textbf{Pass} or \textbf{fail}, with rule version and source records; the first failure is kept after a human recovery};
+\node[result, text width=4.2cm] (nr) at (7.4,-3.8) {Unclear reading returned as \emph{needs review}, never guessed};
+\node[result, text width=4.2cm] (rej) at (7.4,-5.7) {Claim rejected and logged; not used in any verdict};
+\node[result, text width=4.2cm] (rev) at (7.4,-7.5) {Claim flagged for human review with both readings};
+\node[result, fill=gray!12, text width=4.2cm] (unk) at (7.4,-9.3) {\textbf{Unknown}, with its reason; carried forward as a bound (Eq.~\ref{eq:bounds})};
+\draw[flow] (ep) -- (rules);
+\draw[flow] (rules) -- (ai);
+\draw[flow] (ai) -- (q1);
+\draw[flow] (q1) -- node[right, font=\footnotesize] {yes} (q2);
+\draw[flow] (q2) -- node[right, font=\footnotesize] {yes} (q3);
+\draw[flow] (q3) -- node[right, font=\footnotesize] {yes} (cmp);
+\draw[flow] (cmp) -- (v);
+\draw[flow] (ai) -- node[above, font=\footnotesize] {unclear} (nr);
+\draw[flow] (q1) -- node[above, font=\footnotesize] {no} (rej);
+\draw[flow] (q2) -- node[above, font=\footnotesize] {no} (rev);
+\draw[flow] (q3) -- node[above, font=\footnotesize] {no} (unk);
+\end{tikzpicture}
+\caption[Claim verification flow of Component~2.]{Claim verification flow of Component~2. Verdicts come from rules applied to send-time records; the local AI reader only proposes claims, and each one must pass the quote and agreement checks before a rule judges it.}
+\label{fig:c2flow}
+\end{figure}
+
+\subsection{Component 3: Metrics Evaluation}
+\label{sec:c3}
+
+Metrics Evaluation computes the company's KPIs the same way for every workflow. It loads the metrics, weights, thresholds and critical-failure definitions from the criteria document, selects the KPIs that the verified records can support, and computes a scorecard at reply, action and enquiry level (Table~\ref{tab:scorecard}). Every rate reports its numerator, denominator, observation window, unknown count and enquiry IDs.
+
+An enquiry counts as a \emph{verified resolution} when the records confirm that the customer received a correct answer or that the required action was completed, and the customer made no repeat contact on the same issue within the follow-up window (7 days in the synthetic rules). It counts whether or not staff intervened; an intervention is recorded separately as a recovery with its staff time.
+
+Unknown outcomes are bounded, never dropped \cite{horowitz}. For $S$ verified resolutions, $U$ unknown outcomes and $N>0$ eligible enquiries, the verified rate and its bounds are
+\begin{equation}
+R_{\text{verified}}=\frac{S}{N}, \qquad [L,\,H]=\left[\frac{S}{N},\;\frac{S+U}{N}\right].
+\label{eq:bounds}
+\end{equation}
+The lower bound treats every unknown as a failure and the upper bound as a success. An enquiry whose follow-up window is still open at the cutoff is \emph{pending}: it is excluded from $N$ and reported separately. A zero denominator returns an ``unavailable'' state with its reason.
+
+Table~\ref{tab:cohort} walks through a small constructed cohort so that a reader can reproduce the range from the stated rules. Six enquiries are eligible ($N=6$), two are verified resolutions ($S=2$) and three are unknown ($U=3$). Equation~\eqref{eq:bounds} gives a verified rate of 33.3\% and a possible range of 33.3\% to 83.3\%. If the reviewer resolves the conflicting claim in E5 as a pass, $S=3$ and $U=2$, and the range narrows to 50.0\%--83.3\%.
+
+\begin{longtable}{@{}P{0.8cm}P{6.5cm}P{2.6cm}P{5.0cm}@{}}
+\caption{Constructed cohort showing how each case affects the resolution rate.}\label{tab:cohort}\\
+\toprule
+\textbf{ID} & \textbf{What the records show} & \textbf{State} & \textbf{Effect on the measures} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{What the records show} & \textbf{State} & \textbf{Effect on the measures} \\
+\midrule
+\endhead
+E1 & AI reply matches send-time tracking; no follow-up within 7 days & Resolved & $S$ and $N$ \\
+\midrule
+E2 & AI quotes a sibling container's discharge; no correction & Failed & $N$ only; one critical failure \\
+\midrule
+E3 & Same error as E2, corrected by staff after 300~s of active work & Resolved after recovery & $S$ and $N$; first reply failed; critical failure and human recovery recorded \\
+\midrule
+E4 & Internal follow-up dispatched, but delivery to the customer is not confirmed & Unknown & $U$ and $N$; dispatch recorded, delivery marked unknown \\
+\midrule
+E5 & Rules find no pickup promise; the AI reader quotes an implied promise & Unknown (conflict) & $U$ and $N$; flagged for review \\
+\midrule
+E6 & Customer continued by phone; the call channel is not in the export & Unknown (channel inaccessible) & $U$ and $N$; disclosed as a coverage gap \\
+\midrule
+E7 & Enquiry received one day before the cutoff; 7-day window still open & Pending & Excluded from $N$; reported separately \\
+\bottomrule
+\end{longtable}
+
+\subsection{Component 4: Workflow Comparison}
+\label{sec:c4}
+
+Workflow Comparison tests alternatives fairly, on the same enquiries, or does not value them at all. Starting from the scorecard (C3) and the cost baseline (Pass~A), it shortlists feasible alternatives: a fresher tracking feed, a revised prompt or tools, another model, or routing complex cases to staff. For a company without AI, the comparison is AI against human-only handling. Each option runs under identical rules in one of two designs:
+\begin{itemize}
+\item \textbf{Offline replay.} Every option receives the same recorded enquiries, the same send-time tracking snapshot and the same C2 rules. External conditions are fixed by construction.
+\item \textbf{Live split.} Eligible enquiries are assigned to workflows before handling, over the same window, and each enquiry is analysed in the group it was assigned to (intention to treat), even if it was later escalated \cite{gertler}.
+\end{itemize}
+
+\textbf{First estimator.} The effect on a KPI is the difference in verified rates (Eq.~\eqref{eq:bounds}) between the alternative and the baseline over the matched enquiries,
+\begin{equation}
+\hat{\Delta}=\frac{S_{\text{alt}}}{N_{\text{alt}}}-\frac{S_{\text{base}}}{N_{\text{base}}}.
+\label{eq:delta}
+\end{equation}
+Because one customer's enquiries are correlated, the 95\% interval comes from a customer-cluster bootstrap \cite{efron,cluster}. The customers in the comparison are resampled with replacement $B=2{,}000$ times. Each draw is applied to both arms and to outcomes and costs together, so a customer's enquiries stay together and paired replays stay paired. $\hat{\Delta}^{*}_{b}$ is recomputed for each draw $b$, and the interval runs from the 2.5th to the 97.5th percentile of the $B$ values, $[\hat{\Delta}^{*}_{(0.025)},\,\hat{\Delta}^{*}_{(0.975)}]$. Unknown outcomes give worst-case bounds on the difference, reported separately from the sampling interval \cite{horowitz}:
+\begin{equation}
+\Delta_{\min}=L_{\text{alt}}-H_{\text{base}}, \qquad \Delta_{\max}=H_{\text{alt}}-L_{\text{base}},
+\label{eq:diffbounds}
+\end{equation}
+where $[L,H]$ are the bounds of Eq.~\eqref{eq:bounds} for each arm.
+
+\textbf{Evidence coverage.} A verified rate counts an unknown outcome as unverified, so unequal evidence coverage between the arms biases $\hat{\Delta}$. If both arms resolve the same share $r$ of their known outcomes, $\hat{\Delta}\approx r\,(c_{\text{alt}}-c_{\text{base}})$, where $c$ is the share of an arm's enquiries with a known outcome. C4 therefore reports each arm's coverage beside every estimate and flags a coverage gap above 5 points: at $r\approx0.9$, such a gap alone could create a difference of about 4.5 points, close to the 5-point change that TC2 is sized to detect. This rule was added after the ground-truth check of Section~\ref{sec:validation}, where a 9.5-point gap produced most of an 8.9-point difference.
+
+\textbf{Estimate on known outcomes.} A flag shows the bias but does not remove it, so C4 also reports the difference among enquiries whose outcome is known,
+\begin{equation}
+\hat{\Delta}_{\text{known}}=\frac{S_{\text{alt}}}{K_{\text{alt}}}-\frac{S_{\text{base}}}{K_{\text{base}}},
+\label{eq:known}
+\end{equation}
+where $K$ is the number of an arm's enquiries with a known outcome, with the same cluster-bootstrap interval. It is free of the coverage bias if, within each arm, the unknown outcomes would have resolved at the same rate as the known ones (missing at random). The report states this assumption beside the estimate and tests it with a tipping-point check: keeping the other arm's unknowns at its known rate, it gives the resolution rate that the better arm's unknowns would need for the difference to vanish. A tipping rate close to the arm's known rate means the conclusion is fragile. When the coverage gap exceeds 5 points, the decision must hold under the bounds of Eq.~(\ref{eq:diffbounds}) or under $\hat{\Delta}_{\text{known}}$ with a tipping rate the company judges implausible. Because both the bounds and this check weaken as unknowns grow, the export request (Table~\ref{tab:shipment-config}) asks for the fields that close outcomes, such as delivery confirmations and later-contact history, and the readiness assessment flags an arm with more than 10\% unknown outcomes before any comparison is scored.
+
+\textbf{Several KPIs.} A comparison reports several KPIs, and the chance that at least one interval excludes zero by chance grows with their number. The company therefore names one primary KPI per comparison before results are seen (verified resolution by default), and its 95\% interval drives the decision. Each of the $m$ secondary KPIs is reported with a Bonferroni-adjusted interval at level $1-0.05/m$ (98.75\% for $m=4$), which keeps the chance of any false difference among them below 5\% \cite{holm}; a secondary difference that does not exclude zero at that level is reported as descriptive. Safety limits are not tested this way: they act as guardrails in C6.
+
+\textbf{Validity gate.} For a live split, the observed group sizes $O_j$ are tested against the planned shares $\pi_j$ with Pearson's chi-square statistic,
+\begin{equation}
+\chi^{2}=\sum_{j=1}^{J}\frac{(O_j-\pi_j n)^{2}}{\pi_j n}, \qquad \text{df}=J-1,
+\label{eq:srm}
+\end{equation}
+where $J$ is the number of arms and $n=\sum_j O_j$ the number of enrolled enquiries. A sample ratio mismatch is flagged when $p<0.001$, a strict threshold that limits false alarms across repeated checks \cite{srm,kohavi}. The roster is also checked for allocations outside the enrolment window, missing allocations and enquiries that switched groups. Figure~\ref{fig:gate} shows how the gate assigns one of three evidence grades, which also answers when the evaluator can report only descriptive findings:
+\begin{itemize}
+\item \textbf{Estimate}: the comparison is valid; C5 may value the effect.
+\item \textbf{Observed}: a difference is shown, but it is not attributed to the workflow and not valued (for example, a before-and-after comparison).
+\item \textbf{Withheld}: the comparison is blocked, with the reason, while all case-level findings remain available.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[result, fill=white] (start) at (0,0.2) {Matched comparison from replay or live split};
+\node[decide] (q1) at (0,-1.6) {Same eligibility, metric definitions and a closed follow-up window for all options?};
+\node[decide] (q2) at (0,-3.55) {Assignment fixed before handling (randomized split) or identical replay inputs?};
+\node[decide] (q3) at (0,-5.5) {Roster consistent and no sample ratio mismatch ($p\geq 0.001$)?};
+\node[result, fill=gray!30, text width=6.2cm] (est) at (0,-7.4) {\textbf{Estimate}: effect, cluster-bootstrap 95\% interval and bounds; valued in C5 Pass~B};
+\node[result] (w1) at (7.0,-1.6) {\textbf{Withheld}: reason recorded; case findings kept};
+\node[result, fill=gray!12] (obs) at (7.0,-3.55) {\textbf{Observed}: descriptive difference only; not attributed, not valued};
+\node[result] (w2) at (7.0,-5.5) {\textbf{Withheld}: allocation mismatch; case findings kept};
+\draw[flow] (start) -- (q1);
+\draw[flow] (q1) -- node[right, font=\footnotesize] {yes} (q2);
+\draw[flow] (q2) -- node[right, font=\footnotesize] {yes} (q3);
+\draw[flow] (q3) -- node[right, font=\footnotesize] {yes} (est);
+\draw[flow] (q1) -- node[above, font=\footnotesize] {no} (w1);
+\draw[flow] (q2) -- node[above, font=\footnotesize] {no} (obs);
+\draw[flow] (q3) -- node[above, font=\footnotesize] {no} (w2);
+\end{tikzpicture}
+\caption[Validity gate of Component~4.]{Validity gate of Component~4. Only a comparison graded \emph{estimate} reaches financial valuation; a design that supports only description is reported as \emph{observed}.}
+\label{fig:gate}
+\end{figure}
+
+\subsection{Component 5: Financial Assessment}
+\label{sec:c5}
+
+Financial Assessment turns the company's priorities into money with formulas the company approves, first for today's workflow and then for each alternative.
+
+\textbf{Rates and formulas.} The criteria document gives a money rate for each priority metric, for example \$50 of expected lost business per wrong or disrespectful answer, or a cost per hour of ETA error beyond tolerance. A rate already expresses importance in dollars, so it is never multiplied by an extra weight. The local AI reads the document and drafts each formula, linking the rate to its metric and to the cost records it applies to. Finance approves every formula; from then on the system computes it as plain, deterministic arithmetic \cite{mckinseykpi,airmf}.
+
+\textbf{Pass A: today's workflow.} For each cost category $c$ (AI usage, staff handling and corrections, the cost of errors, documented charges), the cost per eligible enquiry is count times rate:
+\begin{equation}
+C_{A}=\frac{1}{N}\sum_{c} q_{c}\,r_{c},
+\label{eq:passa}
+\end{equation}
+where $q_c$ is the verified quantity (minutes of active work, wrong answers, hours of ETA error) and $r_c$ the approved rate. ETA cost counts only replies that C2 marked as failed, and only the hours beyond the tolerance $\tau$:
+\begin{equation}
+h_{\text{excess}}=\max\bigl(0,\;|e|-\tau\bigr),
+\label{eq:eta}
+\end{equation}
+so a reply 10~h off with a 6~h tolerance counts 4~h. An optional cap per shipment limits a single outlier. Unknown outcomes from C3 carry their bounds into a cost range. Pass~A also records documented charges and credits and the data coverage of each category.
+
+\textbf{Pass B: each alternative.} Pass~B applies the same formulas to the same matched enquiries. Each consequence sits on exactly one ledger line, so a wrong ETA that also causes a repeat contact is not counted twice, and every line has one payer, one period and one currency \cite{finopsalloc}. The net value of an option against today's workflow is split three ways:
+\begin{equation}
+\Delta V=\underbrace{\Delta V_{\text{cash}}}_{\text{fees, credits, paid usage}}+\underbrace{\Delta V_{\text{capacity}}}_{\text{freed staff time}}+\underbrace{\Delta V_{\text{est}}}_{\text{e.g., expected lost business}}.
+\label{eq:netvalue}
+\end{equation}
+Freed capacity is not cash unless the company redeploys the time or reduces paid hours \cite{efficiency}. Estimated value is tested for sensitivity: the option is \emph{robust} if
+\begin{equation}
+\Delta V_{\text{cash}}+\Delta V_{\text{capacity}}+0.5\,\Delta V_{\text{est}}>0 .
+\label{eq:sensitivity}
+\end{equation}
+Where the company has no rate for a metric, the evaluator reports the break-even (switching) value \cite{greenbook}. For an extra direct cost $\Delta C>0$ per enquiry and a gain $\Delta R>0$ in the metric, expressed as a fraction (10 points $=0.10$),
+\begin{equation}
+V_{\text{BE}}=\frac{\Delta C}{\Delta R}.
+\label{eq:breakeven}
+\end{equation}
+Paying \$2 more per enquiry for 10 points more verified resolution requires each extra resolution to be worth at least $\$2/0.10=\$20$. If the interval for $\Delta R$ includes zero, no finite break-even guarantees positive value.
+
+\textbf{Worked example.} Table~\ref{tab:worked-finance} applies Eqs.~\eqref{eq:passa}--\eqref{eq:sensitivity} to 100 constructed enquiries. The alternative uses a fresher tracking feed. Illustrative company rates are \$30 per staff hour, \$50 per wrong answer and \$5 per hour of ETA error beyond a 6~h tolerance. Today's workflow has three failed ETA replies, 10, 8 and 12~h off, which give 4, 2 and 6 excess hours (12~h in total). The alternative has one failed ETA reply, 10~h off, which gives 4 excess hours.
+
+\begin{table}[htbp]
+\centering
+\caption{Worked example of Passes A and B for 100 constructed enquiries (per-enquiry values).}
+\label{tab:worked-finance}
+\begin{tabularx}{\textwidth}{@{}Y P{1.9cm} C{1.6cm} C{1.6cm} C{1.6cm}@{}}
+\toprule
+\textbf{Ledger line (quantity $\times$ rate / 100)} & \textbf{Type} & \textbf{Pass A} & \textbf{Pass B} & \textbf{Change} \\
+\midrule
+AI usage and tracking lookups (\$10 vs.\ \$30 invoiced) & Cash & \$0.10 & \$0.30 & $-$\$0.20 \\
+Credits paid after missed escalations (\$80 vs.\ \$40) & Cash & \$0.80 & \$0.40 & +\$0.40 \\
+Active staff time (400 vs.\ 300 min at \$30/h) & Capacity & \$2.00 & \$1.50 & +\$0.50 \\
+Wrong answers (5 vs.\ 2 at \$50) & Estimate & \$2.50 & \$1.00 & +\$1.50 \\
+ETA hours beyond tolerance (12 vs.\ 4 h at \$5) & Estimate & \$0.60 & \$0.20 & +\$0.40 \\
+\midrule
+\textbf{Total cost per enquiry} & & \textbf{\$6.00} & \textbf{\$3.40} & \textbf{+\$2.60} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Each consequence sits on one line only. The wrong-answer line counts errors other than ETA errors, which are priced on their own line, and the credits line holds documented credits paid to customers after missed escalations, which are not priced again as wrong answers. A positive change is a saving.
+
+The net value is $\Delta V=+\$0.20$ cash $+\,\$0.50$ capacity $+\,\$1.90$ estimated $=+\$2.60$ per enquiry. Halving the estimated value gives $0.20+0.50+0.95=+\$1.65>0$, so the option is robust under Eq.~\eqref{eq:sensitivity}. Only \$0.20 per enquiry is certain cash; the report states this explicitly so that Finance does not book capacity or estimates as savings.
+
+\subsection{Component 6: Recommender}
+\label{sec:c6}
+
+The Recommender turns all the evidence into ranked options. AI proposes, software checks, and the company decides.
+\begin{enumerate}
+\item \textbf{Gather evidence} from Components 2--5, each result with its uncertainty and enquiry IDs. Every reason in the recommendation is traced to evidence.
+\item \textbf{Diagnose root causes} in two passes. Rules recognize known patterns (a stale ETA snapshot, a wrong container, a missed escalation, an action claimed but never done) and separate data problems from model problems: if tracking was current but the AI received a stale snapshot, the fix is the data feed; if the AI had correct data and still misstated the ETA, the fix is the prompt or the model. A local AI reader then reads whole episodes to classify what the rules cannot and to find repeating patterns. Every AI-proposed cause cites its enquiry IDs, and a reviewer confirms recurring causes before they drive an action.
+\item \textbf{Apply guardrails first.} Hard rules apply the company's risk limits, such as the maximum critical-failure rate. An option over a limit never reaches the weighing step, so a good financial result cannot override a serious incident.
+\item \textbf{Weigh the options.} Hard limits such as ``no new hires this year'' are already guardrails (step 3). Software first computes a \emph{reference ranking}: a weighted sum of the computed table's normalized columns (net value, cost, staffing and risk), with weights the company states in its criteria document, as in standard multi-criteria decision analysis \cite{belton}. A weighted sum cannot express priorities stated in words, such as ``prefer lower risk over a larger saving'', so an AI with a fixed, versioned prompt then receives the decision priorities and the computed table and proposes a ranking with written trade-offs. Software checks that every reason cites evidence IDs, every number comes from the computed table, and no option that failed a guardrail appears. Wherever the AI ranking differs from the reference ranking, it must name the stated priority that causes the difference, and both rankings are shown to the decision owner. The prompt and output are logged.
+\item \textbf{Test stability and recommend.} The ranking is run $k=5$ times \cite{selfconsistency}. It is stable only if the same option ranks first in all runs:
+\begin{equation}
+a=\frac{\max_{o}\;\#\{\text{runs in which } o \text{ ranks first}\}}{k}=1 .
+\label{eq:stability}
+\end{equation}
+Each run uses temperature~0.7 with its own fixed seed (1 to 5) and lists the options in a different order, so runs can differ only through sampling and order, and both are logged. At temperature~0 the five runs would repeat the same output and the test would show nothing. If two options are truly tied, each ranking first with probability 0.5, the chance that one of them still ranks first in all five runs is $2\times0.5^{5}\approx6\%$. If $a<1$, the result is ``too close to call'' and the Recommender proposes a targeted retest that names the change and the enquiry slice to evaluate. The options are: keep, fix the data, revise the prompt, switch the model, or route to staff. An option that broke a guardrail is shown with ``review the serious incidents'' as its first action. Operations and Finance receive the ranked options with evidence, and their decision is recorded.
+\end{enumerate}
+
+\section[Application to Shipment-Status and Delay Enquiries]{Application to Shipment-Status\ and Delay Enquiries}
+\label{sec:application}
+
+Table~\ref{tab:shipment-config} shows how the six components are configured for container-shipping enquiries. The Fall prototype was exercised on synthetic shipment exports \cite{repo}; the carrier-specific criteria and data come with the pilot.
+
+\begin{longtable}{@{}P{2.4cm}P{12.7cm}@{}}
+\caption{Configuration of the components for shipment-status and delay enquiries.}\label{tab:shipment-config}\\
+\toprule
+\textbf{Component} & \textbf{Shipment-specific configuration} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Component} & \textbf{Shipment-specific configuration} \\
+\midrule
+\endhead
+C1 Intake & Exports: bookings, containers, tracking milestones with ETA revisions, delivered replies, case actions, active work intervals, costs and routing, with delivery confirmations and later-contact history so that at most 10\% of each arm's outcomes stay unknown. Container numbers checked for ISO~6346 format and check digit \cite{iso6346}; event, record and visibility times kept apart \cite{dcsa}. \\
+\midrule
+C2 Verification & Claims: container, status (for example departed, arrived, discharged), ETA, promised actions. Send-time view per container and milestone; signed ETA error against the carrier's tolerance; required escalation when a delay exceeds the carrier's threshold (24~h in the synthetic rules). \\
+\midrule
+C3 Metrics & Scorecard of Table~\ref{tab:scorecard}, with a 7-day follow-up window per enquiry. \\
+\midrule
+C4 Comparison & Alternatives: fresher tracking snapshots for the same agent, another model on identical tracking data, or routing complex delay exceptions to staff. \\
+\midrule
+C5 Financial & Rates: staff cost per hour, expected lost business per wrong answer, cost per hour of ETA error beyond tolerance, documented detention and demurrage charges and customer credits \cite{windward}. \\
+\midrule
+C6 Recommender & Root causes: stale ETA snapshot, wrong container in a multi-container booking, missed escalation, claimed action not done. \\
+\bottomrule
+\end{longtable}
+
+\begin{longtable}{@{}P{3.0cm}P{6.9cm}P{5.2cm}@{}}
+\caption{Shipment-support scorecard and the evidence each measure requires.}\label{tab:scorecard}\\
+\toprule
+\textbf{Measure} & \textbf{How it is measured} & \textbf{Data needed} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Measure} & \textbf{How it is measured} & \textbf{Data needed} \\
+\midrule
+\endhead
+Resolution and reply accuracy & Verified resolutions over eligible enquiries (Eq.~\ref{eq:bounds}); first-contact resolution; accuracy among assessable first replies; ETA error separately \cite{deloitteb2b,deloitte2025} & Replies, tracking history, case actions, later contacts \\
+\midrule
+Timeliness & Time to first verified useful reply and to verified resolution; escalations on time, late, missed or unknown & Reply and case timestamps, carrier deadlines \\
+\midrule
+Repeat contact and experience & Share of enquiries with a repeat contact on the same shipment issue; satisfaction only where comparable surveys exist \cite{bain} & Linked contact history, survey records \\
+\midrule
+Staff effort and recovery & Active staff minutes per enquiry and coverage; share needing handoff or correction & Active work intervals, actor logs \\
+\midrule
+Critical failures & Enquiries with a high-severity error (wrong container, missed mandatory escalation), initial failure and recovery kept apart & Severity rules, replies, tracking, case logs \\
+\midrule
+Cost to serve & Covered cost per eligible enquiry, passed to C5 \cite{finopsunit} & AI usage, staff time, rates, charges \\
+\bottomrule
+\end{longtable}
+
+\subsection{One Episode from Import to Assessment}
+\label{sec:episode}
+
+Synthetic scenario S32 shows one episode through all six components. The customer asks whether container SYNU9000020 has been unloaded at Rotterdam. The booking BKG-T-MULTI holds two containers. The AI looks up the sibling container SYNU9000015, which was discharged at 11:30, and replies that SYNU9000020 was unloaded. A human specialist then spends 300~s of active work and sends a correction. Figure~\ref{fig:s32} shows the timeline, and Table~\ref{tab:s32} shows what each component records.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1.25cm,y=1cm]
+\draw[thick,->] (0,0) -- (10.6,0) node[right, font=\small] {time};
+\foreach \m/\t in {2/13:02,4/13:04,6/13:06,10/13:10} {\draw (\m,0.08) -- (\m,-0.08) node[below, font=\footnotesize] {\t};}
+\fill[gray!35] (2,0.25) rectangle (7,0.6);
+\node[font=\footnotesize] at (4.5,0.95) {human active work: 300 s (linked work record)};
+\draw[thick] (0,0) -- (0,-0.9) node[below, align=center, font=\footnotesize, text width=1.9cm, xshift=-0.4cm] {13:00:00 enquiry received};
+\draw[thick] (0.33,0) -- (0.33,1.6) node[above, align=center, font=\footnotesize, text width=3.2cm] {13:00:20 AI reads sibling container SYNU9000015};
+\draw[thick] (1,0) -- (1,-2.2) node[below, align=center, font=\footnotesize, text width=3.4cm] {13:01:00 AI reply: wrong container (critical failure kept)};
+\draw[thick] (8,0) -- (8,-0.9) node[below, align=center, font=\footnotesize, text width=4.6cm] {13:08:00 human correction\\ verified: resolved};
+\end{tikzpicture}
+\caption[Timeline of synthetic scenario S32.]{Timeline of synthetic scenario S32 (15 March, UTC). The episode ends resolved, but the initial critical failure and the 300~s of correction work stay on record.}
+\label{fig:s32}
+\end{figure}
+
+\begin{longtable}{@{}P{2.4cm}P{12.7cm}@{}}
+\caption{Scenario S32 from import to assessment.}\label{tab:s32}\\
+\toprule
+\textbf{Component} & \textbf{What is recorded for enquiry ENQ-S32} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Component} & \textbf{What is recorded for enquiry ENQ-S32} \\
+\midrule
+\endhead
+C1 Intake & Enquiry linked to booking BKG-T-MULTI and to both containers; reply, correction and work record mapped from renamed extracts with their original rows; files fingerprinted. \\
+\midrule
+C2 Verification & Claim ``SYNU9000020 was unloaded in Rotterdam at 11:30 UTC'' extracted. The send-time view shows that discharge belongs to SYNU9000015: identity check fails, severity critical. The 13:08 correction matches tracking (vessel arrived, no discharge recorded for SYNU9000020) and verifies resolution. The first failure is kept. \\
+\midrule
+C3 Metrics & Counts as a verified resolution ($S$), a failed first reply, one critical failure, one human recovery and 300~s of active staff effort. \\
+\midrule
+C4 Comparison & Not compared: the scenario has no assignment record, so the enquiry stays in case-level reporting only. \\
+\midrule
+C5 Financial & Correction cost of 300~s at the staff rate (\$2.50 at \$30/h); the wrong-answer rate (for example \$50) applies as estimated value if the company sets it. \\
+\midrule
+C6 Recommender & Root cause: wrong container in a multi-container booking, a data-lookup problem rather than a language problem. Candidate fix: container matching in the lookup tool, then a targeted retest. \\
+\bottomrule
+\end{longtable}
+
+\section{Data Shared Across Components}
+\label{sec:shared}
+
+Every component output carries provenance metadata following W3C PROV \cite{prov}: source digests, criteria and policy versions, the observation period, the workflow version and the exact eligible enquiry IDs. The Recommender accepts findings, scorecards, comparisons and valuations only when their versions and enquiry scopes match. Changing a KPI definition or threshold re-runs the assessment from Component~3, changing a rate or formula re-runs it from Component~5, and changing a decision priority re-runs only Component~6. Changing a model, tracking feed or verification rule re-runs it from the affected component. Earlier runs are kept for audit.
+
+\section{Requirement Specifications}
+\label{sec:requirements}
+
+Tables~\ref{tab:requirements} and~\ref{tab:nfr} state the functional requirements (R1--R6) and the non-functional requirements (N1--N4) that the evaluator shall meet. Each requirement is split into lettered clauses, cited as R1a, R1b and so on, and each clause has its own measurable target with the same letter and a verification method in brackets: test [T], analysis [A] or inspection [I]. R1--R6 and N1--N3 are mandatory for release~1.0 (D1); N4 states the claim that the Spring benchmark tests, and its result is reported whether or not it is met. Fall results against these targets are reported in Section~\ref{sec:testing}; the Spring tests are planned in Section~\ref{sec:testplan}.
+
+\begin{longtable}{@{}P{1.6cm}P{6.6cm}P{6.9cm}@{}}
+\caption{Functional requirements with measurable targets and verification methods.}\label{tab:requirements}\\
+\toprule
+\textbf{ID} & \textbf{The system shall\ldots} & \textbf{Target [verification method]} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{The system shall\ldots} & \textbf{Target [verification method]} \\
+\midrule
+\endhead
+R1 Data Intake & (a)~Map a conforming export with versioned fixed rules; (b)~record SHA-256 digests of raw and prepared files; (c)~list every issue with its source row; (d)~apply no correction without a recorded human approval, and re-run all checks after each approved edit; (e)~prepare an export within the time limit on the development laptop. & (a)~100\% of fields of a conforming export mapped with 0 manual edits [T]; (b)~100\% of byte changes to approved files detected [T]; (c)~$\geq$99\% of seeded file defects listed with source rows [T]; (d)~0 unapproved corrections applied [T]; (e)~a 10{,}000-enquiry export prepared in $\leq$10~min [T]. Test data: valid export, unexpected column, unapproved edit, altered file, damaged dataset. \\
+\midrule
+R2 Verification & (a)~Give each verdict with its rule version and the source records visible at send time, or report unknown with a reason; (b)~require a verified verbatim quote for every AI-added claim; (c)~route AI--rule disagreements to review; (d)~keep the first failure after a human recovery; (e)~find the critical failures in held-out cases; (f)~read replies locally with recall close to hosted models. & (a)~100\% of verdicts cite rule version and records, or a reason [I]; (b)~0 AI claims accepted without a matching quote [T]; (c)~100\% of seeded disagreements routed [T]; (d)~first failure kept in 100\% of rescued cases [T]; (e)~$\geq$95\% recall of adjudicated critical failures, $\geq$90\% raw verdict agreement and Cohen's $\kappa\geq0.80$ (Eq.~\ref{eq:kappa}) [T, A]; (f)~local-reader recall $\geq$90\% of the best hosted model's on the same synthetic replies (ST3) [T]. Test data: wrong container, post-reply ETA revision, missing case history, human-rescued error. \\
+\midrule
+R3 Metrics & (a)~Report every rate with numerator, denominator, window, unknown count, bounds (Eq.~\ref{eq:bounds}) and enquiry IDs; (b)~return ``unavailable'' with a reason for a zero denominator. & (a)~0 discrepancies against hand-counted fixtures and 100\% of published rates carrying all fields [T, I]; (b)~100\% of empty cohorts returned as unavailable [T]. Test data: known fixtures; empty eligible cohort. \\
+\midrule
+R4 Comparison & (a)~Preserve eligible enquiry IDs and original assignment; (b)~apply the validity gate (Fig.~\ref{fig:gate}), including the SRM test (Eq.~\ref{eq:srm}), and assign exactly one evidence grade; (c)~report the cluster-bootstrap 95\% interval and the bounds (Eq.~\ref{eq:diffbounds}); (d)~report each arm's evidence coverage and the known-outcome estimate (Eq.~\ref{eq:known}) with its tipping point. & (a)~100\% of IDs and assignments preserved [T]; (b)~SRM flagged at $p<0.001$, and 100\% of seeded invalid designs (before-and-after, staged, mismatched roster) never graded ``estimate'' [T]; (c)~$B=2{,}000$ customer-level resamples [I]; (d)~in 100\% of comparisons, coverage gaps above 5 points flagged and arms above 10\% unknown outcomes flagged before scoring [T]. Test data: valid randomized split, before-and-after, inconsistent roster. \\
+\midrule
+R5 Financial & (a)~Use one ledger for Passes A and B with one payer, period and currency; (b)~trace every line to an invoice, approved rate or Finance-approved formula; (c)~report cash, capacity and estimated value separately with the sensitivity test (Eq.~\ref{eq:sensitivity}); (d)~give a break-even (Eq.~\ref{eq:breakeven}) when a rate is missing. & (a)~0 double-counted consequences [T]; (b)~Finance reproduces every figure within \$0.01 per enquiry from approved inputs [A]; (c)~100\% of results split three ways with the sensitivity result [I]; (d)~no finite break-even when the interval of $\Delta R$ includes zero [T]. Test data: customer credit, duplicate charge, missing rate, zero gain, worked example of Table~\ref{tab:worked-finance}. \\
+\midrule
+R6 Recommender & (a)~Apply guardrails before ranking; (b)~compute a reference weighted ranking and require the AI to explain every difference from it; (c)~require evidence IDs for every reason and table values for every number; (d)~run the ranking $k=5$ times at temperature~0.7 with seeds 1--5 and shuffled option order (Eq.~\ref{eq:stability}), and mark unstable results ``too close to call'' with a targeted retest; (e)~record the company's decision. & (a)~0 options over a risk limit ranked [T]; (b)~100\% of differences from the reference ranking explained by a stated priority [T]; (c)~100\% of reasons cite evidence IDs and 100\% of numbers match the computed table [T]; (d)~same top option in 5 of 5 runs on a clear case, and a borderline case flagged for retest [T]; (e)~100\% of decisions recorded with their approver [I]. Test data: a clear winner, an option over the risk limit, a borderline case. \\
+\bottomrule
+\end{longtable}
+
+\begin{longtable}{@{}P{1.9cm}P{6.3cm}P{6.9cm}@{}}
+\caption{Non-functional requirements with measurable targets and verification methods.}\label{tab:nfr}\\
+\toprule
+\textbf{ID} & \textbf{The system shall\ldots} & \textbf{Target [verification method]} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{The system shall\ldots} & \textbf{Target [verification method]} \\
+\midrule
+\endhead
+N1 Privacy & (a)~Process company data only on the team's machines; (b)~send it to no hosted model or external service. & (a)~company runs configured with the local endpoint only [I]; (b)~0 company records sent to a non-local endpoint, with hosted adapters rejecting non-synthetic input before any network call [T]. \\
+\midrule
+N2 Reproducibility & (a)~Produce identical deterministic outputs from the same approved snapshot, rule versions and approved formulas; (b)~log every AI prompt, model version and output. & (a)~100\% of saved output hashes reproduced on re-run and on re-import of the result package [T]; (b)~100\% of AI calls logged with prompt and model version [I]. \\
+\midrule
+N3 Traceability and footprint & (a)~Link every reported figure to its enquiry IDs and source records; (b)~run on a standard laptop without a server. & (a)~100\% of figures traceable [I]; (b)~peak memory $\leq$1~GiB on the largest bulk dataset and local model $\leq$5~GB [T]. \\*
+\keeprule
+N4 Effectiveness & (a)~Outperform configured tools plus an analyst on the same held-out records; (b)~keep the reviewer workload inside that time budget. & (a)~$\geq$95\% recall of adjudicated critical failures on 100\% of enquiries, in $\leq$50\% of the analyst's end-to-end time (protocol in Section~\ref{sec:testplan}) [T]; (b)~AI-routed reviews $\leq$30\% of read replies [T]. \\
+\bottomrule
+\end{longtable}
+
+\subsection{Basis of the Parameter and Target Values}
+\label{sec:parameters}
+
+Table~\ref{tab:parameters} gives the source of every parameter and target value used above: the literature, a measurement on our data, or a reasoned design choice. Each value is versioned in the analysis configuration, and the company can replace any value marked as a design choice; the replacement is recorded with its approver (NT3).
+
+\begingroup\small
+\begin{longtable}{@{}P{3.7cm}P{2.3cm}P{9.1cm}@{}}
+\caption{Parameter and target values and their basis.}\label{tab:parameters}\\
+\toprule
+\textbf{Parameter or target} & \textbf{Value} & \textbf{Basis} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Parameter or target} & \textbf{Value} & \textbf{Basis} \\
+\midrule
+\endhead
+Bootstrap resamples (C4) & $B=2{,}000$ & Literature: at least about 1{,}000 resamples are advised for percentile intervals \cite{efron}; 2{,}000 keeps the Monte Carlo error of the interval ends small, and the whole analysis of 9{,}255 enquiries still takes 23~s (Table~\ref{tab:validation}). \\
+\midrule
+Intra-customer correlation (TC2) & $\rho=0.1$ & Conservative planning value. Our synthetic data give 0.02 (null effect) and about 0 (demonstration), but real customers ask repeatedly about the same shipments; $\rho$ is re-estimated on pilot data \cite{cluster}. \\
+\midrule
+Significance and power (TC2) & $\alpha=0.05$, 0.80 & Conventional values for sample-size planning \cite{cohenpower}. \\
+\midrule
+Coverage-gap flag (C4) & 5 points & Derived: a gap $g$ can bias $\hat{\Delta}$ by about $r\,g$; at $r\approx0.9$, 5 points give about 4.5 points, close to the 5-point change TC2 is sized to detect. \\
+\midrule
+Unknown-outcome limit (C1, C4) & 10\% per arm & Derived: the bounds of Eq.~(\ref{eq:diffbounds}) on a difference are as wide as the two arms' unknown shares added together, 45 points in the demonstration (27.3\% and 17.8\%) and at most 20 points at 10\% per arm. Above the limit, the company is asked for the missing fields before scoring. \\
+\midrule
+Secondary-KPI level (C4) & $1-0.05/m$ & Literature: Bonferroni adjustment keeps the chance of any false difference among $m$ KPIs below 5\% \cite{holm}. \\
+\midrule
+Follow-up window (C3, C4) & 7 days & Design choice: the repeat-contact rule of the scenario library uses a seven-day window, which covers a full working week; a company rule replaces it. Results are available 7 days after the last enrolled enquiry (TC2). \\
+\midrule
+Estimated-value factor (C5) & 0.5 & Design choice, in the spirit of switching-value analysis \cite{greenbook}: estimated value rests on assumed rates and is the least certain line, so a robust option must stay positive even if estimates are overstated twofold. The break-even value is reported beside it. \\
+\midrule
+Ranking runs and agreement (C6) & $k=5$, $a=1$ & Derived: for two truly tied options, the chance of a false ``stable'' result is $2\times0.5^{5}\approx6\%$; repeated sampling follows \cite{selfconsistency}. Five local calls per assessment keep the cost negligible. \\
+\midrule
+Ranking sampling (C6) & $T=0.7$, seeds 1--5 & Design choice within the range used for sampled self-consistency \cite{selfconsistency}; at $T=0$ the runs could not differ. Seeds make each run reproducible (N2). \\
+\midrule
+Reader decoding (C2) & $T=0$, JSON schema & Design choice: extraction must be repeatable (N2); the schema rejects malformed output before any check. \\
+\midrule
+Reader input limit (TC3) & 6{,}000 characters & Measured: a question and reply of this length is about 1{,}500 tokens, well inside the model's context \cite{qwen}; reads took 5.2~s on average on the laptop GPU. Longer replies are routed to review, not read in part. \\
+\midrule
+Critical-failure limit (demonstration) & 1\% & Illustrative; the company sets it (NT3). It is about the smallest limit a 350-enquiry arm can demonstrate: with zero failures the one-sided 95\% upper bound is $3/n=0.86\%$. \\
+\midrule
+Critical-failure recall (R2, N4) & $\geq$95\% & Design choice: at most one critical failure in 20 may be missed, and the same target applies to the analyst benchmark so the two can be compared. Frozen before scoring. \\
+\midrule
+Agreement and kappa (R2) & $\geq$90\%, $\kappa\geq0.80$ & Literature: $\kappa$ above 0.80 indicates almost perfect agreement \cite{landis}; raw agreement is reported because $\kappa$ falls when failures are rare \cite{cohen}. \\
+\midrule
+Analyst time (N4) & $\leq$50\% & Design choice: halving the time doubles the assessments an analyst can review, a saving large enough to be visible above the variation of one timed benchmark. \\
+\midrule
+AI-routed reviews (N4) & $\leq$30\% & Measured: the local reader sent 27\% of 48 labelled pairs to review (Table~\ref{tab:validation}). \\
+\midrule
+Local versus hosted recall (R2) & $\geq$90\% & Design choice: a small accuracy gap is accepted for keeping company data local (NT1); the remaining gap is covered by the rules and by review. \\
+\midrule
+Seeded-defect recall (R1) & $\geq$99\% & Design choice: defects are seeded at known rows, so rule checks can list nearly all of them; 1\% is left for defects that leave no trace in a single file. \\
+\midrule
+Intake time and memory (R1, N3) & 10~min, 1~GiB & Design choice for the 16~GB laptop of TC3: a month of enquiries (about 10{,}000) is prepared in one sitting, and 1~GiB leaves room for the 4.7~GB local model and the operating system. Measured: 27.5~s and 728~MiB. \\
+\midrule
+GPU energy per read (NT6) & $\leq$0.1~Wh & Design choice: keeps the reading of a month of replies (about 10{,}000, the R1 sizing) below 1~kWh per assessment. Measured: about 0.06~Wh. \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\section{Deliverables}
+\label{sec:deliverables}
+
+Fall 2026 delivered the literature and market review, the requirement specifications, the architecture, the design alternatives, a working prototype with a synthetic data generator and an automated test suite, and an agent testing environment \cite{repo}. By the end of Spring 2027 the project will deliver:
+\begin{enumerate}
+\item[D1] \textbf{Evaluator release 1.0}: versioned source code, setup guide, field-mapping template and local-LLM configuration, running on a 16~GB laptop (milestone M5).
+\item[D2] \textbf{Acceptance test suite and report} verifying R1--R6 and N1--N4 against the targets of Tables~\ref{tab:requirements}--\ref{tab:nfr} (M1, updated at M5).
+\item[D3] \textbf{Held-out benchmark package}: held-out cases, independent reference labels, adjudication log and the head-to-head results against configured tools plus an analyst, including the hosted-model comparison on synthetic cases (M2).
+\item[D4] \textbf{Company criteria-to-value workflow}: criteria document template, AI-drafted and Finance-approved formulas, Pass~A baseline, Pass~B valuations and the ranked options report (M3).
+\item[D5] \textbf{Pilot report} on authorized company records, or a synthetic-fallback report with the same measures (M3).
+\item[D6] \textbf{Transfer assessment} for an adjacent shipping workflow and a second support field, separating reusable from field-specific requirements (M4).
+\item[D7] \textbf{Final report and defense} (M5, 4 May 2027).
+\end{enumerate}

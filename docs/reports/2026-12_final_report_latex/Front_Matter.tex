@@ -1,0 +1,49 @@
+\begin{titlepage}
+\begin{center}
+{\LARGE AMERICAN UNIVERSITY OF BEIRUT\par}
+\vspace{2.5cm}
+{\LARGE Project 78:\par}
+\vspace{0.45cm}
+{\LARGE\bfseries KPI-Based Valuation of AI Deployments\par}
+\vspace{0.65cm}
+{\Large Fall Semester Final Report (EECE 501)\par}
+\vspace{1.45cm}
+by\par
+\vspace{0.45cm}
+{\large Bahaa Hamdan, Computer Science and Engineering\\
+Mohamad Nassif, Computer Science and Engineering\par}
+\vspace{1cm}
+{\large Advisor: Dr. Imad Moukadem\par}
+\vfill
+A final year project\\
+submitted in partial fulfillment of the requirements\\
+for the degree of Bachelor of Engineering\\
+to the Department of Electrical and Computer Engineering\\
+of the Maroun Semaan Faculty of Engineering and Architecture (MSFEA)\\
+at the American University of Beirut\\
+Beirut, Lebanon
+\vspace{0.8cm}\par December 2026
+\end{center}
+\end{titlepage}
+
+\pagenumbering{roman}
+\setcounter{page}{2}
+\hypersetup{pageanchor=true}
+
+\chapter*{Acknowledgments}
+\addcontentsline{toc}{chapter}{Acknowledgments}
+
+We thank our advisor, Dr.~Imad Moukadem, for asking us to verify our sources, compare plausible applications and choose a workflow with observable outcomes. His feedback shaped the research scope, the architecture and the test plan. We thank Dr.~Malek Chebaro for introducing an industry contact, the MSFEA Career Center for helping us identify further companies for a pilot, and the MSFEA CREATES team for its detailed feedback on our October progress report.
+
+\chapter*{Executive Summary}
+\addcontentsline{toc}{chapter}{Executive Summary}
+
+\textbf{Motivation.} Companies are adopting artificial intelligence (AI) faster than they can show what it is worth. Among 840 AI-adopting firms in the G7, estimating the return on AI was the most reported obstacle (62\% of manufacturing and 56\% of ICT firms). In McKinsey's 2025 global survey, 88\% of organizations used AI, yet only 39\% reported any impact on earnings before interest and taxes (EBIT).
+
+\textbf{Problem.} A support dashboard counts an enquiry as ``answered'' whether the AI gave the right estimated time of arrival (ETA) or a stale one that a human later corrected. We address how a company can verify the operational changes an AI deployment causes, in service quality, customer experience, staff effort and risk, and turn the outcomes it prioritizes into defensible financial value for one decision: keep, improve or replace the workflow.
+
+\textbf{Constraints.} Company data is read only with written authorization, from de-identified exports, and stays private: every AI step on company data runs on a local large language model (LLM), and hosted models see only synthetic or public data. Unresolvable checks are reported as unknown. A causal estimate needs a valid concurrent comparison, about 1{,}374 enquiries per arm to detect a 5-point change. Operations and Finance approve all thresholds, rates and formulas, and the Spring work must fit 16 weeks.
+
+\textbf{Solution.} We designed an independent, read-only evaluator with six components, first applied to shipment-status and delay enquiries in container shipping: Data Intake; Data Verification against the records visible when each reply was sent; Metrics Evaluation with bounds for unknown outcomes; Workflow Comparison behind a validity gate; Financial Assessment through AI-drafted, Finance-approved formulas; and a Recommender that ranks options within the company's risk limits. AI reads and proposes; rules and people decide. Every AI output is checked (verbatim quotes, rule verdicts, Finance approval, repeated rankings) before it affects a result.
+
+\textbf{Progress.} In Fall 2026 we completed the literature and market review, quantified the requirements, and fixed the architecture, the standards mapping and design alternatives at four levels. We built a working Python and Streamlit prototype with a synthetic data generator; all 729 tests and 233 subtests pass, and all 61 expected scenario results match. On the synthetic demonstration, Agent~v1 raised verified resolution from 64.4\% to 73.3\% (+8.9 points; 95\% interval +2.5 to +15.3) at \$2.04 more per enquiry. The generator's ground truth showed a true gain of only +0.7 points: unequal evidence coverage made the rest, and only the evaluator's bounds ($-18.4$ to +26.7) contained the truth. A 2.0\% critical-failure rate exceeded the illustrative 1\% limit, so the evaluator recommended fixing wrong-container replies before expansion. A 10{,}656-enquiry intake took 27.5~s. CMA CGM replied to our pilot proposal and is deciding, and the MSFEA Career Center helped us identify further candidate companies. Spring 2027 adds a held-out benchmark against tools plus an analyst, the pilot (or a synthetic fallback) and other support fields.

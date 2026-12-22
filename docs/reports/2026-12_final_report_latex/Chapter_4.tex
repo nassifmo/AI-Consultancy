@@ -1,0 +1,116 @@
+\chapter{Technical/Non-Technical Constraints and Applicable Standards}
+\label{ch:constraints}
+
+The constraints below govern the read-only evaluator specified in Chapter~\ref{ch:method}. Each constraint states a measurable limit and the design response it produced. Requirement identifiers refer to Tables~\ref{tab:requirements} and~\ref{tab:nfr}.
+
+\section{Project Constraints}
+\label{sec:constraints}
+
+\subsection{Technical Constraints}
+\label{sec:tech}
+
+\textbf{TC1 -- Time-valid identity and linkage (R1, R2).} Each claim must be checked against the tracking record for the same container and milestone that was visible at send time. Event occurrence, system record and support visibility times can differ \cite{dcsa}, and ETAs change as a voyage progresses \cite{veenstra}. All timestamps must therefore be normalized to UTC to the second (ISO~8601 \cite{iso8601}), and every container number must pass the ISO~6346 check digit \cite{iso6346}. One booking can hold several containers, as in scenario S32. A claim whose container or visibility time cannot be resolved is reported as unknown, never guessed.
+
+\textbf{TC2 -- Statistical power and follow-up (R3, R4).} A causal estimate needs a shared eligible population, completed follow-up and valid assignment \cite{gertler,srm}. Detecting a change $\delta$ between two resolution rates $p_1$ and $p_2$ at significance $\alpha$ with power $1-\beta$ needs about
+\begin{equation}
+n=\frac{\left(z_{1-\alpha/2}+z_{1-\beta}\right)^{2}\left[p_1(1-p_1)+p_2(1-p_2)\right]}{\delta^{2}}\times\text{DE}, \qquad \text{DE}=1+(\bar{m}-1)\rho
+\label{eq:samplesize}
+\end{equation}
+enquiries per arm, where $z_q$ is the $q$-quantile of the standard normal distribution ($z_{0.975}=1.96$, $z_{0.80}=0.84$) and DE is the design effect of $\bar{m}$ enquiries per customer with intra-customer correlation $\rho$ \cite{cluster}. For $\alpha=0.05$, power 0.80, $p_1=0.65$ and $p_2=0.70$ (a 5-point gain), $n\approx1{,}374$ per arm before clustering. The demonstration dataset has 1{,}692 enquiries from 420 customers ($\bar{m}\approx4$); with an assumed $\rho=0.1$, DE $=1.3$ and $n\approx1{,}786$ per arm. Conversely, an arm of about 350 enquiries, the size of the Agent~v1 arm in the demonstration (Section~\ref{sec:demo-results}), can only detect a change of about 10 points. The follow-up window is 7 days, so results are available at the earliest 7 days after the last enrolled enquiry. A smaller comparison can still pass the validity gate, but its wide interval will usually include zero, so it fails condition~2 of Section~\ref{sec:first-assessment}.
+
+\textbf{TC3 -- Local compute for AI on company data (N1, N3).} Every AI step that touches company data must run on the development laptop: 16~GB RAM, an Intel Core i9-12900H processor and an NVIDIA GeForce RTX 3060 Laptop GPU with 6~GB of memory. This limits the local model to about 7--8 billion parameters in 4-bit quantization; the installed Qwen2.5-7B-Instruct model occupies 4.7~GB \cite{qwen,ollama}. A model of this size makes more errors than large hosted models, so reliability must come from the checks (verbatim quotes, rule verdicts, Finance approval, repeated rankings), not from the model. The reader takes at most 6{,}000 characters per reply, cut at a sentence boundary, and peak memory of the deterministic pipeline must stay below 1~GiB.
+
+\textbf{TC4 -- Monetary scope (R5).} Every financial result must use one payer, one accounting period and one currency coded in ISO~4217 \cite{iso4217}. Each consequence appears on exactly one ledger line. Every line must trace to an invoice, an approved rate or a Finance-approved formula \cite{finopsunit,finopsalloc}. Costs outside the payer's boundary, missing rates and effects without an ``estimate'' grade are excluded from substantiated totals and shown separately.
+
+\textbf{TC5 -- Reproducibility and offline operation (N2).} The evaluator must run offline over an approved, immutable export snapshot. All deterministic steps must reproduce byte-identical outputs from the same snapshot, rule versions and approved formulas, and AI steps must log their prompt version, model version and output \cite{prov,fips}. No step that touches company data may require an internet connection.
+
+\subsection{Non-Technical Constraints}
+\label{sec:nontech}
+
+\textbf{NT1 -- Political and legal: data protection (N1).} Support conversations contain personal data, and the law that governs them depends on where the company and its customers are; each pilot company confirms the applicable jurisdictions in its data agreement. Lebanon's Law No.~81 of 2018 on Electronic Transactions and Personal Data \cite{leb81} applies to the project, and the EU General Data Protection Regulation \cite{gdpr} applies to personal data of customers in the European Union, which a global carrier such as CMA CGM holds. Sending company data to an external AI service could disclose customer, shipment or commercial details to a third party. We therefore made a design choice: every AI step on company data (the C1 fix suggestions, the C2 reader, the C5 formula drafts, and the C6 diagnosis and ranking) runs on a local LLM, and hosted models receive only synthetic or public data. Exports must be de-identified and limited to the fields in the agreed specification. Access is limited to the two students and the advisor, and data is stored only on the team's laptops. Company extracts are deleted within 30 days of the pilot report, and no later than 4 May 2027, unless the data agreement sets a shorter period.
+
+\textbf{NT2 -- Legal and organizational: authorization (external) (R1).} No company data may be used without written authorization from the data owner for a bounded, read-only, de-identified export. This constraint is external to the team. CMA CGM has replied to our pilot proposal and is deciding, and the MSFEA Career Center has helped us identify further candidate companies. A pilot can start as soon as authorization, a linkable sample and agreed criteria are in place; Week~6 (23 February 2027) is the latest go/no-go. Until then, development uses synthetic data generated to a documented specification, which is also the fallback.
+
+\textbf{NT3 -- Organizational: governance and accountability (R5, R6).} Operations must approve escalation triggers, ETA tolerances, follow-up deadlines and critical-failure definitions before scoring. Finance and Operations must approve the payer boundary, rates and every AI-drafted formula. The company alone decides on workflow changes; the evaluator proposes and never acts on production systems. Each approval is recorded with its version and approver.
+
+\textbf{NT4 -- Social and ethical: fair treatment of staff and customers.} Active staff time is used to cost the workflow and is reported only at workflow level. It is never used to rank or assess individual employees, and staff identifiers are pseudonymized. Customer messages are de-identified before intake. Because recommendations affect jobs and customer service, a named human approver remains accountable for every decision \cite{airmf}.
+
+\textbf{NT5 -- Economic: schedule and budget.} The team is two students over two semesters. Spring work must fit 16 weeks, from 13 January to 4 May 2027 \cite{aubcal}, with milestones in Weeks 2, 6, 10, 14 and 16 (Appendix~\ref{app:schedule}). Hardware and software cost USD~0: existing laptops and open-source tools. The only metered resource is the hosted-model benchmark on synthetic cases, with a provisional hard spending cap of USD~50 for the semester, set in the provider's billing settings and verified from its billing record. The prototype's preflight bounded four paired trials at USD~0.0256 in the worst case, so the cap covers about 7{,}800 such trials.
+
+\textbf{NT6 -- Sustainability and environmental impact.} The evaluator reuses existing hardware, and local inference avoids data-center transfer of company data. AI calls are bounded: one reader call per reply and five ranking runs per assessment. Their energy is small and was measured: the local reader drew about 39~W of GPU power for 5.2~s per question--reply pair, about 0.06~Wh per read (Table~\ref{tab:validation}), so reading 2{,}000 replies uses about 0.11~kWh, and the deterministic analysis of 9{,}255 enquiries takes 23~s on the processor. The evaluator must keep its GPU energy below 0.1~Wh per read reply, so that reading a month of replies (about 10{,}000, the size used in R1) stays below 1~kWh per assessment; the measurement meets this limit. Maintainability is supported by versioned rules, a field-mapping profile per company instead of code changes, and an automated suite of 729 tests and 233 subtests that must pass before every release.
+
+\textbf{Other categories.} Manufacturability and physical health and safety do not apply to a software evaluator. Their analogues are deployability, met by running on a standard laptop without a server (N3), and decision safety, met by the guardrails that keep any option above the company's risk limit out of the ranking (R6).
+
+\section{Applicable Standards}
+\label{sec:standards}
+
+Table~\ref{tab:standards} lists the standards that shape the design and how each one is applied, and Table~\ref{tab:standards-map} maps each standard to the components that implement it. ISO/IEC 27001, 27701 and 42001 are management-system standards: organizations are certified against them, not products. The evaluator therefore aligns its practices with the parts named in Table~\ref{tab:standards}, so that a company certified to these standards can place the evaluator inside its own management system. Regulations are treated as constraints rather than standards: Law No.~81/2018 and the GDPR shape NT1, and the course and university calendar shapes NT5.
+
+\begingroup\small
+\begin{longtable}{@{}P{3.4cm}P{5.0cm}P{6.7cm}@{}}
+\caption{Standards applied in the evaluator design.}\label{tab:standards}\\
+\toprule
+\textbf{Standard} & \textbf{Relevant concept} & \textbf{Application in the evaluator} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Standard} & \textbf{Relevant concept} & \textbf{Application in the evaluator} \\
+\midrule
+\endhead
+DCSA Information Model 2023.Q1 \cite{dcsa} & Shipment, transport and equipment events with planned, estimated and actual classifiers; event versus creation time & Canonical intake schema; send-time view in C2; event, record and visibility times kept apart (R1, R2) \\
+\midrule
+W3C PROV-DM \cite{prov} & Provenance linking entities, activities and agents & Every row, verdict, rate and dollar traced to its export, mapping, rule version and approver (R1--R6, N3) \\
+\midrule
+NIST FIPS 180-4 \cite{fips} & SHA-256 secure hash & Fingerprints of approved files, checked by every later component and by package re-import (R1, N2) \\
+\midrule
+NIST AI RMF 1.0 \cite{airmf} and Generative AI Profile, NIST AI 600-1 \cite{genai} & Measuring AI risk, grounding generated content, human oversight & Verbatim-quote checks, rule-based verdicts, Finance approval of formulas, repeated rankings and human decisions (C1, C2, C5, C6) \\
+\midrule
+ISO 8601-1:2019 \cite{iso8601} & Date and time representation & All timestamps stored in UTC with explicit offsets; deadlines and follow-up windows computed on one clock (TC1) \\
+\midrule
+ISO 4217:2015 \cite{iso4217} & Currency codes & One currency per assessment, coded on every ledger line (TC4, R5) \\
+\midrule
+ISO 6346:2022 \cite{iso6346} & Container identification and check digit & Container numbers validated at intake; the synthetic generator issues valid check digits, for example SYNU9000020 (TC1) \\
+\midrule
+UN/LOCODE, UNECE Recommendation No.~16 \cite{unlocode} & Codes for trade and transport locations & Origin, destination and transshipment ports coded at intake; the port in a reply checked against the booking's destination (C1, C2) \\
+\midrule
+ISO/IEC 25012:2008 \cite{iso25012} & Data quality: completeness, consistency, accuracy, currentness & Intake issue register by defect type; evidence coverage reported per KPI and per arm (C1, C3, C4) \\
+\midrule
+ISO/IEC 27001:2022 \cite{iso27001} & Information security management; aligned with Annex~A controls 5.15 (access control), 5.34 (privacy and protection of personal data) and 8.10 (information deletion) & Company extracts limited to the two students and the advisor, kept on the team's laptops and deleted on schedule; hosted adapters refuse company input (NT1, N1) \\
+\midrule
+ISO/IEC 27701:2025 \cite{iso27701} & Privacy information management for controllers and processors; aligned with its purpose, minimization and retention practices & De-identified exports limited to agreed fields; purpose, retention and deletion fixed in the data agreement (NT1, N1) \\
+\midrule
+ISO/IEC 42001:2023 \cite{iso42001} & AI management system; aligned with its roles, human oversight and life-cycle records & Versioned prompts, models and rules; named approvers for formulas and decisions; AI proposes and people decide (C2, C5, C6, NT3) \\
+\midrule
+ISO/IEC 23894:2023 \cite{iso23894} & Guidance on AI risk management & Risk register (Table~\ref{tab:risks}); guardrails before ranking; unclear AI readings routed to review (C2, C6) \\
+\midrule
+ISO/IEC/IEEE 29119-3:2021 \cite{iso29119} & Software test documentation & Test plan with procedures, data and pass criteria frozen before scoring (Table~\ref{tab:testplan}); acceptance report D2 \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\begin{table}[!htbp]
+\centering
+\small
+\renewcommand{\arraystretch}{1.05}
+\caption{Components that implement each standard.}
+\label{tab:standards-map}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Standard} & \textbf{C1} & \textbf{C2} & \textbf{C3} & \textbf{C4} & \textbf{C5} & \textbf{C6} \\
+\midrule
+DCSA Information Model & \yes & \yes & & & & \\
+W3C PROV-DM & \yes & \yes & \yes & \yes & \yes & \yes \\
+NIST FIPS 180-4 (SHA-256) & \yes & \yes & \yes & \yes & \yes & \yes \\
+NIST AI RMF 1.0 and AI 600-1 & \yes & \yes & & & \yes & \yes \\
+ISO 8601-1 & \yes & \yes & \yes & \yes & & \\
+ISO 4217 & \yes & & & & \yes & \\
+ISO 6346 & \yes & \yes & & & & \\
+UN/LOCODE & \yes & \yes & & & & \\
+ISO/IEC 25012 & \yes & & \yes & \yes & & \\
+ISO/IEC 27001 and 27701 & \yes & \yes & & & & \\
+ISO/IEC 42001 & & \yes & & & \yes & \yes \\
+ISO/IEC 23894 & & \yes & & & & \yes \\
+ISO/IEC/IEEE 29119-3 & \yes & \yes & \yes & \yes & \yes & \yes \\
+\bottomrule
+\end{tabular}
+\end{table}

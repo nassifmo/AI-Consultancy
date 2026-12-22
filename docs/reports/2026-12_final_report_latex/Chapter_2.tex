@@ -1,0 +1,167 @@
+\chapter{Technical Background}
+\label{ch:background}
+
+To design an independent valuation system, we reviewed six bodies of work: financial appraisal and unit economics \cite{greenbook,finopsunit,efficiency}, causal comparison \cite{gertler,magenta,srm}, verification of AI replies and agent actions \cite{rag,taubench,hallucination,judge}, service measures and shipping data \cite{bain,deloitteb2b,dcsa,veenstra}, public datasets that could replace or support company records, and commercial tools and granted patents that measure parts of AI value \cite{snowvalue,workhelix,langsmith,fin,windward,patcalabrio}. Each section ends with a discussion of what we adopt and what we reject.
+
+\section{Financial Appraisal and Unit Economics}
+\label{sec:bg-finance}
+
+Academic research on the business value of information technology explains why value must be measured where the technology changes work. Melville, Kraemer and Gurbaxani's integrative model places IT value in the business processes that the technology changes, shaped by complementary organizational resources and the competitive environment \cite{melville}. Brynjolfsson and Hitt find that returns on IT come mainly when the technology is combined with changes in work practices, so value is firm-specific and hard to see in aggregate data \cite{brynhitt}.
+
+HM Treasury's Green Book evaluates options on the incremental costs, benefits and risks that change with a decision, and keeps unmonetized impacts visible next to monetized results \cite{greenbook}. Where a benefit has no agreed price, it recommends switching values: the value an uncertain item would need for the decision to change. The Government Efficiency Framework adds a distinction that AI business cases often blur: releasing staff capacity for other work is not the same as a cash-releasing reduction in spending \cite{efficiency}. FinOps Framework guidance allocates direct and shared technology spending to a unit that reflects business work, such as cost per resolved case or per eligible enquiry \cite{finopsunit,finopsalloc}. McKinsey's guidance on P\&L-linked KPIs recommends a small set of operational metrics tied directly to financial value drivers. It observes that generative AI is useful for drafting candidate KPIs and value logic, while final selection must stay with business and finance leadership \cite{mckinseykpi}.
+
+\subsection{Discussion}
+The IT-value literature sets our unit of analysis: one support workflow inside one company, measured at the process level where the change happens, not firm-level profit. The practitioner sources fix four rules of our Financial Assessment. First, cost is measured per eligible enquiry from a ledger of AI usage, active staff time, corrections and documented charges, not from token prices or wage savings alone. Second, the same cost definitions are applied to every option over the same period. Third, cash, freed capacity and estimated value are reported separately. Fourth, where the company has no rate for a metric, the evaluator reports a break-even (switching) value instead of inventing one. McKinsey's division of labor shapes how we use AI here: an AI may draft the formulas that link company rates to metrics, but Finance approves every formula before it is used. A limitation of these sources is that they describe public-sector or general practice; none specifies how to price a wrong ETA or a missed escalation, so those rates must come from the company.
+
+\section{Causal Comparison of Handling Options}
+\label{sec:bg-causal}
+
+Impact evaluation asks a counterfactual question: what would have happened to the same enquiries under another workflow \cite{gertler}? A before-and-after comparison can show that response times or closure rates moved, but staffing changes, vessel disruptions or a different enquiry mix can cause the same movement. Randomly assigning eligible enquiries to workflows over the same window removes this selection bias when assignment and follow-up are documented \cite{gertler,magenta}. Quasi-experimental designs such as difference-in-differences can estimate effects from historical records when their identifying assumptions hold, for example parallel trends before the change \cite{magenta}.
+
+Randomized deployments can still fail silently. Research on large-scale online experiments shows that a sample ratio mismatch (SRM), where observed group sizes depart from the planned split, reliably signals assignment or logging faults that invalidate naive estimates \cite{srm,kohavi}. Two further pitfalls arise in support data. Several enquiries from the same customer are correlated, so uncertainty must be clustered by customer \cite{cluster}. Missing or unverifiable outcomes bias point estimates unless partial-identification bounds are reported without imputing the missing labels \cite{horowitz}. A bootstrap that resamples whole customers gives a practical interval for clustered data \cite{efron,cluster}.
+
+\subsection{Discussion}
+We adopt concurrent comparison on matched enquiries as the default and treat before-and-after reporting as descriptive only. Every comparison passes a validity gate before any effect is valued: common eligibility and follow-up, documented assignment, and an SRM check. Uncertainty is clustered by customer, and unknown outcomes are carried as bounds. Difference-in-differences is a credible option for staged rollouts, but it needs a pre-period and a parallel-trends check that the Fall data do not provide; Section~\ref{sec:alt-components} records it as a Spring extension. The literature is clear about what can go wrong but assumes a dedicated experimentation platform; in support operations, assignment records are often incomplete, which is why our gate can withhold a comparison rather than report a weak estimate.
+
+\section{Verifying Answers, Actions and Outcomes}
+\label{sec:bg-verify}
+
+Retrieval-augmented generation (RAG) improves factual accuracy by conditioning a large language model (LLM) on retrieved records \cite{rag}. In shipping, however, vessel arrival predictions change continuously as a ship approaches port \cite{veenstra}; studies that predict arrivals from terminal data show that more accurate estimates improve berth allocation and quay-crane planning \cite{yu}, and tracking standards distinguish planned, estimated and actual events, and the time an event occurred from the time it was recorded \cite{dcsa}. A fair audit must therefore check each claim in the reply actually sent against the tracking record that was visible when it was sent, and use retrieved passages only to diagnose why an error happened.
+
+Agent evaluation separates the final outcome from intermediate tool use. $\tau$-bench checks whether a tool-using agent reaches the intended end state while following domain rules \cite{taubench}. LangSmith supports deterministic trajectory matching and LLM-as-a-judge rubric scoring \cite{trajectory}, and ServiceNow scores task completeness at trace level separately from tool-calling correctness \cite{snoweval}. Helpdesk application programming interfaces (APIs) provide the audit trail needed to reconstruct handling: Intercom exposes messages, actors and AI-agent involvement \cite{intercomapi}, and Zendesk's ticket audits give a read-only sequence of field updates, assignments and notifications \cite{zendesk}.
+
+Language models are useful readers but unreliable judges. A survey of hallucination in natural language generation documents unsupported and fabricated content across tasks \cite{hallucination}. Studies of LLM-as-a-judge find position, verbosity and self-preference biases \cite{judge}. Sampling several reasoning paths and keeping the consistent answer improves reliability \cite{selfconsistency}, and the NIST Generative AI Profile recommends grounding generated content in sources and keeping humans accountable for consequential decisions \cite{genai}.
+
+\subsection{Discussion}
+These findings lead to a hybrid design in which AI reads and proposes while rules and people decide. Deterministic rules extract structured claims (container numbers, status words, dates, standard promises) and give the same result on every run. A local AI reader then catches what the rules miss, such as dates written in words or implied promises, but every claim it adds must quote the reply word for word, and software checks that the quote exists. Verdicts stay rule-based, because judge biases would make an LLM verdict hard to reproduce and to defend. Where the AI is used for judgment (diagnosing root causes, ranking options), its output must cite evidence identifiers, and the ranking is repeated to expose instability. The helpdesk audit trails let the evaluator keep an initial AI failure and a later human recovery as separate records on the same enquiry. A limitation of agent benchmarks such as $\tau$-bench is that they score simulated conversations whose correct end state is known in advance. Real support records have no such answer key, so our verdicts must be derived from the tracking and case records themselves, and an unresolvable check is reported as unknown.
+
+\section{Service Measures and Shipping Evidence}
+\label{sec:bg-measures}
+
+Bain's customer-episode framework argues that KPIs should capture the complete effort, rework and cost of resolving a customer request rather than isolated channel metrics \cite{bain}. Deloitte recommends balanced scorecards that combine speed (resolution time, escalations) with outcomes such as first-contact resolution, satisfaction and retention \cite{deloitteb2b}, and its 2025 global service survey ranks faster resolution, satisfaction and cost reduction as the main expected AI benefits \cite{deloitte2025}. In container shipping, the Digital Container Shipping Association (DCSA) Information Model defines shipment, transport and equipment events with classifiers for planned, estimated and actual milestones \cite{dcsa}. Because ETAs shift as voyages progress \cite{veenstra}, a reply must be checked against the estimate visible at send time. Table~\ref{tab:evidence} summarizes the evidence each part of the assessment needs.
+
+\begin{table}[htbp]
+\centering
+\caption{Evidence required for shipment-support evaluation.}
+\label{tab:evidence}
+\begin{tabularx}{\textwidth}{@{}P{3.6cm}Y@{}}
+\toprule
+\textbf{Data source} & \textbf{Data used and purpose} \\
+\midrule
+Conversations and tracking history & Sent reply, sender, container, shipment events and record versions, to check what the customer was told against the information available at send time \cite{intercomapi,dcsa,veenstra}. \\
+\midrule
+Service rules and case history & Company-approved rules, completed actions, staff assignments and follow-ups, to verify required work and final resolution \cite{zendesk,taubench}. \\
+\midrule
+Work and finance records & Active staff work time, approved wage rates, billed AI usage and invoices, to estimate the full cost of handling enquiries \cite{finopsunit,efficiency,finopsalloc}. \\
+\midrule
+Routing and assignment records & Eligibility, assigned workflow and assignment overrides, to verify whether compared groups are valid \cite{gertler,srm}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Discussion}
+We adopt a scorecard at three levels, reply, action and enquiry, because an enquiry can end resolved after a wrong AI answer, and the error still carries risk and cost. Satisfaction claims require comparable survey responses, so the evaluator reports them only where such records exist. Staff effort is measured from active work intervals; where those are missing, staff cost is reported as incomplete rather than estimated from ticket age \cite{efficiency}. The DCSA distinction between event, record and visibility time becomes a hard requirement of Data Intake (R1). A limitation of the consulting scorecards is that they say which KPIs to track but not how much each one matters to a given company. The evaluator therefore takes the KPI weights, thresholds and critical-failure definitions from the company's criteria document (Component~3) instead of fixing them in advance.
+
+\section{Public Datasets}
+\label{sec:bg-datasets}
+
+Because company data requires authorization, we searched for public datasets that could stand in for it. Table~\ref{tab:datasets} lists the most relevant ones.
+
+\begin{longtable}{@{}P{3.1cm}P{4.3cm}P{4.0cm}P{3.5cm}@{}}
+\caption{Public datasets reviewed and how each supports the project.}\label{tab:datasets}\\
+\toprule
+\textbf{Dataset} & \textbf{Contents} & \textbf{Use in this project} & \textbf{What it lacks} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Dataset} & \textbf{Contents} & \textbf{Use in this project} & \textbf{What it lacks} \\
+\midrule
+\endhead
+$\tau^2$-bench \cite{tau2} & Simulated customers and agents with company policies and tools (airline, retail, telecom) & Spring agent benchmark; replaying alternatives through a full conversation & Shipping data, staff work, costs \\
+\midrule
+ABCD \cite{abcd} & Over 10{,}000 human-to-human service dialogues over 55 intents, with required action sequences & Testing action verification (C2) & Tracking records, costs \\
+\midrule
+CRMArena \cite{crmarena} & Simulated Salesforce Service Cloud cases, agents and records & Shaping the intake schema; expansion to other support fields & Real outcomes and costs \\
+\midrule
+Customer Support on Twitter \cite{twitter} & About 3 million tweets and brand replies from large companies & Testing claim extraction on real customer wording & Any linked records \\
+\midrule
+Bitext customer support \cite{bitext} & 26{,}872 synthetic question--answer pairs over 27 intents, including delivery & Varying enquiry wording in our generator & Outcomes and records \\
+\midrule
+NOAA MarineCadastre AIS \cite{noaa} & Vessel positions from the Automatic Identification System (AIS) in United States waters, by year & Realistic arrival and ETA-change patterns for synthetic tracking & ETA labels and enquiries \\
+\midrule
+DataCo Smart Supply Chain \cite{dataco} & About 180{,}000 orders with a late-delivery flag & Realistic delay rates and cost patterns & Container shipping, support data \\
+\bottomrule
+\end{longtable}
+
+\subsection{Discussion}
+No public dataset links each enquiry to its tracking history, the actions taken, the staff work and the costs, and that linkage is exactly what the evaluator verifies and values. We therefore generate synthetic shipment data to a documented specification (Section~\ref{sec:prototype}) and seek a company pilot for the linked records. Public datasets make the synthetic data more realistic and strengthen the Spring benchmark. Because they are public, they may also be sent to hosted models, whereas company data stays on the local LLM. Licenses differ (several are research-only or share-alike) and are checked before use.
+
+\section{Commercial Approaches}
+\label{sec:bg-commercial}
+
+Existing tools address parts of the problem: quality assurance, productivity estimation or maritime billing. Table~\ref{tab:commercial} summarizes their documented strengths and what our assessment additionally requires, and Table~\ref{tab:capability} compares their capabilities with the evaluator's.
+
+\begin{longtable}{@{}P{2.5cm}P{6.0cm}P{6.6cm}@{}}
+\caption{Documented strengths of related commercial approaches and the additional evidence our assessment requires.}\label{tab:commercial}\\
+\toprule
+\textbf{Approach} & \textbf{Documented strength} & \textbf{Additional evidence needed here} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Approach} & \textbf{Documented strength} & \textbf{Additional evidence needed here} \\
+\midrule
+\endhead
+Quality assurance & Intercom reports resolution outcomes for its Fin AI Agent \cite{fin}; LangSmith offers trace logging and configurable evaluations \cite{langsmith}. & Link delivered replies and tool actions to carrier tracking records and human corrections, and verify whether customers received accurate first replies. \\
+\midrule
+AI value measurement & ServiceNow combines usage, time saved and monitoring scores \cite{snowvalue}; Workhelix estimates task-level effects and supports staged rollouts \cite{workhelix}. & Use matched cohorts to verify causal changes in company-priority KPIs, and reconcile them with actual staffing and spending records. \\
+\midrule
+Maritime cost tools & Windward combines tracking, carrier tariffs and invoices to automate detention and demurrage (D\&D) calculations \cite{windward}. & Identify who bears a charge and whether a change in support handling caused the event that triggered or avoided it. \\
+\bottomrule
+\end{longtable}
+
+\begin{table}[htbp]
+\centering
+\caption[Capability comparison based on public documentation reviewed in Fall 2026.]{Capability comparison based on public documentation reviewed in Fall 2026 (\yes\ documented, \half\ partly or configurable, \no\ not documented).}
+\label{tab:capability}
+\small
+\begin{tabularx}{\textwidth}{@{}Y C{1.75cm} C{1.75cm} C{1.75cm} C{1.75cm} C{1.75cm}@{}}
+\toprule
+\textbf{Approach} & \textbf{Reply vs.\ send-time records} & \textbf{Actions and human recovery} & \textbf{Validity-gated comparison} & \textbf{Valued at company rates} & \textbf{Ranked options within risk limits} \\
+\midrule
+Intercom Fin outcomes \cite{fin} & \no & \half & \no & \no & \no \\
+LangSmith evaluations \cite{langsmith,trajectory} & \half & \half & \no & \no & \no \\
+ServiceNow AI value \cite{snowvalue,snoweval} & \no & \half & \no & \half & \no \\
+Workhelix \cite{workhelix} & \no & \no & \half & \half & \no \\
+Windward D\&D \cite{windward} & \no & \no & \no & \half & \no \\
+\textbf{This evaluator} (design; tested in ST6) & \yes & \yes & \yes & \yes & \yes \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Granted patents.} A search of granted U.S. patents found automated quality scoring of support conversations, summarized in Table~\ref{tab:patents}, but no claim that checks a reply against the operational records available when it was sent. Calabrio's patent scores agent--customer interactions on dimensions such as informativeness, relevance and empathy, and returns the score with an explanation and a coaching recommendation \cite{patcalabrio}. Talkdesk's patent applies an AI model to every communication record and sends assessments with low confidence to human quality review \cite{pattalkdesk}, the same routing idea that C2 uses for disagreements between the AI and the rules. IBM's patent treats a rephrased follow-up question as a sign that the chatbot's earlier answer was inaccurate \cite{patibm}; C2 replaces this indirect signal with a direct check against tracking records. None of the three compares handling options or values the result in money, and the step the evaluator relies on most, comparing each reply claim with the records visible at send time, is not among their claims.
+
+\begin{table}[htbp]
+\centering
+\caption{Granted patents on automated quality scoring and how the evaluator differs.}
+\label{tab:patents}
+\small
+\begin{tabularx}{\textwidth}{@{}P{3.0cm}YY@{}}
+\toprule
+\textbf{Patent} & \textbf{What claim~1 scores} & \textbf{Difference in this evaluator} \\
+\midrule
+US 12\,248\,942 B2, Calabrio, 2025 \cite{patcalabrio} & Interaction quality from a transcript: informativeness, with fluency, relevance and empathy in later claims & Scores correctness against send-time records, not conversation quality \\
+\midrule
+US 11\,677\,875 B2, Talkdesk, 2023 \cite{pattalkdesk} & Intent assessment of every communication; low-confidence records routed to human review & Routes disagreements between AI and rules to review; verdicts come from records \\
+\midrule
+US 12\,093\,319 B2, IBM, 2024 \cite{patibm} & Matched follow-up questions classified by similarity, intent or frustration as a sign of a poor answer & Checks the reply directly, then compares options and values the result \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Discussion}
+Each tool is strong in its slice, and some of them could supply inputs to our evaluator, for example trace exports from LangSmith or outcome labels from a vendor. None combines send-time verification, a validity-gated comparison and a company-approved translation into money for the same enquiries. The vendor tools are also not independent of the system they measure, which matters when a company must decide whether to keep paying for it. The patents follow the same pattern: they score how a conversation went, not whether its claims matched the records.
+
+\section{Summary and Differentiation}
+\label{sec:bg-summary}
+
+The literature supplies sound parts: appraisal rules that separate cash from capacity and use switching values \cite{greenbook,efficiency}, causal designs with diagnostics \cite{gertler,srm,cluster,horowitz}, verification of agent actions \cite{taubench,trajectory} and shipping event standards \cite{dcsa}. Commercial tools and granted patents each measure one slice. Our project tackles the remaining problem: an independent, read-only evaluator that verifies every enquiry against time-valid records, compares feasible alternatives only when the comparison is valid, and translates the company's prioritized outcomes into money with formulas the company approves, while company data never leaves the evaluator's machines. The differentiation is testable. In the Spring benchmark (Section~\ref{sec:testplan}), the evaluator and an analyst using configured tools receive the same held-out records. The claim holds if the evaluator finds at least 95\% of adjudicated critical failures across all enquiries in no more than half of the analyst's end-to-end time.

@@ -1,0 +1,115 @@
+\chapter{Introduction}
+\label{ch:intro}
+
+This project builds an independent evaluator that tells a company what its AI customer-support deployment is worth. The first application is shipment-status and delay enquiries in container shipping. This chapter explains how the problem presented itself, why it matters, who needs the answer, and what the answer must show to change a decision.
+
+\section{Motivation}
+\label{sec:motivation}
+
+When an organization deploys or upgrades an AI system, it needs to know whether the operational benefits justify the full cost of deploying and running it \cite{greenbook}. Adoption is outpacing that proof:
+\begin{itemize}
+\item In the OECD, BCG and INSEAD survey of 840 AI-adopting enterprises in the G7 (2022--23), the difficulty of estimating the return on AI was the most reported obstacle, cited by 62\% of manufacturing firms and 56\% of information and communication technology (ICT) firms \cite{oecd}.
+\item McKinsey's 2025 global survey reports that 88\% of organizations use AI in at least one business function, while only 39\% report any impact on earnings before interest and taxes (EBIT) at the enterprise level, and most of those attribute less than 5\% of EBIT to AI \cite{mckinseyai}.
+\item In the Cambridge Centre for Alternative Finance's 2026 survey, 55\% of financial-industry respondents found the value of deployed AI difficult to measure, rising to 76\% among large institutions \cite{ccaf}.
+\item In logistics, the 2026 BCG and Alpega survey found that only about 10\% of logistics service providers report a measurable financial impact from AI so far \cite{bcg}.
+\end{itemize}
+
+Measured effects also differ from perceived ones, so value cannot be assumed. Field evidence from 5{,}172 customer-support agents shows that generative AI assistance raised issues resolved per hour by 15\% on average, with large differences between workers and problem types \cite{brynjolfsson}. In contrast, METR's randomized study of experienced open-source developers in early 2025 found longer completion times with AI tools, although participants believed the tools had made them faster \cite{metr}. Effects of this kind depend on the workflow, the data and the people involved, so they must be measured inside the organization where the system runs.
+
+Customer support is where the gap between activity and value is most visible. Better handling can give customers clearer answers, resolve problems sooner and, over time, support loyalty and retention \cite{bain,deloitteb2b}. A credible business case must also separate freed staff capacity from an actual reduction in spending \cite{efficiency}, count the cost of errors and of the human work that corrects them, and compare the deployment with what the company could have done instead \cite{gertler}.
+
+A single shipment enquiry shows why a simple score is not enough. A customer asks whether a delayed container will make today's pickup. If the AI checks the latest estimated time of arrival (ETA) and gives a clear next step, the enquiry is resolved on first contact. If the AI quotes an outdated ETA, the customer is misled, a human must correct the answer, and the customer may miss the pickup and incur fees. Both replies count as ``answered'' on a basic dashboard, yet their value to the company is opposite.
+
+Such enquiries are frequent because delays are common. In December 2025, only 62.8\% of vessel arrivals in Sea-Intelligence's global measurement kept to schedule \cite{seaintel}. More than a third of vessel calls were therefore late, and every late call can prompt status and delay enquiries from each shipper with cargo on board. Delays also carry charges: demurrage and detention fees accrue when a container stays at the terminal or with the customer beyond its free time, and in 2024 the US Federal Maritime Commission set rules on how carriers and terminals must bill them \cite{fmcdd}. A wrong or stale ETA can therefore cost the customer money and the carrier a dispute.
+
+\section{Problem Statement and Intended Reader}
+\label{sec:problem}
+
+\textbf{Problem.} Given a company's AI-assisted (or human-only) support workflow, determine from the company's own records:
+\begin{enumerate}
+\item whether each enquiry was handled correctly against the information available at the time;
+\item how the workflow performs on the key performance indicators (KPIs) the company prioritizes;
+\item whether a feasible alternative performs better under a fair comparison; and
+\item what the difference is worth in the company's own money, with cash, freed capacity and estimated value reported separately.
+\end{enumerate}
+
+\textbf{Intended reader and decision.} The primary reader is the owner of the support workflow, typically the head of customer-service operations. This owner decides with Finance whether to \emph{keep}, \emph{improve} or \emph{replace} the workflow. Operations uses the verified case findings, Finance uses the cost baseline and the valuations, and the decision owner uses the ranked options. Table~\ref{tab:decision-frame} fixes the baseline, the change being assessed (the exposure) and the decision for the two situations the evaluator supports.
+
+\begin{table}[htbp]
+\centering
+\caption{Baseline, exposure and decision for the two supported situations.}
+\label{tab:decision-frame}
+\begin{tabularx}{\textwidth}{@{}P{2.3cm}P{3.3cm}P{4.0cm}Y@{}}
+\toprule
+\textbf{Situation} & \textbf{Baseline} & \textbf{Exposure (change assessed)} & \textbf{Decision supported} \\
+\midrule
+Adoption & Human-only support workflow & AI handles selected enquiry types, with defined escalation to staff & Adopt AI for those types, or keep human handling \\
+\midrule
+Continuation & Current AI-assisted workflow & Fresher tracking feed, revised prompt or tools, another model, or routing selected cases to staff & Keep, fix the data, revise the prompt, switch the model, or route to staff \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{The distinction we test.} Configured vendor tools plus an analyst can already produce dashboards. Our claim is narrower and testable. On the same held-out records, the evaluator checks \emph{every} enquiry with source-linked evidence. It must find at least 95\% of the adjudicated critical failures, in no more than half of the analyst's end-to-end time (requirement N4, Section~\ref{sec:requirements}). The Spring benchmark (Section~\ref{sec:testplan}) tests exactly this claim.
+
+\section{How the Problem Presented Itself and How the Scope Evolved}
+\label{sec:scope}
+
+The project started from a question raised in our first advisor meeting on 22 September 2026 (Appendix~\ref{app:minutes}): how can a company independently verify the value that an AI integrator claims to have created in customer support? In September and October we reviewed how commercial platforms evaluate AI systems and report value. ServiceNow estimates AI productivity value by combining usage volume, estimated time saved and a monitoring quality score \cite{snowvalue,snoweval}. Workhelix applies a task-based method to estimate AI effects across roles \cite{workhelix}, and LangSmith records agent traces and runs configurable trajectory and rubric evaluations \cite{langsmith,trajectory}. Comparing the questions these platforms answer, the data they ingest and how they compute results showed the gap: none links verified changes in one well-defined workflow to the outcomes a company values and the costs it actually bears.
+
+We then mapped the operational and financial records such an assessment needs. Helpdesk platforms such as Intercom and Zendesk expose conversation histories, actor changes and immutable ticket audits \cite{intercomapi,zendesk}, and AI telemetry records model actions and billed usage \cite{finopsunit}. Staff cost per enquiry is estimated from active handling and correction time at Finance-approved rates, not from total ticket age, because open-ticket duration includes waiting \cite{finopsunit,efficiency}. After comparing live connectors with authorized file exports, we chose read-only exports linked by enquiry identifier.
+
+We evaluated two candidate domains, customer support and administrative document processing. We selected customer support because adoption is broad \cite{mckinseyai} and conversations, case histories and staff work can be linked to individual enquiries. Within customer support we selected container shipping for three reasons:
+\begin{itemize}
+\item On 12 September 2026, AUB and CMA CGM Group announced a strategic partnership creating the CMA CGM Artificial Intelligence and Insights Institute at AUB \cite{aubcma}.
+\item CMA CGM has scaled HappyRobot voice-based AI agents that handle customer cargo-release enquiries, resolve more than 46\% of them directly and trigger internal actions \cite{cmahappy}. This is a real deployment in which delivered replies link to recorded system actions.
+\item Shippers rank reliable, timely shipment visibility among their top priorities \cite{mckinseyship}, and the BCG--Alpega survey ranks shipment visibility and exception management among the top AI priorities in logistics \cite{bcg}.
+\end{itemize}
+
+Around 26 October 2026 we narrowed the workflow to shipment-status and delay enquiries. We reviewed this scope and the initial architecture with our advisor on 3 November 2026 (plan archived in \cite{repo}). Standardized container tracking histories \cite{dcsa} and support case logs give a concrete basis for checking both what customers were told and what follow-up staff had to perform. The method is designed to transfer to other support workflows. Each adopting company confirms its own data sources, defines successful handling and critical failures, and supplies its own priorities and rates.
+
+\section{Desired Needs}
+\label{sec:needs}
+
+Table~\ref{tab:needs} itemizes the needs of the three stakeholders inside the company that runs the support workflow and of the company as a whole, as well as the needs of two outside stakeholders: the AI integrator or vendor whose deployment is assessed, and the end customer, whose interests the company represents in the assessment. Each need is linked to the requirements in Section~\ref{sec:requirements} that address it.
+
+\begin{longtable}{@{}P{1.0cm}P{2.6cm}P{8.7cm}P{2.6cm}@{}}
+\caption{Stakeholder needs and the requirements that address them.}\label{tab:needs}\\
+\toprule
+\textbf{ID} & \textbf{Stakeholder} & \textbf{Need} & \textbf{Requirements} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{Stakeholder} & \textbf{Need} & \textbf{Requirements} \\
+\midrule
+\endhead
+U1 & Operations & Know whether each reply was correct against the tracking information visible when it was sent. & R1, R2 \\
+U2 & Operations & See where staff had to intervene or correct the AI, and how much active work that took. & R2, R3 \\
+U3 & Operations & Know which recurring failure causes matter most, and whether they come from data or from the model. & R6 \\
+U4 & Finance & Obtain a transparent cost baseline per enquiry for the current workflow. & R5 \\
+U5 & Finance & Value feasible alternatives on the same enquiries with rates and formulas Finance has approved, keeping cash, capacity and estimates apart. & R4, R5 \\
+U6 & Decision owner & Receive ranked options with trade-offs and stated uncertainty, with no option above the company's risk limits. & R4, R6 \\
+U7 & Decision owner & Know when the evidence is too weak or too close to support a change, and what retest would settle it. & R4, R6 \\
+U8 & Company & Keep company data private and under company control throughout the assessment. & N1 \\
+U9 & Company & Trace every reported figure to its source records, and reproduce it from the same inputs. & N2, N3 \\
+U10 & Company & Obtain the assessment with less effort than an analyst working with configured tools. & N4 \\
+U11 & AI integrator or vendor & Show the value of the deployment with evidence the client accepts, and learn which failures to fix first and whether they come from data or from the model. & R2, R4, R6 \\
+U12 & End customer & Receive correct ETAs and the promised follow-ups; an error must count even when staff later correct it. & R2, R3 \\
+\bottomrule
+\end{longtable}
+
+\section{What the First Assessment Must Show}
+\label{sec:first-assessment}
+
+To change a deployment decision, the first assessment of an alternative must show all five of the following on the company's records. Otherwise the evaluator recommends keeping the workflow or running a targeted retest.
+\begin{enumerate}
+\item \textbf{Valid evidence.} The comparison passes the validity gate and is graded as an \emph{estimate} (Section~\ref{sec:c4}), not only as an observed difference, and the arms' evidence coverage differs by at most 5 points. If the gap is larger, the decision must still hold under the bounds from unknown outcomes or under the estimate on known outcomes and its tipping-point check (Section~\ref{sec:c4}).
+\item \textbf{A real service gain.} The lower limit of the 95\% interval for the change in the company's top-priority KPI is above zero.
+\item \textbf{No risk breach.} The alternative's critical-failure rate is within the company's limit.
+\item \textbf{Positive value.} Net value (Eq.~\ref{eq:netvalue}) is positive and stays positive when its estimated component $\Delta V_{\text{est}}$ is halved (Eq.~\ref{eq:sensitivity}). Where the company has no rate, the break-even value (Eq.~\ref{eq:breakeven}) must be below the value the company is willing to state.
+\item \textbf{A stable recommendation.} The top-ranked option is the same in all repeated ranking runs.
+\end{enumerate}
+
+\section{Report Organization}
+
+Chapter~\ref{ch:background} reviews the literature, public datasets and commercial tools, and states our differentiation. Chapter~\ref{ch:method} presents the architecture, its application to shipment enquiries, the requirement specifications and the deliverables. Chapter~\ref{ch:constraints} states the technical and non-technical constraints and the applicable standards. Chapter~\ref{ch:progress} presents the design alternatives, the design iterations, the prototype, the test results and the formal Spring test plan. Chapter~\ref{ch:conclusion} concludes. Appendices~\ref{app:resources} to~\ref{app:technical} give the resources, the schedule with its risks, the meeting minutes, and the technical settings and generator parameters.

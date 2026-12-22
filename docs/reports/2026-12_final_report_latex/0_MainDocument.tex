@@ -1,0 +1,98 @@
+\documentclass[12pt,oneside,openany,a4paper]{report}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,textwidth=16cm,textheight=23cm,centering]{geometry}
+\usepackage{graphicx,amsmath,amssymb,array,longtable,booktabs,tabularx,xcolor}
+\usepackage{pdfpages,caption,enumitem,titlesec}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc}
+\usepackage[nottoc,notlof,notlot]{tocbibind}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+
+\hypersetup{pdftitle={Project 78: KPI-Based Valuation of AI Deployments},
+  pdfauthor={Bahaa Hamdan and Mohamad Nassif}}
+\setcounter{tocdepth}{2}
+\setlength{\parskip}{6pt}
+\setlength{\parindent}{0pt}
+\setlength{\tabcolsep}{5pt}
+\setlength{\LTpre}{6pt}
+\setlength{\LTpost}{6pt}
+\renewcommand{\arraystretch}{1.17}
+\setlist{nosep,leftmargin=*}
+\renewcommand{\labelitemi}{\ensuremath{\bullet}}
+\captionsetup{labelfont=bf,font=small}
+\titleformat{\chapter}[display]{\normalfont\huge\bfseries\raggedright}
+  {\chaptertitlename\ \thechapter}{6pt}{\Huge}
+\titlespacing*{\chapter}{0pt}{0pt}{18pt}
+% \hspace{0pt} lets the first word of a table cell hyphenate
+\newcolumntype{Y}{>{\raggedright\arraybackslash\hspace{0pt}}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash\hspace{0pt}}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash\hspace{0pt}}p{#1}}
+% A \midrule with no page break around it: use after \\* to keep two longtable rows together
+\newcommand{\keeprule}{\noalign{\nobreak\vskip\aboverulesep\hrule height\lightrulewidth\nobreak\vskip\belowrulesep}}
+\emergencystretch=2em
+
+% Pages holding only floats: stack the floats at the top instead of centering them
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpsep}{14pt}
+\setlength{\@fpbot}{0pt plus 1fil}
+\makeatother
+
+% Rating symbols used in the design-alternative tables
+\newcommand{\yes}{\ensuremath{\checkmark}}
+\newcommand{\no}{\ensuremath{\times}}
+\DeclareRobustCommand{\half}{\tikz[baseline=-0.6ex]{\draw (0,0) circle (0.75ex);
+  \fill (0,0) -- (90:0.75ex) arc (90:270:0.75ex) -- cycle;}}
+
+% Shared TikZ styles for the figures
+\tikzset{
+  comp/.style={draw, rounded corners=2pt, align=center, font=\small,
+    text width=2.95cm, minimum height=1.45cm, inner sep=3pt},
+  compA/.style={comp, fill=gray!10},
+  compB/.style={comp, fill=gray!22},
+  inbox/.style={draw, rounded corners=2pt, align=center, font=\small,
+    text width=6.6cm, minimum height=1.0cm, inner sep=3pt, fill=white},
+  decide/.style={draw, align=center, font=\small, text width=6.2cm,
+    minimum height=1.15cm, inner sep=3pt, fill=gray!10},
+  result/.style={draw, rounded corners=2pt, align=center, font=\small,
+    text width=4.6cm, minimum height=1.15cm, inner sep=3pt},
+  flow/.style={-{Stealth[length=2.4mm]}, thick},
+  flowd/.style={-{Stealth[length=2.2mm]}, dashed}
+}
+
+\makeatletter
+\newcommand{\reportexhibitlists}{%
+  \chapter*{\listfigurename}%
+  \addcontentsline{toc}{chapter}{\listfigurename}%
+  \@starttoc{lof}%
+  \chapter*{\listtablename}%
+  \addcontentsline{toc}{chapter}{\listtablename}%
+  \@starttoc{lot}}
+\makeatother
+
+\begin{document}
+\raggedbottom
+\hypersetup{pageanchor=false}
+\input{Front_Matter}
+\tableofcontents
+\reportexhibitlists
+\input{Abbreviations}
+\clearpage
+\pagenumbering{arabic}
+\input{Chapter_1}
+\input{Chapter_2}
+\input{Chapter_3}
+\input{Chapter_4}
+\input{Chapter_5}
+\input{Chapter_6}
+\appendix
+\input{Appendix_A}
+\input{Appendix_B}
+\input{Appendix_C}
+\input{Appendix_D}
+\input{References}
+\end{document}

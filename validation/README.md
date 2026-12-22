@@ -1,0 +1,24 @@
+# Fall 2026 validation scripts
+
+These scripts produced the ground-truth, runtime and local-reader results in Section 5.4.4 and Figure 5.4 of the Fall 2026 final report (`docs/reports/2026-12-08_FYP78_Final_Report_Fall_2026.pdf`). Run them from the repository root with the pinned environment (`requirements-lock.txt`), on datasets built by `datagen` from the configurations in `datagen/config/`.
+
+| File | Purpose |
+|---|---|
+| `measure.py` | Compares one evaluator analysis (`python -m evaluator --exports <dataset>/exports --analyze`) with the generator's `ground_truth/true_outcome.csv`: state agreement, known verdicts against the true outcome, and each comparison's estimate, interval and bounds beside the true difference. |
+| `run_bench.py` | Runs the local Ollama reader (Qwen2.5-7B-Instruct) on a labelled benchmark and logs GPU power while it runs. |
+| `eta_bench.json` | The 48 synthetic question-reply pairs used for the local-reader benchmark, with their labels (`intent`, `response`). |
+| `timed.py` | Runs a command and reports wall time and peak resident memory, including child processes (intake timing). |
+| `inproc.py` | Times `analyze_exports` in-process and reports peak working set before and after JSON output (the 1.7 GiB output peak of iteration I7). |
+| `icc.py` | One-way ANOVA intracustomer correlation of verified resolution in the demonstration analysis (design effect in TC2). |
+| `fig_tests.py` | Draws Figure 5.4 (local-reader outcomes and seeded-defect recall). |
+| `configs/scale10k.yaml` | Timing dataset: the default configuration enlarged to 2,100 customers and 10,500 shipments (10,656 enquiries). Copy it next to `datagen/config/default.yaml` before generating. |
+
+Examples:
+
+```
+python -m datagen.generate --config datagen/config/scale10k.yaml --out <out>/scale10k
+python validation/measure.py <analysis.json> <dataset>/ground_truth
+python validation/run_bench.py validation/eta_bench.json <out.json>
+```
+
+All data here is synthetic. Company data is processed only on the team's machines and is never committed.

@@ -1,0 +1,604 @@
+\chapter{Progress Description}
+\label{ch:progress}
+
+This chapter presents the design alternatives we considered at system and component level and the criteria used to choose between them, the iterations that refined the design, the prototype built in Fall 2026, the test results with their analysis, and the formal test plan for Spring 2027. Every decision is tied to the requirements of Section~\ref{sec:requirements} and the constraints of Section~\ref{sec:constraints}.
+
+\section{Preliminary Design Alternatives}
+\label{sec:alternatives}
+
+\subsection{Decision Criteria}
+\label{sec:criteria}
+
+The alternatives are rated against criteria derived from the specifications and constraints (Table~\ref{tab:criteria}). Ratings use \yes\ (meets the criterion), \half\ (partly) and \no\ (does not meet it).
+
+\begin{table}[htbp]
+\centering
+\caption{Decision criteria and their sources.}
+\label{tab:criteria}
+\begin{tabularx}{\textwidth}{@{}P{3.6cm}YP{3.4cm}@{}}
+\toprule
+\textbf{Criterion} & \textbf{Question asked of each alternative} & \textbf{Source} \\
+\midrule
+Evidence & Is every enquiry checked against linked source evidence? & R2, R6, N4 \\
+Reproducible & Do the same inputs give the same verdicts and figures? & N2, TC5 \\
+Privacy and access & Does it avoid production access and keep company data local? & N1, NT1, NT2 \\
+Setup effort & Can a two-student team deploy it per company within the schedule? & NT5 \\
+Cost & What does each assessment cost to run, in software, integration and staff time? & NT5 (system level only) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{System-Level Alternatives}
+\label{sec:alt-system}
+
+We compared three overall designs (Table~\ref{tab:alt-system}).
+
+\begin{table}[htbp]
+\centering
+\caption{System-level alternatives rated against the decision criteria.}
+\label{tab:alt-system}
+\begin{tabularx}{\textwidth}{@{}Y C{1.55cm} C{1.75cm} C{1.75cm} C{1.45cm} P{3.0cm}@{}}
+\toprule
+\textbf{Alternative} & \textbf{Evidence} & \textbf{Reproducible} & \textbf{Privacy and access} & \textbf{Setup} & \textbf{Role} \\
+\midrule
+Configured tools plus an analyst \cite{langsmith,fin} & \no & \no & \yes & \yes & Spring benchmark baseline \\
+Evaluator inside the live support platform & \yes & \half & \no & \no & Later, with a partner \\
+\textbf{Independent evaluator on read-only exports (selected)} & \yes & \yes & \yes & \half & Our design \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Configured tools plus an analyst.} Vendor dashboards are quick to set up and need no production access. They meet the privacy criterion because they are tools the company already runs on its own data, so no new party receives the data. The analyst links tracking, service rules and finance records by hand, so only samples are checked, and the result depends on the analyst. It fails the evidence criterion (R2, N4) and the reproducibility criterion (N2). We keep it as the baseline the evaluator must beat in the Spring benchmark.
+
+\textbf{Evaluator inside the live platform.} Capturing traces as they happen covers every enquiry, but the data keeps changing, so results are only partly reproducible. It needs production credentials, integration work and security approvals that conflict with NT2 and the 16-week schedule (NT5). It is deferred until a partner confirms its systems.
+
+\textbf{Independent evaluator on read-only exports (selected).} It links every enquiry to its evidence offline, reproduces results from an approved snapshot, needs no production access and keeps company data on a local LLM. Its one partial mark is setup: a field-mapping profile per company. We accept this trade-off because the profile is written once and then reused for every run.
+
+\textbf{Weighted comparison.} To check that the choice does not depend on how the ratings are read, Table~\ref{tab:alt-weighted} scores the three designs numerically. Each rating is converted to points (\yes~=~2, \half~=~1, \no~=~0), and a fifth criterion is added: the recurring cost of one assessment (NT5). Tools plus an analyst pay the analyst on every assessment (\half), the live platform needs integration and security work per company (\no), and the selected design runs on existing laptops with open-source software (\yes). The points are weighted by the share of the requirements each criterion carries: evidence 30\% (R2, R6 and N4, the claim tested in Spring), privacy and access 25\% (N1, NT1, NT2), reproducibility 20\% (N2, TC5), cost 15\% and setup 10\% (NT5). The score is the weighted points as a percentage of the maximum. The selected design leads under these weights and under equal weights. Privacy is in any case a pass/fail constraint, so the live-platform design stays infeasible until a partner grants production access.
+
+\begin{table}[htbp]
+\centering
+\caption{Weighted scoring of the system-level alternatives (points: \yes~=~2, \half~=~1, \no~=~0).}
+\label{tab:alt-weighted}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}Y C{1.35cm} C{1.35cm} C{1.6cm} C{1.2cm} C{1.2cm} C{1.35cm} C{1.35cm}@{}}
+\toprule
+\textbf{Alternative} & \textbf{Evidence (30\%)} & \textbf{Privacy (25\%)} & \textbf{Reproducible (20\%)} & \textbf{Cost (15\%)} & \textbf{Setup (10\%)} & \textbf{Score} & \textbf{Equal weights} \\
+\midrule
+Configured tools plus an analyst & 0 & 2 & 0 & 1 & 2 & 43 & 50 \\
+Evaluator inside the live platform & 2 & 0 & 1 & 0 & 0 & 40 & 30 \\
+\textbf{Independent evaluator on read-only exports} & 2 & 2 & 2 & 2 & 1 & \textbf{95} & \textbf{90} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Component-Level Alternatives}
+\label{sec:alt-components}
+
+Tables~\ref{tab:alt-c1}--\ref{tab:alt-c6} compare the alternatives for each component. The criteria in each table are the ones most relevant to that component. The rejected options are not straw men: each is in use today or is the shortcut a company would most likely take. Closure and deflection rates fill vendor dashboards, LLM-as-a-judge scoring is common in evaluation tools \cite{judge,langsmith}, usage $\times$ time saved is how productivity value is commonly estimated \cite{snowvalue}, and asking a general-purpose chatbot to compute a return on investment is the quickest route for a manager. Including them shows what the selected design must beat.
+
+\begin{table}[htbp]
+\centering
+\caption{Component 1 (Data Intake): alternatives.}
+\label{tab:alt-c1}
+\small
+\begin{tabularx}{\textwidth}{@{}Y C{1.75cm} C{1.75cm} C{1.6cm} P{3.9cm}@{}}
+\toprule
+\textbf{Alternative} & \textbf{ID correctness (R1)} & \textbf{Reproducible (N2)} & \textbf{Setup (NT5)} & \textbf{Decision} \\
+\midrule
+Live connectors to helpdesk and tracking APIs & \half & \no & \no & Deferred: needs production access \\
+AI maps the files automatically & \no & \no & \yes & Rejected: silent ID errors \\
+Analyst maps the files in spreadsheets & \half & \no & \yes & Rejected; part of the baseline \\
+\textbf{Fixed versioned rules, AI fix suggestions with human approval, SHA-256} & \yes & \yes & \half & \textbf{Selected}: one-time profile \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Component 2 (Data Verification): alternatives.}
+\label{tab:alt-c2}
+\small
+\begin{tabularx}{\textwidth}{@{}Y C{1.75cm} C{1.75cm} C{1.6cm} P{3.9cm}@{}}
+\toprule
+\textbf{Alternative} & \textbf{Claim recall (R2)} & \textbf{Reproducible verdicts (N2)} & \textbf{Reviewer effort (N4)} & \textbf{Decision} \\
+\midrule
+Rules on structured fields only & \half & \yes & \yes & Kept as first pass; misses free-text claims \\
+LLM-as-a-judge gives verdicts \cite{judge} & \yes & \no & \yes & Rejected: judge bias, hallucination \cite{hallucination} \\
+Human review of every reply & \yes & \half & \no & Used only for flagged claims and adjudication \\
+\textbf{Rules, then local AI reader with verbatim quotes; rule-based verdicts} & \yes & \yes & \half & \textbf{Selected}: disagreements reviewed \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Component 3 (Metrics Evaluation): alternatives.}
+\label{tab:alt-c3}
+\small
+\begin{tabularx}{\textwidth}{@{}Y C{1.75cm} C{1.75cm} C{1.6cm} P{3.9cm}@{}}
+\toprule
+\textbf{Alternative} & \textbf{Reveals failures (R3)} & \textbf{Company priorities (NT3)} & \textbf{Unbiased if data missing (R3)} & \textbf{Decision} \\
+\midrule
+Single closure or deflection rate & \no & \no & \no & Rejected: ``resolved'' hides wrong answers \\
+Fixed KPI list chosen by us & \yes & \no & \half & Rejected: not the company's priorities \\
+Drop unknown outcomes from denominators & \half & \yes & \no & Rejected: biases rates \cite{horowitz} \\
+\textbf{Company-prioritized KPIs at reply, action and enquiry level, with bounds} & \yes & \yes & \yes & \textbf{Selected} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Component 4 (Workflow Comparison): alternatives.}
+\label{tab:alt-c4}
+\small
+\begin{tabularx}{\textwidth}{@{}Y C{1.75cm} C{1.75cm} C{1.6cm} P{3.9cm}@{}}
+\toprule
+\textbf{Alternative} & \textbf{Causal validity (R4)} & \textbf{Feasible on company data (NT2)} & \textbf{Time to result (TC2)} & \textbf{Decision} \\
+\midrule
+Before-and-after comparison & \no & \yes & \yes & Graded ``observed'' only \\
+Vendor benchmarks & \no & \yes & \yes & Shortlisting only \\
+Difference-in-differences on a staged rollout \cite{magenta} & \half & \half & \yes & Spring extension: needs a pre-period and a parallel-trends check \\
+\textbf{Offline replay on identical enquiries} & \yes & \yes & \yes & \textbf{Selected} for screening alternatives \\
+\textbf{Randomized live split behind the validity gate} & \yes & \half & \half & \textbf{Selected} to confirm the effect \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Component 5 (Financial Assessment): alternatives.}
+\label{tab:alt-c5}
+\small
+\begin{tabularx}{\textwidth}{@{}Y C{1.75cm} C{1.75cm} C{1.6cm} P{3.9cm}@{}}
+\toprule
+\textbf{Alternative} & \textbf{Cash vs.\ capacity (R5)} & \textbf{Approved by the company (NT3)} & \textbf{Auditable (N2)} & \textbf{Decision} \\
+\midrule
+Usage $\times$ time saved $\times$ wage (productivity proxy) & \no & \half & \yes & Rejected: books capacity as savings \\
+Formulas hard-coded by us & \half & \no & \yes & Rejected: not the company's rates \\
+LLM computes the value directly & \half & \yes & \no & Rejected: unauditable arithmetic \\
+\textbf{AI drafts formulas, Finance approves, system computes; three-way split; break-even} & \yes & \yes & \yes & \textbf{Selected} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Component 6 (Recommender): alternatives.}
+\label{tab:alt-c6}
+\small
+\begin{tabularx}{\textwidth}{@{}Y C{1.75cm} C{1.75cm} C{1.6cm} P{3.9cm}@{}}
+\toprule
+\textbf{Alternative} & \textbf{Weighs qualitative priorities} & \textbf{Auditable and stable (N2)} & \textbf{Safety first (R6)} & \textbf{Decision} \\
+\midrule
+Fixed weighted-sum score \cite{belton} & \no & \yes & \half & Kept as the reference ranking: cannot express priorities stated in words \\
+Single-run LLM narrative & \yes & \no & \no & Rejected: unchecked, unstable \\
+Analyst writes the recommendation & \yes & \no & \half & Rejected; part of the baseline \\
+\textbf{Guardrails, then AI ranking with fixed prompt, checked against the reference ranking, software checks and five runs} & \yes & \yes & \yes & \textbf{Selected}: the company decides \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Implementation Choices}
+\label{sec:alt-impl}
+
+Table~\ref{tab:alt-impl} records the lower-level implementation choices and the constraint behind each.
+
+\begin{longtable}{@{}P{2.4cm}P{4.6cm}P{2.9cm}P{5.0cm}@{}}
+\caption{Implementation alternatives and the selected option.}\label{tab:alt-impl}\\
+\toprule
+\textbf{Decision} & \textbf{Alternatives considered} & \textbf{Selected} & \textbf{Reason} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Decision} & \textbf{Alternatives considered} & \textbf{Selected} & \textbf{Reason} \\
+\midrule
+\endhead
+AI hosting & Hosted API on company data; no AI at all; local LLM for company data and hosted models on synthetic data & Local LLM; hosted models on synthetic data only & Privacy (NT1, N1); without AI, free-text claims and qualitative priorities are missed (R2, R6) \\
+\midrule
+Local model & Models of 13B parameters or more; 1--3B models; 7B in 4-bit quantization & Qwen2.5-7B-Instruct via Ollama \cite{qwen,ollama} & Larger models do not fit the 6~GB GPU (TC3); smaller ones read less reliably \\
+\midrule
+Language and libraries & Spreadsheets; R; Python & Python 3.11 with pydantic, pandas, NumPy, SciPy & Typed schemas, statistics and testing in one stack the team already knows \\
+\midrule
+Storage & PostgreSQL or SQLite database; immutable file snapshots & CSV/JSON files and run bundles with SHA-256 digests & Byte-level reproducibility (N2, TC5); a database will be reconsidered if data exceed laptop memory \\
+\midrule
+Review interface & Notebooks; hosted web service; local app & Streamlit app bound to 127.0.0.1 & Reviewers click through evidence without a server or network exposure (N1) \\
+\midrule
+Interval estimate & Normal approximation; regression with cluster-robust errors; customer-cluster bootstrap & Bootstrap, $B=2{,}000$, memory capped at 64~MiB & Few assumptions and correct for clustered customers \cite{cluster,efron}; regression adjustment considered for Spring \\
+\midrule
+Test method & Manual checks; automated tests on synthetic fixtures with known answers & pytest with scenario library and bulk datasets & Every requirement has a repeatable check (D2) \\
+\bottomrule
+\end{longtable}
+
+The local model was chosen among the 7--8-billion-parameter models that fit the 6~GB GPU of TC3 in 4-bit form (Table~\ref{tab:alt-models}). Qwen2.5-7B was selected for its multilingual coverage, which includes Arabic and French for customers in the region, its permissive license and its reliable structured (JSON) output, which the reader needs. The choice is tested rather than assumed: ST3 runs the two alternatives on the same labelled set if the Qwen reader misses its target.
+
+\begin{table}[htbp]
+\centering
+\caption{Local model alternatives that fit the development laptop (TC3).}
+\label{tab:alt-models}
+\small
+\begin{tabularx}{\textwidth}{@{}P{2.9cm} C{1.4cm} C{1.6cm} C{1.5cm} P{2.4cm} Y@{}}
+\toprule
+\textbf{Model} & \textbf{Parameters} & \textbf{4-bit size (Ollama)} & \textbf{Context (tokens)} & \textbf{License} & \textbf{Languages and decision} \\
+\midrule
+\textbf{Qwen2.5-7B-Instruct} \cite{qwen} & 7.6B & 4.7~GB & 32K (128K extended) & Apache~2.0 & Over 29 languages, including Arabic and French. \textbf{Selected}; Fall benchmark in Table~\ref{tab:validation} \\
+Llama~3.1-8B-Instruct \cite{llama3} & 8.0B & 4.9~GB & 128K & Llama~3.1 Community License & Eight languages, including French but not Arabic. Alternative for ST3 \\
+Mistral-7B-Instruct \cite{mistral} & 7.3B & 4.1~GB & 32K & Apache~2.0 & Mainly English. Lightest option; alternative for ST3 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Design Iterations}
+\label{sec:iterations}
+
+The design went through seven iterations, each triggered by evidence from advisor meetings (Appendix~\ref{app:minutes}), research or prototype tests \cite{repo}. Table~\ref{tab:iterations} records what changed and why.
+
+\begin{longtable}{@{}P{0.9cm}P{2.2cm}P{5.4cm}P{6.4cm}@{}}
+\caption{Design iterations, their triggers and the resulting changes.}\label{tab:iterations}\\
+\toprule
+\textbf{No.} & \textbf{Period} & \textbf{Trigger (evidence)} & \textbf{Change to the design} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{No.} & \textbf{Period} & \textbf{Trigger (evidence)} & \textbf{Change to the design} \\
+\midrule
+\endhead
+I1 & 22 Sep -- 20 Oct & Advisor asked for KPIs and data (22 Sep), a RAG support case (29 Sep) and a clear market gap (20 Oct); market review showed tools measure single slices & From a generic AI return-on-investment dashboard to an evidence-first evaluator built on what a company can actually supply \\
+\midrule
+I2 & 26 Oct -- 3 Nov & Domain comparison; AUB--CMA CGM partnership; advisor review on 3 Nov & Scope fixed to shipment-status and delay enquiries; six-component architecture separating replies, actions and follow-up \\
+\midrule
+I3 & 14 -- 23 Nov & Advisor asked for an agent test environment (17 Nov); local replay of 14 cases with Qwen2.5-7B (2 pass, 7 fail, 5 ungraded) & Synthetic generator with 56 scenarios and 61 expected results; replay harness with turn limits and response-format checks \\
+\midrule
+I4 & 21 -- 25 Nov & Advisor review of the demonstration (24 Nov): plan the next stages, keep common components for every field apart from the setup that changes between fields, and improve the architecture from development results. Prototype tests: S32 human rescue; later-published tracking; S28 false pass when a structured field held the right ETA but the sent text did not; mismatched roster & First failure kept after recovery; send-time tracking view; only the sent text can prove a claim (S28 changed from a false pass to unknown; 61 of 61 scenario results still match); allocation gate before finance; the six components kept as a common core, with each field's setup held in its data dictionary, criteria document, service rules and rates \\
+\midrule
+I5 & 29 Nov -- 2 Dec & Finance and decision tests: costs averaged over all enquiries differed from the comparison's scope; 600 clean enquiries outside a comparison masked 20 critical failures in 200 & Ledger and decision scoped to the comparison's enquiries and period; 729 tests and 233 subtests pass \\
+\midrule
+I6 & 1 -- 8 Dec & Team design review against NT1 and R2: hosted calls on company data would disclose customer details to a third party, and fixed rules could not read free-text replies such as the S28 variations & All AI on company data moved to a local LLM; two-pass claim extraction with verbatim quotes (C2); AI-drafted, Finance-approved formulas (C5); AI diagnosis and ranking with guardrails and five runs (C6) \\
+\midrule
+I7 & 8 Dec & Ground-truth check (Section~\ref{sec:validation}): verified gain +8.9 points against a true +0.7, with evidence coverage of 72.7\% vs.\ 82.2\%; seeded-defect recall 78.9\%; 1.7~GiB peak while writing output & C4 reports the coverage gap beside every estimate, flags gaps above 5 points and adds the known-outcome estimate with a tipping-point check; C1 flags arms above 10\% unknown outcomes and adds cross-file content-defect checks; results streamed to disk (all in T1) \\
+\bottomrule
+\end{longtable}
+
+\section{Preliminary Implementation}
+\label{sec:prototype}
+
+We implemented a working prototype of the evaluator in Python 3.11 with a Streamlit review interface \cite{repo}. It is under active development; the architecture in Chapter~\ref{ch:method} is the target design, and the prototype implements its deterministic core. Table~\ref{tab:modules} lists the main parts.
+
+\begin{longtable}{@{}P{3.3cm}P{1.8cm}P{10.0cm}@{}}
+\caption{Main parts of the Fall prototype.}\label{tab:modules}\\
+\toprule
+\textbf{Part} & \textbf{Size} & \textbf{Function} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Part} & \textbf{Size} & \textbf{Function} \\
+\midrule
+\endhead
+\texttt{evaluator/} & 12{,}600 lines & Intake readiness and approval, claim extraction and checks, local and hosted reply readers, KPIs with bounds, comparisons and attribution, cost ledger and finance package, decision gates \\
+\texttt{datagen/} & 3{,}400 lines & Synthetic data generator, data dictionary and scenario library \\
+Streamlit interface & 2{,}400 lines & Intake preview and approval, enquiry evidence, comparison, costs and decision views, downloads \\
+\texttt{replay/} & -- & Agent test environment: replays enquiries through a local or hosted agent with tool calls \\
+\texttt{qa/}, \texttt{pilot/} & -- & Pilot rehearsals, allocation-mismatch fixture, intake audit command \\
+Tests & 51 files & 729 tests and 233 subtests \\
+\bottomrule
+\end{longtable}
+
+Figure~\ref{fig:screenshot} shows the \emph{Enquiry evidence} view of the review interface for scenario S32. The first reply, sent by Agent~v1, failed the shipment-identity check as a critical failure; a staff member then sent the supported answer. The view keeps both verdicts, marks the human recovery as verified and lists the source record behind every verdict.
+
+\begin{figure}[htbp]
+\centering
+{\setlength{\fboxsep}{2pt}\fbox{\includegraphics[width=0.94\textwidth]{figures/prototype_enquiry.png}}}
+\caption[Enquiry evidence view of the prototype (scenario S32).]{Enquiry evidence view of the prototype for scenario S32 (synthetic data): service outcome, first critical failure kept after human recovery, verification checks with their source records, and the review-and-retest note.}
+\label{fig:screenshot}
+\end{figure}
+
+\textbf{Synthetic data to a documented specification.} Because no public dataset links enquiries to tracking, actions, work and costs (Section~\ref{sec:bg-datasets}), the generator produces this linkage from a data dictionary that also defines what we request from a partner. It produces 56 hand-built scenarios with 61 expected enquiry results, six designed bulk datasets (tiny, development, damaged, null effect, confounded and staged rollout) and a demonstration dataset of 2{,}200 shipments and 1{,}692 enquiries from 420 customers, handled by three policies: human handling, Agent~v1 and Agent~v2. The damaged dataset holds 221{,}173 delivered rows with 13{,}108 seeded defects.
+
+\textbf{Counting terms.} Counts in this report use four terms. An \emph{enquiry record} is one delivered row of the enquiries file, so a duplicated delivery counts twice. An \emph{enquiry} is one distinct enquiry ID: a single customer contact. A \emph{repeat contact} is a later enquiry on the same issue, linked to the first one by \texttt{root\_enquiry\_id}, and that first enquiry is the \emph{root enquiry}. An \emph{eligible root enquiry} is a root enquiry that meets the eligibility rules of C3 and C4; rates and comparisons are computed on eligible root enquiries, and a repeat contact within the follow-up window means that its root enquiry is not a verified resolution. For example, the null-effect and damaged datasets share one configuration (1{,}800 customers, 9{,}000 shipments) with 8{,}590 root enquiries, of which 6{,}960 are eligible. With repeat contacts, they hold 9{,}255 and 9{,}154 enquiries, delivered as 9{,}358 and 9{,}605 enquiry records. The generator also writes ground-truth files (true outcomes, planted effects and injected defects) that the evaluator never reads, so every test has a known answer.
+
+\textbf{Design artifact excerpt.} Table~\ref{tab:dictionary} shows an excerpt of the data dictionary, which serves as the source register for a pilot: each file has an identifier, a primary key, the company system it comes from and its key fields. Figure~\ref{fig:datamodel} shows how the files link through their keys.
+
+\begin{longtable}{@{}P{0.8cm}P{2.8cm}P{4.2cm}P{7.1cm}@{}}
+\caption{Excerpt of the data dictionary (source register) shared by the generator and the partner data request.}\label{tab:dictionary}\\
+\toprule
+\textbf{ID} & \textbf{File (key)} & \textbf{Company source} & \textbf{Key fields} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{File (key)} & \textbf{Company source} & \textbf{Key fields} \\
+\midrule
+\endhead
+E2 & shipments (\texttt{booking\_ref}) & Booking system & \texttt{bl\_ref}, \texttt{container\_refs} (ISO 6346), \texttt{customer\_id}, origin and destination (UN/LOCODE), planned departure and arrival \\
+\midrule
+E3 & tracking\_\allowbreak events (\texttt{event\_id}) & Carrier track and trace (DCSA style) & \texttt{container\_ref}, \texttt{event\_type}, \texttt{classifier} (planned, estimated, actual), \texttt{event\_datetime}, \texttt{event\_created\_datetime}, location \\
+\midrule
+E4 & enquiries (\texttt{enquiry\_id}) & Customer service records & \texttt{customer\_id} (pseudonymized), channel, \texttt{received\_at}, \texttt{stated\_reference}, \texttt{enquiry\_type}, \texttt{assigned\_arm}, \texttt{assignment\_at}, \texttt{root\_enquiry\_id} \\
+\midrule
+E5 & agent\_runs (\texttt{run\_id}) & AI agent platform logs & \texttt{agent\_version}, \texttt{tool\_name}, \texttt{snapshot\_time}, \texttt{claimed\_status}, \texttt{claimed\_eta}, \texttt{response\_text}, \texttt{handoff\_flag}, tokens \\
+\midrule
+E8 & agent\_work (\texttt{work\_id}) & Human handling records or timed sample & \texttt{enquiry\_id}, \texttt{agent\_id}, \texttt{active\_seconds}, \texttt{handle\_seconds}, activity, \texttt{measurement\_method} \\
+\midrule
+E9 & ai\_invoice (period, line) & AI vendor invoices & quantity, unit price, amount, currency \\
+\midrule
+E14 & responses (\texttt{response\_id}) & Interaction history & \texttt{sent\_at}, \texttt{actor\_type}, \texttt{container\_reference}, \texttt{claimed\_status}, \texttt{claimed\_eta}, \texttt{message\_text} \\
+\bottomrule
+\end{longtable}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,
+  ent/.style={draw, rounded corners=2pt, align=left, font=\footnotesize, text width=3.3cm, inner sep=4pt, fill=white},
+  key/.style={font=\scriptsize\ttfamily, fill=white, inner sep=1pt}]
+\node[ent, text width=4.1cm] (e3) at (-5.9,0) {\textbf{E3 tracking\_events}\\ \underline{\texttt{event\_id}}\\ \texttt{container\_ref}\\ \texttt{event\_datetime}\\ \texttt{event\_created\_datetime}};
+\node[ent, fill=gray!10] (e2) at (0.3,0) {\textbf{E2 shipments}\\ \underline{\texttt{booking\_ref}}\\ \texttt{container\_refs}\\ \texttt{customer\_id}};
+\node[ent, fill=gray!22] (e4) at (0.3,-3.3) {\textbf{E4 enquiries}\\ \underline{\texttt{enquiry\_id}}\\ \texttt{stated\_reference}\\ \texttt{assigned\_arm}\\ \texttt{root\_enquiry\_id}};
+\node[ent] (e14) at (-5.9,-3.3) {\textbf{E14 responses}\\ \underline{\texttt{response\_id}}\\ \texttt{enquiry\_id}\\ \texttt{sent\_at}\\ claimed status and ETA};
+\node[ent] (e5) at (5.7,-3.3) {\textbf{E5 agent\_runs}\\ \underline{\texttt{run\_id}}\\ \texttt{enquiry\_id}\\ \texttt{agent\_version}\\ \texttt{snapshot\_time}};
+\node[ent] (e8) at (0.3,-6.5) {\textbf{E8 agent\_work}\\ \underline{\texttt{work\_id}}\\ \texttt{enquiry\_id}\\ \texttt{active\_seconds}};
+\node[ent] (e9) at (5.7,-6.5) {\textbf{E9 ai\_invoice}\\ \underline{period, line}\\ quantity, unit price\\ amount, currency};
+\draw[flow] (e3) -- node[key, above=1pt] {container\_ref} (e2);
+\draw[flow] (e4) -- node[key, right=2pt] {stated\_reference} (e2);
+\draw[flow] (e14) -- node[key, above=1pt] {enquiry\_id} (e4);
+\draw[flow] (e5) -- node[key, above=1pt] {enquiry\_id} (e4);
+\draw[flow] (e8) -- node[key, right=2pt] {enquiry\_id} (e4);
+\draw[flow] (e9) -- node[key, left=2pt] {period (C5 ledger)} (e5);
+\draw[flowd, {Stealth[length=2.2mm]}-{Stealth[length=2.2mm]}] (e14) -- node[right=2pt, font=\scriptsize, align=left] {\texttt{sent\_at} vs.\ \texttt{event\_created\_datetime}:\\ send-time view of tracking} (e3);
+\end{tikzpicture}
+\caption[Data model of the export files.]{Data model of the export files of Table~\ref{tab:dictionary}. Each box shows a file's key (underlined) and the fields used for linking; solid arrows are the joins the evaluator makes. The dashed link is the send-time join of C2: a reply is compared only with tracking events created before it was sent.}
+\label{fig:datamodel}
+\end{figure}
+
+\section{Preliminary Testing and Results}
+\label{sec:testing}
+
+All results in this section use synthetic data. The test suite ran on Linux with Python 3.11.18 from the pinned dependency file and passes \textbf{729 tests and 233 subtests}. The ground-truth, runtime and local-reader measurements of Section~\ref{sec:validation} ran on the development laptop of TC3 (Windows~11, Python 3.11.9, the same pinned package versions).
+
+\subsection{Component Tests}
+\label{sec:component-tests}
+
+Each component was tested on fixtures whose correct answer was written down before running the program. Table~\ref{tab:component-tests} summarizes the main tests and observed results.
+
+\begin{longtable}{@{}P{2.0cm}P{7.0cm}P{6.1cm}@{}}
+\caption{Component tests on synthetic fixtures and observed results.}\label{tab:component-tests}\\
+\toprule
+\textbf{Component} & \textbf{Test and fixture} & \textbf{Observed result} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Component} & \textbf{Test and fixture} & \textbf{Observed result} \\
+\midrule
+\endhead
+C1 Intake & Damaged dataset of 221{,}173 delivered rows with 13{,}108 seeded defects & 10{,}143 affected rows (4.6\%) and 9{,}025 extra duplicates listed with their source rows; seeded-defect recall in Section~\ref{sec:validation} \\
+& Short CSV row, malformed JSONL line, overflowing number, 140{,}000-character reply & Rejected or loaded safely, with the source row identified; intact lines kept \\
+& Change to a raw file, mapping or prepared export after approval & Re-verification fails; approval must be repeated \\
+& Two distinct \$100 invoice lines and duplicate copies of one line & Total \$200; duplicates counted once \\
+\midrule
+C2 Verification & S32: reply quotes a sibling container's discharge & Identity check fails, critical; correction verifies resolution; first failure kept \\
+& Tracking published after the reply & Cannot support the earlier reply \\
+& S28: correct ETA only in a structured field, departure-only sent text & Requested ETA and resolution left unknown \\
+& Local reader on seven ETA phrasings (Qwen2.5-7B), then on 48 labelled pairs & Quoted passages kept; a mislabeled wrong-port estimate was caught by the destination check; 48-pair accuracy in Section~\ref{sec:validation} \\
+& Hosted and local readers with mocked responses: refusal, malformed output, unsupported quote, timeout, budget exhausted & All rejected safely; company input refused before any network call \\
+\midrule
+C3 Metrics & Hand-counted case: 6 correct, 2 incorrect, 2 unknown replies & 75\% assessable accuracy, 60\% verified accuracy, bounds 60\%--80\%, exactly as computed by hand \\
+& 20 blank replies out of 100 & Accuracy coverage reported as 80\%; timing coverage stays 100\% \\
+& Empty eligible cohort & ``Unavailable'' with its reason \\
+\midrule
+C4 Comparison & Declared split 0.90/0.05/0.05 against the demonstration roster & Every pair blocked (``withheld'', allocation mismatch) \\
+& Before-and-after and staged-rollout datasets & Graded ``observed''; never attributed \\
+& Null-effect dataset: two identical agents, 3{,}475 and 3{,}485 eligible enquiries & +1.8 points, 95\% interval $-0.3$ to +4.1: no effect claimed (Section~\ref{sec:validation}) \\
+& Largest bulk extracts & Peak memory 639--692~MiB with bootstrap arrays capped at 64~MiB; batched bootstrap gives identical numbers \\
+\midrule
+C5 Financial & \$4 premium per enquiry with a 0.10 gain; lower limit 0.05; negative lower bound & Break-even \$40; \$80; no finite threshold \\
+& Reversal of a charge with a different payer or currency; repeated invoice lines & Reversal refused; repeated lines dropped \\
+\midrule
+C6 Decision & 600 clean enquiries outside a comparison with 20 critical failures in 200 & Expansion no longer proposed: the decision uses only the comparison's enquiries \\
+& Changed value assumption & New finance revision and decision version; old version kept as superseded \\
+\bottomrule
+\end{longtable}
+
+\subsection{System Tests}
+\label{sec:system-tests}
+
+System tests ran the components together:
+\begin{itemize}
+\item \textbf{Scenario library}: all 56 scenarios regenerated, and all 61 expected enquiry results matched (100\%).
+\item \textbf{Bulk compatibility}: the six bulk datasets and the demonstration produced valid outputs with unchanged contact, eligible-root and issue counts between releases.
+\item \textbf{Package re-import}: importing the saved demonstration package reproduced the folder analysis, and every saved output hash verified (N2).
+\item \textbf{Browser walkthrough}: a nine-step journey in Chromium (intake, blocked mismatch, enquiry timeline, finance, save, new revision, review, download, costs) completed with no exceptions.
+\item \textbf{Pilot rehearsals}: four synthetic intake rehearsals (complete, duplicate or partial, missing and malformed records) passed.
+\item \textbf{Agent test environment}: the scripted replay recorded 10 of 10 trials with zero provider calls. A full local replay of 14 synthetic cases on Qwen2.5-7B used 65 local model calls; the evaluator graded 2 passes and 7 failures (one critical) and left 5 ungraded because the agent gave no final reply within six turns. This shows the evaluator grading a real model's behavior, and that a 7B agent is far from production quality.
+\item \textbf{Hosted-model preflights}: 12 of 12 credential-free preflights passed across six reviewed fixtures and two providers, ready for the Spring benchmark on synthetic cases.
+\end{itemize}
+
+\subsection{End-to-End Demonstration and Analysis}
+\label{sec:demo-results}
+
+The demonstration compares human handling with Agent~v1 on the demonstration dataset, with a 7-day follow-up window. Each original enquiry in this dataset was assigned at receipt by a fixed-probability allocator (shares 0.34, 0.33 and 0.33 for human handling, Agent~v1 and Agent~v2) and recorded in an allocation roster, so the comparison passes the validity gate and is graded \emph{estimate}. The Agent~v1 arm holds 348 eligible enquiries. Table~\ref{tab:demo} gives the results, and Figure~\ref{fig:ci} compares the sampling interval with the bounds from unknown outcomes.
+
+\begin{table}[htbp]
+\centering
+\caption{End-to-end demonstration results: human handling vs.\ Agent~v1 (synthetic data).}
+\label{tab:demo}
+\begin{tabularx}{\textwidth}{@{}Y P{6.3cm}@{}}
+\toprule
+\textbf{Measure} & \textbf{Result} \\
+\midrule
+Verified resolution (Eq.~\ref{eq:bounds}) & 64.4\% (human) vs.\ 73.3\% (Agent~v1): +8.9 points \\
+Sampling interval (customer-cluster bootstrap, $B=2{,}000$) & +2.5 to +15.3 points \\
+Bounds from unknown outcomes (Eq.~\ref{eq:diffbounds}) & $-18.4$ to +26.7 points \\
+Enquiries with a known outcome (evidence coverage) & 280 of 385 (72.7\%) vs.\ 286 of 348 (82.2\%) \\
+Resolution among enquiries with a known outcome (Eq.~\ref{eq:known}) & 88.6\% vs.\ 89.2\%: +0.6 points; the gain vanishes if Agent~v1's 62 unknown outcomes resolve at 85.9\% instead of 89.2\% (tipping point) \\
+True difference in the generator's ground truth & +0.7 points on the same enquiries (Section~\ref{sec:validation}) \\
+Extra direct cost per enquiry (scoped ledger) & +\$2.04 (a naive general-ledger average gives +\$1.99) \\
+Break-even per additional verified resolution (Eq.~\ref{eq:breakeven}) & \$22.99 (computed from the unrounded cost and gain) \\
+Critical failures, Agent~v1 & 7 of 348 enquiries (2.0\%), above the illustrative 1\% limit \\
+Root causes & 6 wrong-container replies, 1 missed escalation \\
+Recommendation & Review the serious incidents before any expansion \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=0.25cm,y=1cm]
+\draw[->] (-20,0) -- (31.5,0) node[right, font=\footnotesize] {points};
+\foreach \v in {-20,-10,0,10,20,30} {\draw (\v,0.08) -- (\v,-0.08) node[below, font=\footnotesize] {\v};}
+\draw[dashed] (0,-0.1) -- (0,2.3);
+\draw[line width=2.2pt, gray!55] (-18.4,1.75) -- (26.7,1.75);
+\node[font=\footnotesize, anchor=south, fill=white, inner sep=1pt] at (4.15,1.95) {bounds from unknown outcomes: $-18.4$ to $+26.7$};
+\draw[line width=2.2pt] (2.5,0.75) -- (15.3,0.75);
+\fill (8.9,0.75) circle (3.5pt);
+\node[font=\footnotesize, anchor=south west, fill=white, inner sep=1pt] at (3.2,0.97) {+8.9 (95\% interval +2.5 to +15.3)};
+\draw[line width=1.2pt] (0.7,0.12) -- (0.7,1.3);
+\node[font=\footnotesize, anchor=east, fill=white, inner sep=1pt] at (0.2,0.38) {ground-truth difference +0.7};
+\end{tikzpicture}
+\caption[Change in verified resolution, Agent~v1 vs.\ human handling.]{Change in verified resolution, Agent~v1 vs.\ human handling. The sampling interval excludes zero and also misses the generator's true difference of +0.7 points; the bounds from unknown outcomes include both.}
+\label{fig:ci}
+\end{figure}
+
+\textbf{Analysis.} Four conclusions follow, and each one shows a design rule working as intended.
+\begin{enumerate}
+\item \textbf{The apparent gain comes from evidence coverage, not from better handling.} The 95\% interval excludes zero, so on the verified records Agent~v1 resolves more enquiries. Among enquiries whose outcome is known, however, the two arms resolve 88.6\% and 89.2\%, only +0.6 points apart, and the generator's ground truth gives +0.7 points on the same enquiries. The +8.9 points arise because 27.3\% of the human arm's outcomes are unknown against 17.8\% for Agent~v1: verified resolution counts an unknown outcome as unverified, so the arm with fewer verifiable records looks worse. The sampling interval measures sampling error only and misses this bias; the bounds include the true value. This is why the evaluator reports bounds beside every interval, and why reducing unknowns, for example by obtaining delivery confirmations, matters more than adding enquiries. The estimate on known outcomes (Eq.~\ref{eq:known}) gives +0.6 points, and its tipping point shows how fragile even that is: the gain vanishes if Agent~v1's unknown outcomes resolve at 85.9\% rather than its known 89.2\%, so the evaluator calls the comparison too close to call. This finding produced a design change (iteration I7, Table~\ref{tab:iterations}).
+\item \textbf{The value depends on a rate the company must state.} At \$2.04 more per enquiry, each additional verified resolution must be worth at least \$22.99. At the interval's lower limit (+2.5 points) the break-even rises to about \$82, and if the real gain is the +0.6 points seen among known outcomes, to about \$340. Because the lower bound is negative, no finite break-even guarantees value in the worst case. This is why condition~4 of Section~\ref{sec:first-assessment} asks for a stated value or a robust net value.
+\item \textbf{Scope matters.} The naive average over all enquiries (+\$1.99) differs from the scoped figure (+\$2.04) because it includes costs outside the comparison's enquiries and period. Requirement R5 uses the scoped figure.
+\item \textbf{Safety comes before economics.} A 2.0\% critical-failure rate breaks the illustrative 1\% limit, so the option is not ranked, whatever its value. The root causes point to a data-lookup fix: six of seven failures picked the wrong container in a multi-container booking, as in S32. The recommendation is to review these incidents, fix container matching and run a targeted retest.
+\end{enumerate}
+
+\subsection{Validation Against Ground Truth, Runtime and the Local Reader}
+\label{sec:validation}
+
+The generator writes ground truth that the evaluator never reads, so the evaluator's outputs can be checked against known answers. Table~\ref{tab:validation} gives the results, and Figure~\ref{fig:tests} breaks down the two measurements that vary by type. The bulk ground truth follows the generator's original scoring assumptions, and its manifest marks it as not aligned with the current rule version. It is therefore used for effects, defects and timing, while per-enquiry verdicts are checked against the 61 rule-aligned scenario results (Section~\ref{sec:system-tests}).
+
+\begingroup\small
+\begin{longtable}{@{}P{2.4cm}P{3.6cm}P{6.1cm}P{2.7cm}@{}}
+\caption{Validation of the prototype against ground truth, runtime and memory targets (synthetic data, development laptop).}\label{tab:validation}\\
+\toprule
+\textbf{Check} & \textbf{Data} & \textbf{Result} & \textbf{Target and status} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Check} & \textbf{Data} & \textbf{Result} & \textbf{Target and status} \\
+\midrule
+\endhead
+Planted-effect recovery & Demonstration, human vs.\ Agent~v1 & True difference +0.7 points: inside the bounds ($-18.4$ to +26.7), outside the sampling interval (+2.5 to +15.3) & Bounds contain the truth: met \\
+\midrule
+& Demonstration, the other two pairs & True differences +0.0 and $-0.7$ points: inside both interval and bounds & Met \\
+\midrule
+No false effect & Null effect: two identical agents, 6{,}960 eligible root enquiries & Verified resolution +1.8 points ($-0.3$ to +4.1); first-answer accuracy +0.3 ($-1.5$ to +2.2); critical failures +0.2 ($-1.1$ to +1.4) & Every interval includes the planted zero: met \\
+\midrule
+Seeded-defect recall (R1) & Damaged: 13{,}108 defects of nine types & Duplicates, identifier typos and orphan records: 9{,}733 of 9{,}733 listed (100\%); all types: 10{,}342 of 13{,}108 (78.9\%) & $\geq$99\%: met for three types; content defects added in T1 \\
+\midrule
+Intake time (R1) & Generated export: 10{,}656 enquiries (9{,}990 root enquiries), 252{,}126 rows & Inspection 14.9~s and approval bundle 12.6~s: 27.5~s in total & $\leq$10~min: met \\
+\midrule
+Analysis time & Null-effect export: 9{,}255 enquiries & 23.0~s for the analysis; 38~s including the full JSON output & Recorded \\
+\midrule
+Peak memory (N3) & Same run & 728~MiB during the analysis; 1.7~GiB while the 257~MiB JSON result is written in one piece & $\leq$1~GiB: met for the pipeline; output streamed in T1 \\
+\midrule
+Local reader (C2) & 48 question--reply pairs, labelled before the run & 33 of 35 confident labels correct (94.3\%, 95\% interval 81--98\%); all 16 provided ETAs recognized; 13 pairs (27\%) sent to review; 2 wrong labels (4.2\%); 5.2~s and about 0.06~Wh of GPU energy per pair & Baseline for ST3 and the review-load target of N4 \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/test_results.pdf}
+\caption[Local reader benchmark and seeded-defect recall.]{Local reader benchmark (a) and seeded-defect recall on the damaged dataset (b). Counts in brackets are the number of labelled pairs or seeded defects of each type.}
+\label{fig:tests}
+\end{figure}
+
+\textbf{Interpretation.} Three findings follow.
+\begin{enumerate}
+\item \textbf{The bounds did their job.} In the demonstration, unequal evidence coverage biased the verified estimate by about 8 points, and only the bounds contained the true value. On the null-effect data, where coverage is balanced (76.3\% and 77.7\%), the interval contained the planted zero.
+\item \textbf{Structural defects are complete; content defects need cross-file checks.} Every duplicate, identifier typo and orphan record was listed. Dropped UTC offsets (9\%), rows out of time order (12\%), technical retry rows (21\%) and missing fields (42\%) were listed only when they broke a link. Missing tracking histories and conflicting closures were never listed as row defects (0\% in Figure~\ref{fig:tests}), although 21\% and 56\% of them surfaced indirectly, through a failed or unknown check on the affected enquiry. Detecting them requires comparing records across files: a timestamp against the export's declared time zone, a retry against the next run, a case status against its history. T1 adds these checks.
+\item \textbf{The local reader abstains rather than guesses.} It recognized every provided ETA and 9 of 10 declared-unavailable replies. On replies that omit the ETA it abstained in 9 of 12 cases, which costs review time but not a wrong verdict, because the rule that a requested ETA must appear in the sent text (scenario S28) still applies. Its two confident errors, an omitted ETA read as declared unavailable and an arrival question read as another topic, are the error types that ST3 compares against hosted models. With 35 confident labels, the 95\% Wilson interval for its accuracy runs from 81\% to 98\%; ST3 narrows it on 300 replies.
+\end{enumerate}
+
+\subsection{Fall Results Against the Requirement Targets}
+\label{sec:status}
+
+Table~\ref{tab:status} compares the Fall evidence with the targets of Tables~\ref{tab:requirements} and~\ref{tab:nfr}. Targets that need held-out labels, company data or the analyst benchmark are measured in Spring.
+
+\begin{longtable}{@{}P{1.4cm}P{8.6cm}P{5.1cm}@{}}
+\caption{Fall evidence against the requirement targets.}\label{tab:status}\\
+\toprule
+\textbf{Req.} & \textbf{Fall evidence (synthetic data)} & \textbf{Status} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Req.} & \textbf{Fall evidence (synthetic data)} & \textbf{Status} \\
+\midrule
+\endhead
+R1 & Conforming exports mapped by rules; changed files detected; unapproved edits refused; 10{,}656-enquiry intake in 27.5~s; seeded-defect recall 100\% for structural types, 78.9\% overall & Time and structural defects met; content-defect checks added in T1 \\
+R2 & 61 of 61 expected enquiry results matched; S32 first failure kept; quotes required from AI readers; local reader 94.3\% correct when confident (interval 81--98\%) & Met on fixtures; recall and $\kappa$ measured in T3 \\
+R3 & Hand-counted rates and bounds reproduced exactly; empty cohort unavailable & Met \\
+R4 & Allocation mismatch withheld; before-and-after and staged graded observed; bootstrap and bounds reported; bounds contained the planted effect; null effect not claimed & Met \\
+R5 & Scoped ledger; duplicates counted once; break-even and sensitivity reproduced; reversal checks & Met for ledger rules; AI-drafted formulas built in T5 \\
+R6 & Decision scoped to the comparison; guardrail blocks expansion in the demonstration & Guardrails met; AI ranking and five-run stability built in T5 \\
+N1 & Hosted adapters refuse company input before any network call; reader runs on local Ollama & Met \\
+N2 & Package re-import reproduced every saved hash & Met \\
+N3 & Peak memory 639--692~MiB (Linux) and 728~MiB (laptop) during analysis, but 1.7~GiB while writing the full JSON output (I7); local model 4.7~GB & Partly met: analysis and model size met; output streamed to disk in T1 to meet 1~GiB \\
+N4 & Benchmark protocol defined (Section~\ref{sec:testplan}); reader sent 27\% of pairs to review & Measured in T3 \\
+\bottomrule
+\end{longtable}
+
+\section{Formal Test Plan for Spring 2027}
+\label{sec:testplan}
+
+Table~\ref{tab:testplan} defines the Spring tests. Acceptance thresholds are frozen before any held-out result is scored.
+
+\begin{longtable}{@{}P{1.0cm}P{1.5cm}P{5.6cm}P{3.0cm}P{3.4cm}@{}}
+\caption{Spring 2027 test plan.}\label{tab:testplan}\\
+\toprule
+\textbf{Test} & \textbf{Req.} & \textbf{Procedure} & \textbf{Data} & \textbf{Pass criterion} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Test} & \textbf{Req.} & \textbf{Procedure} & \textbf{Data} & \textbf{Pass criterion} \\
+\midrule
+\endhead
+ST1 & R1, N3 & Repeat on the final build the Fall intake timing and memory measurement (Table~\ref{tab:validation}) and the seeded-defect recall on a regenerated damaged dataset & Synthetic & $\leq$10~min; memory $\leq$1~GiB; defect recall $\geq$99\% \\
+ST2 & R2 & Score claim verdicts against adjudicated labels & 300 held-out enquiries with at least 60 seeded critical failures & Recall $\geq$95\%, with its exact 95\% interval; agreement $\geq$90\%, $\kappa\geq0.80$ \\
+ST3 & R2, N1 & Compare the local reader with two hosted models on the same synthetic replies & 300 synthetic and public replies, including the 48 Fall pairs & Report recall and quote-match rate per model; local reader $\geq$90\% of best hosted recall \\
+ST4 & R5 & Finance reviewer recomputes the worked example and one pilot or fallback package by hand & Approved inputs & All figures within \$0.01 per enquiry \\
+ST5 & R6 & Run the ranking five times on a clear case, a guardrail case and a borderline case & Constructed tables & Same top option 5/5 on the clear case; guardrail option never ranked; borderline flagged; every difference from the reference ranking explained \\
+ST6 & N4 & Analyst benchmark (protocol below) & Same held-out exports & Recall $\geq$95\% in $\leq$50\% of analyst time \\
+ST7 & All & Pilot or synthetic fallback run end to end & Company or unseen synthetic & Traceability 100\%; reviewer agreement and review time reported \\
+\bottomrule
+\end{longtable}
+
+\textbf{Analyst benchmark protocol (ST6).} The evaluator and an analyst using configured support and tracing tools receive the \emph{same} held-out exports, service rules and observation window. Timing starts when each method receives the export snapshot and ends when it delivers its final source-linked findings file. It includes setup, field mapping, exception review, label review and corrections. Reference labelling and adjudication are timed separately and excluded from both methods. Two reviewers label the held-out set independently, and agreement is measured with Cohen's kappa \cite{cohen}:
+\begin{equation}
+\kappa=\frac{p_o-p_e}{1-p_e},
+\label{eq:kappa}
+\end{equation}
+where $p_o$ is the observed agreement and $p_e$ the agreement expected by chance. Disagreements are adjudicated jointly against the raw records, and any case that remains uncertain is logged and excluded from scoring. Both methods are then scored on recall of adjudicated critical failures, unsupported claims, evidence coverage and time.
+
+\textbf{Who the analyst is.} Mohamad Nassif acts as the analyst, and Bahaa Hamdan builds, seeds and labels the held-out set. The roles are split so that the analyst never sees the held-out cases, their generator configuration, their seed or their labels before the timed run: the set is built from new scenario variants with a new configuration and seed, and it is kept in a folder the analyst opens only when timing starts. The analyst works with the same service rules and configured tools, sees no evaluator output during the run and logs time under the protocol above. Because the analyst helped design the evaluator and knows the failure types it looks for, this baseline is stronger than an outside analyst would be, so the comparison is conservative: an evaluator that finds at least 95\% of critical failures in half of this analyst's time would be expected to do at least as well against an outside analyst. Critical failures are seeded by construction, so recall is scored against a known answer. Mohamad labels the set as the second reviewer only after the analyst findings are frozen and submitted, so the labels cannot change the analyst result. If the pilot company provides an analyst of its own, that analyst runs the same protocol on a sample of the pilot export, and D3 reports both results with each analyst's background. One analyst gives one timing, so the 50\% margin of N4 is set wide enough that ordinary differences between analysts do not decide the result (Table~\ref{tab:parameters}).
+
+\textbf{Size of the held-out set.} Recall is estimated on the critical failures in the held-out set, so their number sets its precision. The set therefore contains at least 60 seeded critical failures. If all 60 are found, the one-sided 95\% lower confidence bound on recall is $0.05^{1/60}\approx95.1\%$, close to the rule-of-three value $1-3/60$, so the target is demonstrated and not only observed. Every miss lowers the bound, and the exact (Clopper--Pearson) interval is reported with the result. The other 240 enquiries contain no critical failure or other failure types and measure false alarms and verdict agreement.
+
+\textbf{Hosted-model benchmark (ST3).} From Week~1 of Spring, hosted models are tested through our API keys under the spending cap of NT5, on synthetic and public cases only. They measure how far the local reader is from larger models; company data stays on the local LLM in all cases.
+
+\section{Reproducing the Results}
+\label{sec:reproduce}
+
+% Kept in one box so the command list never splits across pages
+\noindent\begin{minipage}{\textwidth}
+\setlength{\parskip}{6pt}
+All Fall results can be reproduced from the public repository \cite{repo} with Python 3.11 and the pinned dependency file. In Windows PowerShell, from the repository folder, the commands are as follows (the backtick continues a command on the next line):
+{\small
+\begin{verbatim}
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements-lock.txt
+python -m datagen.scenario_library --write
+python -m datagen.build_datasets --out-root datagen/datasets/release_1 `
+    demo tiny dev damaged null_effect confounded staged
+python -m pytest -q datagen/tests tests
+python -m qa.allocation_mismatch
+python -m streamlit run app.py --server.address 127.0.0.1
+\end{verbatim}
+}
+The local reader additionally needs Ollama with the \texttt{qwen2.5:7b-instruct} model. The README in the repository describes the review journey in the interface.
+\end{minipage}

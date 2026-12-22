@@ -1,0 +1,25 @@
+\chapter{Conclusion}
+\label{ch:conclusion}
+
+Companies adopt AI faster than they can show what it is worth, and support dashboards that count answered enquiries cannot tell a correct reply from a stale one that staff had to correct. This project addresses that gap with an independent, read-only evaluator, first applied to shipment-status and delay enquiries in container shipping.
+
+\textbf{What Fall 2026 achieved.}
+\begin{itemize}
+\item \textbf{Problem and scope.} The problem, intended reader and decision were fixed, and the scope was narrowed from AI value in general to shipment-status and delay enquiries. The conditions a first assessment must meet to change a deployment decision were defined.
+\item \textbf{Research.} We reviewed financial appraisal, causal comparison, verification of AI replies and actions, service measures, public datasets, commercial tools and granted patents. The review established that no existing tool or dataset links verified replies, actions, staff work and costs for the same enquiries.
+\item \textbf{Design.} We produced a six-component architecture in which AI reads and proposes while rules and people decide. We specified six functional and four non-functional requirements with measurable targets, five technical and six non-technical constraints, a mapping to fourteen standards, and the basis of every parameter and target value (Section~\ref{sec:parameters}). Design alternatives were compared at system, component, implementation and model level, with a weighted scoring at system level, through seven documented iterations.
+\item \textbf{Implementation and testing.} The working prototype has about 18{,}000 lines of Python, a synthetic data generator with 56 scenarios and seven datasets, and 729 automated tests and 233 subtests that all pass. All 61 expected enquiry results match. The end-to-end demonstration showed that Agent~v1 raised verified resolution from 64.4\% under human handling to 73.3\% (+8.9 points, 95\% interval +2.5 to +15.3), a break-even of \$22.99 per additional verified resolution, and a guardrail that stopped expansion because 2.0\% of Agent~v1's enquiries had critical failures, against a 1\% limit. The generator's ground truth then showed that the true gain was only +0.7 points: unequal evidence coverage produced the rest, and only the evaluator's bounds contained the truth, which led to a coverage-gap check. On the null-effect data no false effect was claimed. A 10{,}656-enquiry intake took 27.5~s, the analysis peaked at 728~MiB, every structural seeded defect was listed, and the local reader was 94\% correct when it did not defer to review.
+\item \textbf{Pilot preparation.} CMA CGM replied to our pilot proposal and is deciding, and the MSFEA Career Center helped us identify further candidate companies.
+\end{itemize}
+
+\textbf{External limits on the Fall results.} Two limits come from outside the project. First, every Fall result uses synthetic data, because company records can be used only after a company authorizes their use; CMA CGM is deciding, and until a company authorizes a pilot, the results show that the evaluator works as designed, not what a particular deployment is worth. Second, money values depend on rates that only the company can supply, such as its staff cost per hour, the expected lost business per wrong answer and the cost of an ETA error. The Fall figures therefore use illustrative rates (Table~\ref{tab:settings}), and a company assessment uses the rates its Finance team approves.
+
+\textbf{Next steps.} Spring 2027 follows an agile plan that is re-planned at every milestone (Appendix~\ref{app:schedule}):
+\begin{itemize}
+\item \textbf{Core freeze (M1, 26 January).} The shipment core is finished and frozen by Week~2, including the container-matching fix found in the demonstration and the coverage-gap, known-outcome, content-defect and output-streaming changes of iteration I7.
+\item \textbf{Benchmark (Weeks 2--5).} The held-out benchmark against configured tools plus an analyst tests our differentiation claim. It also compares the local reader with hosted models on synthetic cases.
+\item \textbf{Pilot (go/no-go by 23 February).} The pilot runs on authorized company data, or the unseen synthetic fallback runs, with findings by Week~10.
+\item \textbf{Criteria-to-value workflow (Weeks 4--10).} This work adds the AI-drafted, Finance-approved formulas and the five-run AI ranking.
+\item \textbf{Expansion (Weeks 8--14).} Preparation on public data starts in Week~8; after the pilot findings (M3), the evaluator is tested on an adjacent shipping workflow and a second support field.
+\item \textbf{Final deliverables (4 May 2027).} The final release, report and defense.
+\end{itemize}
