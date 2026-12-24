@@ -60,9 +60,10 @@ A company pilot is an extension, not a prerequisite.
 
 ## Note
 Start with `AGENTS.md` at the repository root (shared context for all agents). The Fall final report, its LaTeX
-source, meeting minutes, defense deck and validation scripts are on branch `fyp-78-project-documents`.
+source, meeting minutes, defense deck and validation scripts are in `docs/reports/`, `docs/presentations/` and `validation/`.
 
 ## Decisions log
+- 2026-12-24: Branches unified. Code and documents live on the default branch `claude/epic-einstein-wq4205`; `fyp-78-project-documents` is a frozen snapshot kept because the submitted report cites it.
 - 2026-12-22: `AGENTS.md` added as the single shared context file for all coding agents; `CLAUDE.md` and `GEMINI.md` import it.
 - 2026-12-08: Fall final report submitted (branch `fyp-78-project-documents`). Mohamad Nassif is the analyst in the Spring held-out benchmark (T3); Bahaa Hamdan builds, seeds and labels the held-out set, kept hidden from the analyst. If the pilot company provides an analyst, they run the same protocol and both results are reported.
 - 2026-12-08: Iteration I7 (ground-truth check: verified gain +8.9 vs true +0.7, coverage 72.7% vs 82.2%; seeded-defect recall 78.9%; 1.7 GiB output peak). Decided for T1: coverage gap beside every estimate with a flag above 5 points, known-outcome estimate with tipping-point check, flag arms above 10% unknown outcomes, cross-file content-defect checks, streamed output.

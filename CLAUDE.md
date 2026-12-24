@@ -2,7 +2,7 @@
 
 @AGENTS.md
 
-Read `AGENTS.md` (imported above) before any work. It holds the shared project context for every agent and team member. Then read `docs/PROJECT_CONTEXT.md` and, for design questions, the Fall final report on branch `fyp-78-project-documents`.
+Read `AGENTS.md` (imported above) before any work. It holds the shared project context for every agent and team member. Then read `docs/PROJECT_CONTEXT.md` and, for design questions, the Fall final report in `docs/reports/`.
 
 Claude-specific notes:
 - Keep the rules in `AGENTS.md` section 4; they override convenience.

@@ -3,7 +3,7 @@
 Shared context for every coding agent (Claude Code, Codex, Cursor, Copilot, Gemini, ...) and every person on the team.
 Read this file first, then the documents it points to for the task at hand. Keep it current: see "Updating this file".
 
-Last updated: 22 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
+Last updated: 24 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
 
 ## 1. The project in one paragraph
 
@@ -15,29 +15,23 @@ All Fall results use **synthetic data**. **CMA CGM** replied and is deciding on 
 
 ## 2. Where everything is
 
+Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch `fyp-78-project-documents` is a **frozen snapshot** of 24 Dec 2026, kept only because the submitted report cites it; do not work on it.
+
 | What | Where |
 |---|---|
-| Code (default branch) | `claude/epic-einstein-wq4205`: this branch |
-| Fall final report (PDF, 108 pp.) — **the authoritative design** | branch `fyp-78-project-documents`, `docs/reports/2026-12-08_FYP78_Final_Report_Fall_2026.pdf` |
-| Report LaTeX source, figures, meeting minutes (9 records) | same branch, `docs/reports/2026-12_final_report_latex/` |
-| Fall defense deck (HTML) | same branch, `docs/presentations/2026-12-08_FYP78_Fall_Defense.html` |
-| Validation scripts behind report Section 5.4.4 | same branch, `validation/` (see its README) |
-| Earlier documents archive (zip) | same branch, `docs/archive/FYP_78_Project_Documents_2026-12-04.zip` |
+| Code | repository root (`evaluator/`, `datagen/`, `pilot/`, `replay/`, `app.py`, `tests/`) |
+| Fall final report (PDF, 108 pp.) — **the authoritative design** | `docs/reports/2026-12-08_FYP78_Final_Report_Fall_2026.pdf` |
+| Report LaTeX source, figures, meeting minutes (9 records) | `docs/reports/2026-12_final_report_latex/` |
+| Fall defense deck (HTML) | `docs/presentations/2026-12-08_FYP78_Fall_Defense.html` |
+| Validation scripts behind report Section 5.4.4 | `validation/` (see its README) |
+| Earlier documents archive (zip) | `docs/archive/FYP_78_Project_Documents_2026-12-04.zip` |
 | Project history and decisions log | `docs/PROJECT_CONTEXT.md` |
 | November architecture plan (superseded in parts by the report) | `docs/ARCHITECTURE_PLAN.md` |
 | Run guide, grading rules, tests | `README.md`, `EVALUATOR_GRADING.md`, `RULES_FOR_REVIEW.md`, `TEST_REPORT.md` |
 | Data generator and dictionary | `datagen/` (`datagen/README.md`), `docs/DATA_DICTIONARY.md` |
 | Pilot preparation | `PILOT_PREPARATION.md`, `pilot/`, `pilot_prospect/`, `acquisition/` |
 
-To read the documents branch without switching:
-
-```
-git fetch origin fyp-78-project-documents
-git show origin/fyp-78-project-documents:validation/README.md
-git restore --source origin/fyp-78-project-documents -- docs/reports validation   # copy them into your tree (do not commit them here)
-```
-
-Report text is easiest to search in the LaTeX: `Chapter_3.tex` (requirements, architecture, component design), `Chapter_5.tex` (prototype, iterations I1–I7, validation), `Appendix_B.tex` (Spring plan, owners, risks), `Appendix_D.tex` (settings).
+Report text is easiest to search in the LaTeX (`docs/reports/2026-12_final_report_latex/`): `Chapter_3.tex` (requirements, architecture, component design), `Chapter_5.tex` (prototype, iterations I1–I7, validation), `Appendix_B.tex` (Spring plan, owners, risks), `Appendix_D.tex` (settings).
 
 ## 3. Architecture (six components)
 
@@ -106,7 +100,7 @@ python -m streamlit run app.py --server.address 127.0.0.1
 
 ## 8. Working conventions
 
-- **Branches:** make a branch per task and open a pull request into `claude/epic-einstein-wq4205`. Do not push straight to the default branch. Don't commit documents to the default branch; they belong on `fyp-78-project-documents`.
+- **Branches:** make a branch per task and open a pull request into `claude/epic-einstein-wq4205`. Do not push straight to the default branch. Code and documents live together on it (documents under `docs/`); never commit to the frozen `fyp-78-project-documents` snapshot.
 - **Parallel agents:** one agent per set of files. Use `git worktree` so two agents never edit the same checkout.
 - **Decisions:** record each new design decision as one dated line in the decisions log of `docs/PROJECT_CONTEXT.md`, and update this file when the architecture, status, rules or plan change.
 - **Writing for the advisor:** concise, main points first, "we" voice. Word output is black and white, 12 pt minimum, with only a page number in the footer.
