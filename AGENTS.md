@@ -15,7 +15,7 @@ All Fall results use **synthetic data**. **CMA CGM** replied and is deciding on 
 
 ## 2. Where everything is
 
-Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch `fyp-78-project-documents` is a **frozen snapshot** of 24 Dec 2026, kept only because the submitted report cites it; do not work on it.
+Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch `fyp-78-project-documents` is a **frozen snapshot** of 24 Dec 2026, kept only because the final report cites it; do not work on it.
 
 | What | Where |
 |---|---|
@@ -29,6 +29,7 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 | November architecture plan (superseded in parts by the report) | `docs/ARCHITECTURE_PLAN.md` |
 | Run guide, grading rules, tests | `README.md`, `EVALUATOR_GRADING.md`, `RULES_FOR_REVIEW.md`, `TEST_REPORT.md` |
 | Data generator and dictionary | `datagen/` (`datagen/README.md`), `docs/DATA_DICTIONARY.md` |
+| **What data we may ask companies for** (levels, limits, test results) | `docs/COMPANY_DATA_PROFILE.md` |
 | Pilot preparation | `PILOT_PREPARATION.md`, `pilot/`, `pilot_prospect/`, `acquisition/` |
 
 Report text is easiest to search in the LaTeX (`docs/reports/2026-12_final_report_latex/`): `Chapter_3.tex` (requirements, architecture, component design), `Chapter_5.tex` (prototype, iterations I1–I7, validation), `Appendix_B.tex` (Spring plan, owners, risks), `Appendix_D.tex` (settings).
@@ -40,7 +41,7 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 | Component | Job | Status |
 |---|---|---|
 | **C1 Data Intake** | Map exports with versioned rules, SHA-256 fingerprints, list every issue with its source row, no silent corrections, approval bound to exact files | Built (`pilot/`, `intake_ui.py`, `evaluator/input_quality.py`) |
-| **C2 Data Verification** | Check each sent reply against records visible **at send time**. Two passes: fixed rules first, then a **local** AI reader whose claims count only with a verified **verbatim quote**; otherwise "needs review" / "unknown" | Built (`evaluator/verification.py`, `claim_reader.py`, `claim_checks.py`, `eta_claims.py`) |
+| **C2 Data Verification** | Check each sent reply against records visible **at send time**. Two passes: fixed rules first, then a **local** AI reader whose claims count only with a verified **verbatim quote**; otherwise "needs review" / "unknown" | Partly built: rule checks and the quote-checked reader work; no step yet flags rule/AI disagreement, and `enquiry_type` and reply `purpose` must still be supplied as labels (`evaluator/verification.py`, `claim_reader.py`, `claim_checks.py`, `eta_claims.py`) |
 | **C3 Metrics Evaluation** | Company KPIs as rates with numerator, denominator, window, unknown count, **bounds** and enquiry IDs | Built (`evaluator/metrics.py`) |
 | **C4 Comparison** | Validity gate (concurrent randomization, SRM test), one evidence grade per comparison, safety bounds; replay or live split for alternatives | Built (`evaluator/comparisons.py`, `attribution.py`, `replay/`) |
 | **C5 Financial** | One ledger for passes A and B; cash, released capacity and estimates kept separate; every line traced to an invoice, approved rate or **AI-drafted, Finance-approved formula** | Ledger and packages built; AI formula drafting is **Spring T5** |
@@ -53,6 +54,8 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 - Add cross-file content-defect checks.
 - Stream results to disk, so writing the output stays under 1 GiB.
 
+**Realistic data work (added 24 Dec, owner to be agreed, before the C2 work):** derive `enquiry_type` and reply `purpose` from the messages, make the synthetic messages realistic, add a test set per data level, and make intake ask what tracking times mean. See `docs/COMPANY_DATA_PROFILE.md`, section 5.
+
 ## 4. Non-negotiable rules
 
 1. **Company data is processed only on the team's machines, by a local LLM** (Ollama, Qwen2.5-7B-Instruct). It never goes to a hosted model or external service. Hosted models (OpenAI, Anthropic, with spending caps) may be used **only on synthetic or public data**.
@@ -61,7 +64,8 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 4. Never claim the local model makes no mistakes. Reliability comes from the checks: verbatim quotes, rules, bounds and human review.
 5. Suggested actions never change a deployment. A person reviews and decides.
 6. Base claims on checked sources. Never invent facts, numbers or references.
-7. Keep reviewed fixtures byte-exact. They are matched by SHA-256 (see `.gitattributes`).
+7. Build for the minimum company data: CRM records plus tracking history with recorded times. Everything else is optional, and a missing file makes a result unavailable, never guessed. Never request individual salaries.
+8. Keep reviewed fixtures byte-exact. They are matched by SHA-256 (see `.gitattributes`).
 
 ## 5. Run and test
 
@@ -90,7 +94,7 @@ python -m streamlit run app.py --server.address 127.0.0.1
 |---|---|---|---|
 | T1 Finish and freeze the shipment core | to 26 Jan | Bahaa: container-matching fix, ST1. Mohamad: I7 changes, acceptance suite D2 | M1 |
 | T2 Pilot preparation and outreach | 13 Jan – 23 Feb | Bahaa: CMA CGM and other companies, data agreement, export spec, criteria document | M2 |
-| T3 Held-out benchmark against an analyst | 20 Jan – 16 Feb | Bahaa builds, seeds and labels 300 held-out cases (≥60 critical failures) by 26 Jan, **kept hidden from Mohamad**. Mohamad is the analyst and labels second only after his findings are frozen | D3 |
+| T3 Held-out benchmark against an analyst | 20 Jan – 16 Feb | Bahaa builds, seeds and labels 300 held-out cases (≥60 critical failures) by 26 Jan, **kept hidden from Mohamad**. Mohamad is the analyst and labels second only after the analyst findings are frozen | D3 |
 | T4 Pilot or synthetic fallback | 24 Feb – 6 Apr | Bahaa: intake. Mohamad: verification, adjudication | M3 |
 | T5 Company criteria to value and options | 3 Feb – 23 Mar | Bahaa: criteria, C5 AI formulas, Finance approval. Mohamad: C6 AI diagnosis and five-run ranking | D4 |
 | T6 Expand to new fields | 3 Mar – 20 Apr | Bahaa: adjacent shipping workflow. Mohamad: second support field from public benchmarks | D6 |

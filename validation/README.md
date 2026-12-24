@@ -11,6 +11,7 @@ These scripts produced the ground-truth, runtime and local-reader results in Sec
 | `inproc.py` | Times `analyze_exports` in-process and reports peak working set before and after JSON output (the 1.7 GiB output peak of iteration I7). |
 | `icc.py` | One-way ANOVA intracustomer correlation of verified resolution in the demonstration analysis (design effect in TC2). |
 | `fig_tests.py` | Draws Figure 5.4 (local-reader outcomes and seeded-defect recall). |
+| `minimum_data.py` | Removes files and columns from the synthetic `tiny` exports to show which company data the evaluator needs (added 24 Dec 2026, after the report; see `docs/COMPANY_DATA_PROFILE.md`). Needs Ollama running. |
 | `configs/scale10k.yaml` | Timing dataset: the default configuration enlarged to 2,100 customers and 10,500 shipments (10,656 enquiries). Copy it next to `datagen/config/default.yaml` before generating. |
 
 Examples:
