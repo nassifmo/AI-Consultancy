@@ -30,6 +30,7 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 | Run guide, grading rules, tests | `README.md`, `EVALUATOR_GRADING.md`, `RULES_FOR_REVIEW.md`, `TEST_REPORT.md` |
 | Data generator and dictionary | `datagen/` (`datagen/README.md`), `docs/DATA_DICTIONARY.md` |
 | **What data we may ask companies for** (levels, limits, test results) | `docs/COMPANY_DATA_PROFILE.md` |
+| **What a CRM holds**, public datasets checked, how we build realistic data | `docs/CRM_DATA_MODEL.md` |
 | Pilot preparation | `PILOT_PREPARATION.md`, `pilot/`, `pilot_prospect/`, `acquisition/` |
 
 Report text is easiest to search in the LaTeX (`docs/reports/2026-12_final_report_latex/`): `Chapter_3.tex` (requirements, architecture, component design), `Chapter_5.tex` (prototype, iterations I1–I7, validation), `Appendix_B.tex` (Spring plan, owners, risks), `Appendix_D.tex` (settings).
@@ -54,7 +55,7 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 - Add cross-file content-defect checks.
 - Stream results to disk, so writing the output stays under 1 GiB.
 
-**Realistic data work (added 24 Dec, owner to be agreed, before the C2 work):** derive `enquiry_type` and reply `purpose` from the messages, make the synthetic messages realistic, add a test set per data level, and make intake ask what tracking times mean. See `docs/COMPANY_DATA_PROFILE.md`, section 5.
+**Realistic data work (added 24 Dec, owner Bahaa, before the C2 work):** derive `enquiry_type` and reply `purpose` from the messages, make the synthetic messages realistic, add a test set per data level, and make intake ask what tracking times mean. See `docs/COMPANY_DATA_PROFILE.md`, section 5, and `docs/CRM_DATA_MODEL.md`, section 5. Never commit rows from public support datasets.
 
 ## 4. Non-negotiable rules
 

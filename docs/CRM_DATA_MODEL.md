@@ -1,0 +1,74 @@
+# What a CRM holds about customer support, and the data we can use
+
+Status: research, 24 Dec 2026. Companion to `COMPANY_DATA_PROFILE.md`.
+**Read** = we opened the page or the rows. **Extract** = we saw only a search extract; check the original before citing it in the report.
+
+## 1. Why we model Salesforce Service Cloud
+
+- CMA CGM uses Salesforce **Service Cloud** for customer care, with nearly 8,000 agents serving 50,000 customers. Requests for bookings and for changes of cargo, date or delivery port arrive there. (Read: [Salesforce customer story](https://www.salesforce.com/fr/customer-stories/cma-cgm/), undated.)
+- Customer care handles **more than 54 million requests a year**. AI-assisted agents manage **tracking requests** and pass complex cases to people. (Read: [CMA CGM](https://www.cmacgm-group.com/en/news-media/ai-now-summit-ai-deployment-across-cma-cgm-group-operations).)
+- Customer advisers received about **1 million emails a week**, including requests about vessel routing. (Read: [Reuters via The Star, April 2025](https://www.thestar.com.my/tech/tech-news/2025/04/07/shipping-giant-cma-cgm-and-french-ai-startup-target-customer-service-in-tie-up).)
+
+These sources are public and partly promotional. They do not tell us CMA CGM's own fields, settings or data quality. Zendesk and Dynamics hold equivalent records under other names, so only the mapping changes for another company.
+
+## 2. What the CRM holds
+
+| Record (Salesforce name) | Main fields | Our export | Caution |
+|---|---|---|---|
+| Customer company and person (`Account`, `Contact`) | ID, name, email, phone, country | `customers` | Names and contacts must be removed before we receive it |
+| Case (`Case`) | ID, subject, description, status, priority, origin (email, phone, web), type, reason, owner, created, closed, escalated flag | `enquiries` and `cases` | Type and reason lists are set by each company, are often broad and may be wrong or empty |
+| Emails (`EmailMessage`) | Case ID, date, from, to, subject, text, incoming or outgoing | `enquiries` (first incoming), `responses` (outgoing) | Contains quoted history and signatures; long text can be cut |
+| Chat transcript (`LiveChatTranscript`) | Case ID, owner, start and end, full text in one field | `enquiries` and `responses` | Must be split into messages; times per line may be missing |
+| Internal and public notes (`CaseComment`) | Case ID, text, visible to customer or not, author, date | `responses` only if visible | Internal notes are not replies to the customer |
+| Change log (`CaseHistory`) | Case ID, field, old value, new value, who, when | `case_history` | Only for fields the company chose to track, for a limited time |
+| Work routing (`AgentWork`) | Case ID, agent, accepted, closed, handle time | `agent_work` | Handle time is how long the item was **open**, not time worked |
+| Satisfaction survey | Case ID, score, comment | Not used yet | Few customers answer, and those who do may differ |
+
+**One case can hold several questions, and one question can span several cases.** Our format assumes one enquiry per row, so intake must split and link them.
+
+## 3. What the CRM will not hold
+
+| Missing | Where it is | What we do |
+|---|---|---|
+| Shipment status and ETA history | Tracking system | Separate export, required |
+| Booking or container as a clean field | Often only inside the message; a custom field if we are lucky | Extract it from the text and check it against the shipment list |
+| Our `enquiry_type` and reply `purpose` labels | Nowhere | Derive with rules, then the local reader; unclear cases go to review |
+| What the reply claimed | Inside the text | Component 2 already extracts it |
+| Whether the answer was correct | Nowhere | This is what we measure |
+| Which reply the AI wrote, its version, its cost | AI platform or a bot user account | Ask for a flag and a version |
+| Salaries | HR | Never requested |
+
+## 4. Public datasets we checked
+
+No public dataset of real container-shipping support messages was found. We found no source that joins support messages with tracking history either, so correctness must still be tested on data we generate.
+
+| Dataset | Real? | What we saw | Licence | Use |
+|---|---|---|---|---|
+| [Customer Support on Twitter, grouped into conversations](https://huggingface.co/datasets/TNE-AI/customer-support-on-twitter-conversation) | **Real** | 794,335 conversations; **14,843 with UPS**, 81,092 with Amazon | Original listed as CC BY-NC-SA 4.0 (extract); this copy states none | **Best for realistic wording.** Local use only |
+| [Help Desk Tickets, Mendeley v3](https://data.mendeley.com/datasets/btm76zndnt) | **Real**, masked | Tickets 2007-2023 with status and owner history, and a sample of messages | CC BY 4.0 | **Best for realistic case histories and timing.** Software support, not shipping |
+| [IT Support Tickets](https://huggingface.co/datasets/tasksource/it-support-tickets) | **Real**, masked | 2,229 tickets in several languages, no replies | CC BY 4.0 | Little: IT topics |
+| [BPI Challenge 2013](https://data.4tu.nl/datasets/0fc5c579-e544-4fab-9143-fab1f5192432) | **Real** | 7,554 incidents, 65,533 events (extract) | 4TU terms | Backup for case histories |
+| [CRMArena-Pro](https://huggingface.co/datasets/Salesforce/CRMArenaPro) | Synthetic | Salesforce's own record layout, 27 objects | CC BY-NC 4.0 | Check our CRM layout against it |
+| [Nigeria transport support logs](https://huggingface.co/datasets/electricsheepafrica/nigerian_transport_and_logistics_customer_support_logs) | Looks generated: a ticket marked pending has a resolved time | 120,000 rows, no messages | Other | Do not use |
+| Several "customer support tickets" sets, such as [Tobi-Bueck](https://huggingface.co/datasets/Tobi-Bueck/customer-support-tickets) | Synthetic | Generated IT emails | CC BY-NC 4.0 | Do not use |
+
+**What the UPS conversations teach us.** In 14,843 conversations, 10,048 contain the word "tracking" and 10,926 contain "DM". In a sample of 700, half had two messages or fewer, 123 had four or more, and 517 moved the customer to a private message. So real enquiries often lack a reference, the first reply often asks for it, and the answer may be in another channel. Our generator must include all three.
+
+Limits: these are short public posts about parcels, mostly in English. They are not business emails about containers, and they carry no record of the true shipment status.
+
+## 5. How we build the data
+
+1. **Shape:** export files that look like Service Cloud (`Account`, `Contact`, `Case`, `EmailMessage`, `LiveChatTranscript`, `CaseHistory`) plus separate shipment and tracking files. No `enquiry_type`, `purpose` or `claimed_*` columns.
+2. **Truth:** keep our generator for shipments, tracking and seeded errors, because only it knows the right answer.
+3. **Wording:** write new messages in the style seen in real ones: missing references, typos, anger, several questions in one message, quoted threads, signatures, Arabic and French. Do not copy real posts.
+4. **Timing:** take reassignment, reopening and delay patterns from the real help desk history.
+5. **Intake:** add a Salesforce mapping profile, message splitting, reference extraction and label derivation.
+6. **Check:** compare generated and real text on length, turns and missing references, and have a person try to tell them apart.
+
+**Rules for public data:** keep it on our machines, never commit rows to this public repository, record source and licence, use it for wording and patterns only, and never to claim accuracy on shipping.
+
+## 6. Still to confirm with a company
+
+Its own case fields and type lists, whether history tracking was on, how AI replies are marked, how a case links to a booking, and whether chat and phone are recorded in the CRM.
+
+Field sources: Salesforce [Case](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-case.html), [EmailMessage](https://developer.salesforce.com/docs/platform/field-reference/references/field-reference/salesforce-field-reference-emailmessage.html), [CaseComment](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-casecomment.html), [CaseHistory](https://developer.salesforce.com/docs/platform/field-reference/references/field-reference/salesforce-field-reference-casehistory2.html), [AgentWork](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-agentwork.html); [Zendesk tickets](https://developer.zendesk.com/api-reference/ticketing/tickets/tickets/); [Dynamics case](https://learn.microsoft.com/en-us/dynamics365/developer/reference/entities/incident) (all extracts). Chat fields come from the CRMArena-Pro layout (read).
