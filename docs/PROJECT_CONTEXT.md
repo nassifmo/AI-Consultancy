@@ -64,6 +64,7 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 
 ## Decisions log
 - 2026-12-24: Minimum company data is CRM records plus shipment tracking history with recorded times; everything else is optional. Individual salaries are never requested. See `docs/COMPANY_DATA_PROFILE.md`.
+- 2026-12-25: Test data can be exported in Salesforce form and converted back (`datagen/crm_export.py`, `pilot/salesforce.py`). Enquiry type and reply purpose are derived: fixed rules, then the local reader with a checked quote, then review. Phone cases are listed but not judged, because a call note is not a record of what the customer was told.
 - 2026-12-24: Branches unified. Code and documents live on the default branch `claude/epic-einstein-wq4205`; `fyp-78-project-documents` is a frozen snapshot kept because the final report cites it.
 - 2026-12-22: `AGENTS.md` added as the single shared context file for all coding agents; `CLAUDE.md` and `GEMINI.md` import it.
 - 2026-12-08: Fall final report completed (`docs/reports/`). Mohamad Nassif is the analyst in the Spring held-out benchmark (T3); Bahaa Hamdan builds, seeds and labels the held-out set, kept hidden from the analyst. If the pilot company provides an analyst, they run the same protocol and both results are reported.

@@ -3,7 +3,7 @@
 Shared context for every coding agent (Claude Code, Codex, Cursor, Copilot, Gemini, ...) and every person on the team.
 Read this file first, then the documents it points to for the task at hand. Keep it current: see "Updating this file".
 
-Last updated: 24 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
+Last updated: 25 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
 
 ## 1. The project in one paragraph
 
@@ -42,7 +42,7 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 | Component | Job | Status |
 |---|---|---|
 | **C1 Data Intake** | Map exports with versioned rules, SHA-256 fingerprints, list every issue with its source row, no silent corrections, approval bound to exact files | Built (`pilot/`, `intake_ui.py`, `evaluator/input_quality.py`) |
-| **C2 Data Verification** | Check each sent reply against records visible **at send time**. Two passes: fixed rules first, then a **local** AI reader whose claims count only with a verified **verbatim quote**; otherwise "needs review" / "unknown" | Partly built: rule checks and the quote-checked reader work; no step yet flags rule/AI disagreement, and `enquiry_type` and reply `purpose` must still be supplied as labels (`evaluator/verification.py`, `claim_reader.py`, `claim_checks.py`, `eta_claims.py`) |
+| **C2 Data Verification** | Check each sent reply against records visible **at send time**. Two passes: fixed rules first, then a **local** AI reader whose claims count only with a verified **verbatim quote**; otherwise "needs review" / "unknown" | Partly built: rule checks and the quote-checked reader work; no step yet flags rule/AI disagreement, and `enquiry_type` and reply `purpose` are derived only for Salesforce-shaped files (`pilot/salesforce.py`), otherwise supplied as labels (`evaluator/verification.py`, `claim_reader.py`, `claim_checks.py`, `eta_claims.py`) |
 | **C3 Metrics Evaluation** | Company KPIs as rates with numerator, denominator, window, unknown count, **bounds** and enquiry IDs | Built (`evaluator/metrics.py`) |
 | **C4 Comparison** | Validity gate (concurrent randomization, SRM test), one evidence grade per comparison, safety bounds; replay or live split for alternatives | Built (`evaluator/comparisons.py`, `attribution.py`, `replay/`) |
 | **C5 Financial** | One ledger for passes A and B; cash, released capacity and estimates kept separate; every line traced to an invoice, approved rate or **AI-drafted, Finance-approved formula** | Ledger and packages built; AI formula drafting is **Spring T5** |
@@ -55,7 +55,7 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 - Add cross-file content-defect checks.
 - Stream results to disk, so writing the output stays under 1 GiB.
 
-**Realistic data work (added 24 Dec, owner Bahaa, before the C2 work):** derive `enquiry_type` and reply `purpose` from the messages, make the synthetic messages realistic, add a test set per data level, and make intake ask what tracking times mean. See `docs/COMPANY_DATA_PROFILE.md`, section 5, and `docs/CRM_DATA_MODEL.md`, section 5. Never commit rows from public support datasets.
+**Realistic data work (added 24 Dec, owner Bahaa, before the C2 work):** a first version is built (`datagen/crm_export.py`, `pilot/salesforce.py`; status in `docs/CRM_DATA_MODEL.md`, section 5). The full scope is to derive `enquiry_type` and reply `purpose` from the messages, make the synthetic messages realistic, add a test set per data level, and make intake ask what tracking times mean. See `docs/COMPANY_DATA_PROFILE.md`, section 5, and `docs/CRM_DATA_MODEL.md`, section 5. Never commit rows from public support datasets.
 
 ## 4. Non-negotiable rules
 
