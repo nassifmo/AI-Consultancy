@@ -12,6 +12,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import streamlit as st
 
+from evaluator.reporting import label
 from input_quality_ui import render_data_statement, render_input_quality
 from pilot.approval import (
     LINEAGE_LABELS,
@@ -21,6 +22,7 @@ from pilot.approval import (
     intake_fingerprints,
     source_fingerprints,
 )
+from pilot.first_mapping import MappingReader, person_answers, propose_mapping
 from pilot.inspection import inspect_exports, review_limitations
 from pilot.review import (
     apply_path_suggestion,
@@ -41,12 +43,14 @@ MAX_EXPANSION = 300 * 1024**2
 
 @contextmanager
 def unpack_company_files(payload, profile):
-    """Extract only the source files named in an executable-free mapping profile."""
-    validate_profile(profile)
+    """Extract only the source files named in an executable-free mapping profile, or every data file without a profile."""
     if len(payload) > MAX_UPLOAD:
         raise ValueError("The source ZIP exceeds 100 MiB.")
-    names = {table["file"] for table in profile["tables"].values()}
-    names.update(item["file"] for item in profile.get("objects", {}).values())
+    names = None
+    if profile is not None:
+        validate_profile(profile)
+        names = {table["file"] for table in profile["tables"].values()}
+        names.update(item["file"] for item in profile.get("objects", {}).values())
     try:
         with ZipFile(BytesIO(payload)) as archive, TemporaryDirectory(prefix="shipment-source-") as folder:
             total = 0
@@ -58,10 +62,12 @@ def unpack_company_files(payload, profile):
                 if name.startswith("source/"):
                     name = name[len("source/"):]
                 mode = stat.S_IFMT(member.external_attr >> 16)
-                if (name not in names or member.is_dir() or mode not in (0, stat.S_IFREG)
+                known = name in names if names is not None else Path(name).name == name and name.endswith((".csv", ".tsv", ".json", ".jsonl"))
+                if (not known or member.is_dir() or mode not in (0, stat.S_IFREG)
                         or member.orig_filename != member.filename or member.flag_bits & 1
                         or member.compress_type not in (ZIP_DEFLATED, ZIP_STORED)):
-                    raise ValueError("The ZIP can contain only regular source files named in the mapping profile.")
+                    raise ValueError("The ZIP can contain only regular source files named in the mapping profile." if names is not None
+                                     else "The ZIP can contain only CSV, TSV, JSON and JSONL files, without folders.")
                 if name in seen:
                     raise ValueError("The ZIP repeats a source filename.")
                 seen.add(name)
@@ -112,6 +118,55 @@ def _start_review(payload, profile, unpack_exports):
     st.session_state.pop("company_ai_suggestions", None)
 
 
+def _start_proposal(payload, unpack_exports, *, model, timezone, day_first, answers):
+    """Find a first mapping, then open the normal review with it."""
+    reader = MappingReader(model) if model else None
+    if reader is not None and (problem := reader.check_ready()):
+        raise ValueError(problem)
+    with unpack_company_files(payload, None) as source:
+        proposal = propose_mapping(source, reader, timezone=timezone or None, day_first=day_first, **person_answers(answers.splitlines()))
+        used = {table["file"] for table in proposal["profile"]["tables"].values()}
+        mapped = _source_zip([(name, (source / name).read_bytes()) for name in sorted(used)])
+    _start_review(mapped, proposal["profile"], unpack_exports)
+    st.session_state["company_review"]["proposal"] = {key: value for key, value in proposal.items() if key != "profile"}
+
+
+def _show_proposal(review):
+    proposal = review.get("proposal")
+    if not proposal:
+        return
+    st.write("**Proposed mapping**")
+    st.dataframe([{"File": row["file"], "Column": row["column"] or "Not found", "Field": label(row["field"]), "Holds": row["holds"],
+                   "Chosen by": label(row["chosen_by"] or "")} for row in proposal["columns"] if row["column"] or row["required"]],
+                 hide_index=True)
+    st.write("**Checks of the proposed mapping**")
+    st.dataframe([{"Check": check["check"], "Where": check["where"], "Passed": check["passed"], "Of": check["of"],
+                   "Result": label(check["state"])} for check in sorted(proposal["checks"], key=lambda check: check["state"])], hide_index=True)
+    if proposal["unused_columns"] or proposal["unused_files"]:
+        st.caption("Not used: " + "; ".join([f"{name} ({', '.join(columns)})" for name, columns in proposal["unused_columns"].items()]
+                                            + [f"{name}: {reason}" for name, reason in proposal["unused_files"].items()]))
+
+
+def _answer_questions(review, unpack_exports):
+    """The reviewer answers what the proposal left open. Every answer stays in the approved profile."""
+    questions = (review["profile"] or {}).get("metadata", {}).get("mapping_review", {}).get("questions", [])
+    if not questions:
+        return
+    with st.form(f"mapping_questions:{review['revision']}"):
+        st.write("**Questions about the proposed mapping**")
+        answers = [st.text_input(item["question"], value=item["answer"], max_chars=300) for item in questions]
+        saved = st.form_submit_button("Save answers")
+    if saved:
+        if st.session_state.get("company_mapping_trial"):
+            raise ValueError("Apply or discard the trial conversion before you save the answers.")
+        profile = json.loads(json.dumps(review["profile"]))
+        for item, answer in zip(profile["metadata"]["mapping_review"]["questions"], answers):
+            item["answer"] = answer.strip()
+        review.update(_preview(review["payload"], profile, unpack_exports), profile=profile)
+        review["revision"] = review["prepared"]["import_id"]
+        st.rerun()
+
+
 def _show_inputs(review):
     inspection = review["inspection"]
     prepared = review["prepared"]
@@ -148,6 +203,7 @@ def _show_row(review):
     if prepared is None:
         st.caption("These files already use the evaluator format. Review their rows in the issue register.")
         return
+    _show_proposal(review)
     st.write("**Original and mapped record**")
     table = st.selectbox("Source table", list(prepared["tables"]), key=f"intake_table:{review['revision']}")
     count = prepared["tables"][table]["input_rows"]
@@ -361,7 +417,7 @@ def render_company_import(unpack_exports):
             if method == "Company files and mapping":
                 profile_file = st.file_uploader("Field mapping profile (JSON)", type=["json"], key="company_profile")
                 source_file = st.file_uploader("Company source files (ZIP)", type=["zip"], key="company_source")
-                loose = st.file_uploader("Or select the individual source files", type=["csv", "json", "jsonl"],
+                loose = st.file_uploader("Or select the individual source files", type=["csv", "tsv", "json", "jsonl"],
                                         accept_multiple_files=True, key="company_loose_source")
                 if st.button("Preview company mapping"):
                     if profile_file is None or bool(source_file) == bool(loose):
@@ -371,6 +427,22 @@ def render_company_import(unpack_exports):
                     profile = validate_profile(json.loads(profile_file.getvalue().decode("utf-8-sig")))
                     payload = source_file.getvalue() if source_file else _source_zip([(item.name, item.getvalue()) for item in loose])
                     _start_review(payload, profile, unpack_exports)
+                with st.expander("No mapping profile yet"):
+                    st.caption("Select the source files above. The app proposes a mapping from the names and the kind of values, "
+                               "checks it and asks you what stays open. Nothing leaves this computer.")
+                    zone = st.text_input("Time zone of times that do not state one", placeholder="Asia/Beirut", key="mapping_zone")
+                    order = st.selectbox("Dates such as 03/04/2026", ["Not used or unknown", "Day first", "Month first"], key="mapping_order")
+                    use_model = st.checkbox("Use the local AI for names that the rules do not know", key="mapping_use_model")
+                    model = st.text_input("Local model", value="qwen2.5:7b-instruct", key="mapping_model", disabled=not use_model)
+                    answers = st.text_area("What files or columns hold, if you know it", key="mapping_answers",
+                                           placeholder="tickets.csv=enquiries\ntickets.csv:Created=received_at")
+                    if st.button("Propose a mapping"):
+                        if bool(source_file) == bool(loose):
+                            raise ValueError("Select either one source ZIP or individual files.")
+                        payload = source_file.getvalue() if source_file else _source_zip([(item.name, item.getvalue()) for item in loose])
+                        with st.spinner("Reading the files and proposing a mapping"):
+                            _start_proposal(payload, unpack_exports, model=model if use_model else None, timezone=zone.strip(),
+                                            day_first={"Day first": True, "Month first": False}.get(order), answers=answers)
             else:
                 archive = st.file_uploader("Exports ZIP to review", type=["zip"], key="intake_standard_exports")
                 if st.button("Preview evaluator exports"):
@@ -413,6 +485,7 @@ def render_company_import(unpack_exports):
                 _show_measurements(review["inspection"].get("measurements", ()))
                 if review["decisions"]:
                     st.dataframe(review["decisions"], hide_index=True)
+                _answer_questions(review, unpack_exports)
                 blocks = review["inspection"]["blocking_reasons"]
                 for block in blocks:
                     st.error(block)

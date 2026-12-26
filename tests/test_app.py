@@ -259,7 +259,7 @@ class LocalReaderTests(unittest.TestCase):
 class DrillDownTests(unittest.TestCase):
     def test_enquiry_view_lists_every_reply_and_deadline_states(self):
         app = AppTest.from_file(ROOT / "app.py", default_timeout=20).run()
-        app.selectbox[0].select("S32 · Wrong container with human recovery")
+        app.selectbox(key="shipment_source").select("S32 · Wrong container with human recovery")
         next(button for button in app.button if button.label == "Run evaluation").click().run()
         show_view(app, "Enquiry evidence")
         self.assertFalse(app.exception)

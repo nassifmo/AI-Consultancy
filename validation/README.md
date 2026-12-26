@@ -16,6 +16,7 @@ These scripts produced the ground-truth, runtime and local-reader results in Sec
 | `public_support_patterns.py` | Prints totals for the public UPS support conversations, which are kept outside the repository. |
 | `label_sample.py` | Draws the 200 real conversations that two people will label: 60 to improve the reader, 140 kept aside. Writes IDs only (added 26 Dec 2026) |
 | `public_conversations.py` | Turns the public Customer Support on Twitter set (airlines, UPS) into messages-only exports in a folder outside the repository (added 26 Dec 2026). |
+| `unknown_format.py` | Writes the synthetic records in four formats that we did not design for and counts the right, wrong and open columns of the proposed mapping. Needs Ollama for `--ollama-model` (added 26 Dec 2026). |
 | `configs/scale10k.yaml` | Timing dataset: the default configuration enlarged to 2,100 customers and 10,500 shipments (10,656 enquiries). Copy it next to `datagen/config/default.yaml` before generating. |
 
 Examples:

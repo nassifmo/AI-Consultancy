@@ -55,7 +55,8 @@ class CsvRead:
         return self.quarantined is None
 
 
-def read_csv_records(text: str, *, max_rows: int = MAX_ROWS, required: tuple[str, ...] = ()) -> CsvRead:
+def read_csv_records(text: str, *, max_rows: int = MAX_ROWS, required: tuple[str, ...] = (),
+                     delimiter: str = ",") -> CsvRead:
     """Read CSV text into records, preserving quoted multiline values.
 
     Rows with too many or too few fields stay in ``rows`` (as ``None`` keys or values) so the
@@ -65,7 +66,7 @@ def read_csv_records(text: str, *, max_rows: int = MAX_ROWS, required: tuple[str
     _ensure_field_limit()
     if len(text.encode("utf-8")) > MAX_FILE_BYTES:
         return CsvRead([], [], "The CSV exceeds the 100 MiB preparation limit.")
-    reader = csv.DictReader(StringIO(text, newline=""), strict=True)
+    reader = csv.DictReader(StringIO(text, newline=""), strict=True, delimiter=delimiter)
     try:
         header = reader.fieldnames or []
         if not header or not all(header) or len(set(header)) != len(header):

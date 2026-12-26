@@ -116,7 +116,32 @@ prepared = import_source(source_directory, profile, output_directory)
 draft_exports = prepared["exports_path"]
 ```
 
+## Files in an unknown format
+
+Without a mapping profile, let the tool find a first one. In the app, open **No mapping profile yet** under
+**Company files and mapping**. On the command line:
+
+```powershell
+.venv/Scripts/python.exe -m pilot propose --source <company files> --output pilot_imports/draft.json --ollama-model qwen2.5:7b-instruct --timezone Asia/Beirut --day-first yes
+```
+
+1. **Code measures each column:** unique values, times, numbers, sentences, and whether its values are another file's IDs.
+2. **Names come first.** Known names are matched without AI, so `--ollama-model` is optional.
+3. **The local AI chooses only among columns that fit.** It is asked in two ways, and only equal answers count. It receives column names, the kind of values and short repeated values.
+4. **Code checks the result:** IDs are unique, times are readable, links between files hold, and replies come after their request.
+5. **A person decides the rest.** The draft lists its open questions. Write each answer in the draft (or in the app), correct the mapping where needed, then import and approve. Approval is refused while a question has no answer.
+
+If a file or column is not recognised, say what it holds and run the command again with a new output name:
+`--table tickets.csv=enquiries --column tickets.csv:Created=received_at`.
+
+The tool never guesses who is an AI, a missing time zone, or whether 03/04 is March or April. A company word that
+nobody can place becomes unknown. Excel files must be saved as CSV first. For Salesforce files use `python -m pilot.salesforce`.
+The columns of a controlled comparison, such as `assigned_arm`, are not proposed; add them to the profile by hand.
+
 ## Mapping profile
+
+A time column can have a `timezone` and a `format` such as `%d/%m/%Y %H:%M`. A CSV table can have a `delimiter`.
+
 
 The profile has `schema_version` of `1.0`, a `profile_id` and `profile_version`, explicit `metadata`, and `tables`. Metadata needs the study start and end and the data cutoff as ISO times with UTC offsets. A source owner should confirm what period the export covers and whether each table is complete, partial, or unknown. The adapter defaults those declarations to unknown.
 
