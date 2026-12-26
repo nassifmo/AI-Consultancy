@@ -1,6 +1,6 @@
 # Plan: stage 2, C1 Intake and C2 Verification
 
-Status: **approved 26 Dec 2026. Steps 1 and 2 are built**, see sections 8 and 9. It builds on stage 1 (`core/field-setup`).
+Status: **approved 26 Dec 2026. Steps 1 to 3 are built**, see sections 8 to 10. It builds on stage 1 (`core/field-setup`).
 
 **Goal:** the evaluator reads whole conversations, says clearly what it can and cannot check with the data it was given, and gives useful results even from messages alone.
 
@@ -119,3 +119,13 @@ This tests **reading only**. It does not show that a reply was true, and it is a
 We wrote the wording rules while looking at these messages, so the 18 are not an independent test. The AI wording is tested on invented sentences only.
 
 **What this means:** messages almost never show who wrote them. **We must ask the company which accounts are AI**; step 3 makes this an intake question. A statement counts for its own message only, because one account can serve a whole team.
+
+## 10. Step 3 result (26 Dec 2026)
+
+- **`evaluator/data_level.py`** states the level reached (messages only, 1, 2 or 3), eight results with what holds each one back, and three questions for the company. The intake review and the evaluation report both open with it.
+- **One missing file removes only the results that need it.** Tests remove nine files one at a time and check this.
+- **"Partly" always comes with a count.** For example, the sender is known for 1 of 38,733 Delta messages.
+- **The answer about AI accounts is used**, not only recorded. With the senders hidden and the account list supplied, `tiny` gives the same verdicts as before.
+- **Old results are unchanged:** 119 reference results are the same, apart from the new statement in the analysis output.
+
+**Limits:** the level describes the data, not the quality of the results. Service rules are part of Level 1 but are not checked here, because they come from the criteria document. An export with messages alone is described but not evaluated until step 5. The questions are answered in the export settings; there is no answer form in the app yet.

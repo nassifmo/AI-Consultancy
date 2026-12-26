@@ -20,7 +20,7 @@ from evaluator.recommendation import assess_recommendation, case_review_actions
 from evaluator.upgrade_value import assess_error_loss_scenario, assess_upgrade
 from evaluator.verification import _settings
 from evaluator.grading import grade_enquiry
-from input_quality_ui import render_input_quality
+from input_quality_ui import render_data_statement, render_input_quality
 from intake_ui import IMPORTS, render_company_import
 from pilot.approval import APPROVAL_FILENAME, audit_for_evaluation
 from ui_components import calculation_and_evidence, evidence_table, select_pair, select_view
@@ -161,6 +161,7 @@ def _timeline_detail(detail):
 
 
 def _readiness(result):
+    render_data_statement(result.get("data_statement"))
     data = result.get("data_readiness", {})
     groups = result.get("group_metrics", {})
     columns = st.columns(3)

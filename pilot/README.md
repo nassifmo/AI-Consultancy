@@ -23,6 +23,19 @@ exercises the same workflow using shipment case S32.
    evaluation** publishes one reviewed copy and selects it for **Run evaluation**.
    A study period, evidence cutoff and identifiable enquiry are required.
 
+The review opens with **What this data can and cannot show** (`data_statement` in the
+`inspect-exports` JSON and in the evaluation result): the data level reached, each result
+with what holds it back, and three questions for the company. The answers go in `metadata`:
+
+| Question | Where the answer goes |
+|---|---|
+| When could staff or the AI see each tracking update? | `tracking_creation_visibility_ref`, or `event_available_datetime` on each update |
+| Which files are complete? | `source_completeness`: `complete` or `partial` for each file |
+| Which accounts are AI and which are people? | `sender_accounts`, for example `{"support-bot": "ai_agent", "agent-12": "human"}` |
+
+`sender_accounts` fills in senders that the files leave unknown. If a file says the
+opposite, the sender becomes unknown and the difference is reported.
+
 Before approval, **Evidence for each measurement** (also in `inspect-exports` JSON
 under `measurements`) shows, for response speed, answer accuracy and relevance, case
 handling, human work, assigned comparison, costs and company QA: the population and

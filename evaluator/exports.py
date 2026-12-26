@@ -9,6 +9,7 @@ from math import isfinite
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .senders import apply_accounts
 from .sources import MAX_FILE_BYTES, MAX_ROWS, Completeness, normalize_completeness, read_csv_records
 from .synthetic_provenance import identify_exports
 
@@ -325,6 +326,7 @@ def load_exports(path: Path, *, analysis: bool = False, require_approval: bool =
             _read_table(data, table, rows, columns)
             if table not in data.available:
                 data.files[filename]["status"] = "partially_valid"
+    apply_accounts(data)
     if analysis:
         data.cost_parameters = _load_file(root, "cost_parameters.json", "cost_parameters", data, _read_metadata)
         data.experiment_manifest = _load_file(root, "experiment_manifest.json", "experiment_manifest", data,

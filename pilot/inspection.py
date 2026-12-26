@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from evaluator.data_level import data_statement
 from evaluator.economics import overlapping_work_ids
 from evaluator.exports import load_exports
 from evaluator.input_quality import assess_input_quality
@@ -45,6 +46,7 @@ def inspect_exports(path):
                              "missing_or_invalid": ", ".join(absent),
                              "partial_or_unconfirmed": ", ".join(partial)})
     return {
+        "data_statement": data_statement(data),
         "files": list(data.files.values()), "study_period": period,
         "data_cutoff": data.cutoff.isoformat() if data.cutoff else None,
         "dataset_origin": data.metadata.get("dataset_origin", "unconfirmed"),

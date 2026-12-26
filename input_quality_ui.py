@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from evaluator.reporting import input_quality_csv
+from evaluator.reporting import data_statement_rows, input_quality_csv
 
 
 _PAGE_SIZE = 100
@@ -94,6 +94,24 @@ def _matches(issue, query):
 
 def _reset_page(key):
     st.session_state.pop(key, None)
+
+
+def render_data_statement(statement):
+    """Open with what the data can show, then the questions only the company can answer."""
+    if not statement:
+        return
+    st.subheader("What this data can and cannot show")
+    st.write(f"**Data level reached**  {statement['level_title']}")
+    for note in statement["notes"]:
+        st.caption(note)
+    st.table([{"Result": name, "Can this data show it?": answer, "What holds it back": reason}
+              for name, answer, reason in data_statement_rows(statement)])
+    questions = [item for item in statement["questions"] if item["status"] == "open"]
+    if questions:
+        st.write("**Questions for the company**")
+        for item in questions:
+            st.markdown(f"- {item['question']}")
+            st.text(f"{item['found']}\n{item['how_to_answer']}")
 
 
 @st.fragment

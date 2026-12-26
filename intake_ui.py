@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import streamlit as st
 
-from input_quality_ui import render_input_quality
+from input_quality_ui import render_data_statement, render_input_quality
 from pilot.approval import (
     LINEAGE_LABELS,
     approve_exports,
@@ -393,6 +393,7 @@ def render_company_import(unpack_exports):
             review = st.session_state.get("company_review")
             if review is None:
                 return
+            render_data_statement(review["inspection"].get("data_statement"))
             files, mapping, issues, approval = st.tabs(["Files received", "Mapping preview", "Review issues", "Approval"])
             with files:
                 _show_inputs(review)
