@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from evaluator.conversations import read_conversations
 from evaluator.data_level import data_statement
 from evaluator.economics import overlapping_work_ids
 from evaluator.exports import load_exports
@@ -25,8 +26,8 @@ def inspect_exports(path):
     blocks = []
     if data.cutoff is None or not valid_period:
         blocks.append("Supply an interpretable study period and evidence cutoff.")
-    if not data.tables.get("enquiries"):
-        blocks.append("Supply at least one identifiable enquiry in a readable export.")
+    if not data.tables.get("enquiries") and not read_conversations(data).by_id:
+        blocks.append("Supply at least one identifiable enquiry or readable conversation.")
 
     by_file = {item["table"]: item for item in fields}
     support_sources = {

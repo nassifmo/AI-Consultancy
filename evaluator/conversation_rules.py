@@ -35,6 +35,10 @@ _COURTESY = re.compile(
     r"(?:\W|\b(?:hi|hello|hey|oh|no|so|very|truly|really|we|we['’]re|we['’]d|i|i['’]m|am|are|is|sorry|apologi[sz]es?|apologi[sz]e|our|my|the|for|to|hear|see"
     r"|this|that|about|any|your|you|frustrations?|inconvenience|trouble|delays?|experience|thanks?|thank|and|reaching|out|patience|understand|appreciate|feedback"
     r"|sincerest?|sincerely|wait|with|us|flying|letting|know|sharing)\b)+", _I)
+_AGAIN = re.compile(
+    r"\b(?:still|again|once more|already (?:asked|told|sent|said|wrote)|asked (?:already|before|twice)|(?:second|third|2nd|3rd) time"
+    r"|no (?:one|body) (?:has )?(?:answer|repl|respond|call)\w*|(?:didn['’]t|did not|doesn['’]t|does not) (?:answer|help|solve)"
+    r"|toujours|encore|à nouveau|déjà (?:demandé|écrit))\b|مرة أخرى|ما زلت|لا يزال|سبق أن", _I)
 _PROMISE = re.compile(
     r"\b(?:we|i|they|(?:our|the|a) (?:team|crew|agents?|colleagues?|driver|center|office)|someone)(?:['’]ll|\s+will|\s+(?:are|is) going to|['’]re going to|['’]m going to)"
     r"\b(?! be (?:open|closed|glad|happy|there|here|able)\b)[^.!?\n]*|\bwill (?:be in touch|follow up|contact you|get back|look into|pass (?:this|it|that))\b[^.!?\n]*"
@@ -77,6 +81,11 @@ def asks_details(text: str) -> str | None:
 def only_courtesy(text: str) -> bool:
     """An apology or thanks and nothing else."""
     return bool(_COURTESY.fullmatch(text.strip()))
+
+
+def again_words(text: str) -> str | None:
+    """Words of someone who comes back to the same thing."""
+    return _find(_AGAIN, text)
 
 
 def promise_words(text: str) -> str | None:

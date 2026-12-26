@@ -158,4 +158,37 @@ We wrote the wording rules while looking at these messages, so the 18 are not an
 
 **Two points for step 8.** In the longer conversations about a third of the customer messages went to review, above the 25% target. And "gives an answer" rests on the AI and its quote alone, because no wording rule can confirm it. We tune both on the 60 labelled conversations, not by eye.
 
-No result uses these readings yet; that is step 5.
+The results that use these readings are step 5.
+
+## 12. Step 5 result (26 Dec 2026)
+
+`python -m evaluator --exports <approved exports> --conversations --ollama-model qwen2.5:7b-instruct --output-dir runs` reads every conversation with the local model and writes one report (`evaluator/conversation_results.py`).
+
+| Result | How it is counted |
+|---|---|
+| What customers write about | requests per topic of the field |
+| How each request was handled | answered, moved to a private channel, sent to someone else, asked for details, only an apology, no reply |
+| Waiting time | median and 90% point of the first reply and of the answer, in clock time |
+| Customer came back | the same issue raised again in the same conversation, after a reply |
+| Promises | replies that promise something, and promises with no later message within 7 days |
+| Contradictions | never counted; a possible one goes to a person with both quotes |
+| Whether a reply was true, a problem solved or a promise kept | "not checkable" |
+
+- **Every rate shows its unknown messages and how far they could move it.** Recent requests stay unknown, because an answer may still come after the end of the data.
+- **An export with messages alone can now be approved.** It is refused as an enquiry analysis, with the right command in the message.
+- **Customer words stay in two files**, the review list and the saved answers. The report holds counts and message IDs. The command writes only to `runs/` or outside the code folder.
+- **Quotes may now differ in spacing around punctuation** ("here ." and "here."). Changed words are still refused.
+
+**Tests:** eight conversations worked out by hand give exactly the expected counts, unknowns, bounds and medians.
+
+**Trial with the local model** on 22 real conversations (120 messages), outside the reserved 200, read by us, not measured:
+
+| Finding | Detail |
+|---|---|
+| Speed | 218 model calls in about 6 minutes |
+| Customer messages sent to review | 24 of 69 (35%); most were real complaints that no wording rule recognised |
+| Effect | in the airline part 22 of 38 possible requests stayed unknown, so "answered" was 56%, but could be 24% to 82% |
+| Contradictions in real talks | 22 comparisons, 3 flagged, none real |
+| Contradictions we wrote ourselves | 5 of 6 found; 2 false alarms in 5 consistent pairs |
+
+**What this means:** the results are complete and honest, but too wide to be useful until fewer messages go to review. That is the first thing to improve on the 60 labelled conversations in step 8. A person's decisions on the review list are not read back yet, and the app shows no conversation results yet; the report is the only view.

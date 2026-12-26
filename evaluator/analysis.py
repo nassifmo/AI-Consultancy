@@ -196,6 +196,9 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
     """Return an exports-only analysis, with optional evidence from the launcher’s separate intake audit."""
     config = validate_config(analysis_config)
     data = load_exports(exports_path, analysis=True, require_approval=True)
+    if not data.tables["enquiries"] and data.tables.get("messages"):
+        raise ValueError("This export holds conversations without enquiries. Run python -m evaluator --exports <exports> "
+                         "--conversations --ollama-model <model> --output-dir <folder>.")
     intake_audit = _intake_provenance(data, intake_audit)
     overlaps = overlapping_work_ids(data)
     verifier = Verifier(data, policy, excluded_work_ids=overlaps, claim_reader=claim_reader)

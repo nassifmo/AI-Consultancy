@@ -29,6 +29,8 @@ def main() -> int:
     parser.add_argument("--criteria", type=Path,
                         help="Company criteria document (YAML). Its limits replace those in the policy.")
     parser.add_argument("--analyze", action="store_true", help="Compare assigned groups and calculate costs.")
+    parser.add_argument("--conversations", action="store_true",
+                        help="Report what whole conversations (messages.csv) show, read by a local model.")
     parser.add_argument("--analysis-config", type=Path, help="Optional JSON analysis settings.")
     parser.add_argument("--output-dir", type=Path, help="Parent directory for the immutable analysis bundle.")
     parser.add_argument("--ollama-model", metavar="MODEL", help="Use an installed local model to read questions and replies.")
@@ -48,7 +50,12 @@ def main() -> int:
         parser.error("Supply either a normalized enquiry or --exports.")
     if options.analyze and options.exports is None:
         parser.error("--analyze requires --exports.")
-    if not options.analyze and (options.analysis_config is not None or options.output_dir is not None):
+    if options.conversations:
+        if options.exports is None or options.ollama_model is None or options.output_dir is None:
+            parser.error("--conversations requires --exports, --ollama-model and --output-dir.")
+        if options.analyze or options.criteria or options.analysis_config or options.claim_provider:
+            parser.error("--conversations runs alone, with a local model only.")
+    elif not options.analyze and (options.analysis_config is not None or options.output_dir is not None):
         parser.error("--analysis-config and --output-dir require --analyze.")
     if options.ollama_model is not None and options.exports is None:
         parser.error("--ollama-model requires --exports.")
@@ -64,6 +71,14 @@ def main() -> int:
     if options.max_claim_reads is not None and options.ollama_model is None and options.claim_provider is None:
         parser.error("--max-claim-reads requires --ollama-model or --claim-provider.")
     try:
+        if options.conversations:
+            from .conversation_results import run_conversations
+
+            result, path = run_conversations(options.exports, options.output_dir, options.ollama_model,
+                                             max_reads=options.max_claim_reads)
+            print(path, file=sys.stderr)
+            print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
+            return 0
         setup = _declared_field(options.exports)
         reader = None
         if options.ollama_model is not None:

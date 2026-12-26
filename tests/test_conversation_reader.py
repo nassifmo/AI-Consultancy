@@ -10,7 +10,7 @@ import requests
 
 from evaluator import conversation_rules as rules
 from evaluator.claim_reader import OllamaClaimReader
-from evaluator.conversation_reader import ConversationReader, exact_quote, main, questions, summary
+from evaluator.conversation_reader import ConversationReader, exact_quote, questions, summary
 from evaluator.conversations import Message
 from evaluator.senders import Sender
 from fields import AVAILABLE, get_field
@@ -50,7 +50,9 @@ def _talk(*lines):
 
 def _answers(**given):
     default = {"request": {"kind": "none", "quote": ""}, "topic": {"topic": "other", "quote": ""},
-               "reply": {"action": "none", "quote": ""}, "promise": {"promises": False, "quote": ""}}
+               "reply": {"action": "none", "quote": ""}, "promise": {"promises": False, "quote": ""},
+               "again": {"same_issue": False, "quote": ""},
+               "contradiction": {"contradicts": False, "quote": "", "earlier_quote": ""}}
     return lambda name, text: given.get(name, default[name])
 
 
@@ -169,6 +171,61 @@ def test_a_promise_needs_both_readers():
         assert (reading.state, reading.value) == expected
 
 
+LATE = "Still nothing. Is my flight delayed?"
+
+
+@pytest.mark.parametrize(("later", "again", "state", "value", "reason"), [
+    (LATE, {"same_issue": True, "quote": "Is my flight delayed?"}, "accepted", "yes", "agreed"),
+    (LATE, {"same_issue": False, "quote": ""}, "review", None, "only_the_rules_see_a_repeat"),
+    (LATE, {"same_issue": True, "quote": "not there"}, "review", None, "quote_not_in_message"),
+    ("Is my flight delayed? Where is my bag?", {"same_issue": False, "quote": ""}, "accepted", "no", "agreed"),
+])
+def test_coming_back_to_the_same_issue_needs_both_readers(later, again, state, value, reason):
+    reader = Scripted(_answers(request=ASK, topic=DELAY, again=again))
+    message = _first(reader, ("C", "Is my flight delayed?"), ("S", "Sorry!"), ("C", later)).customer[0]
+    assert (message.again.state, message.again.value, message.again.reason) == (state, value, reason)
+
+
+def test_without_a_reply_or_after_a_question_for_details_nobody_comes_back():
+    reader = Scripted(_answers(request=ASK, topic=DELAY, reply={"action": "asks_details", "quote": "What is your flight number?"}))
+    assert _first(reader, ("C", "Is my flight delayed?")).customer[0].again is None
+    details = _first(reader, ("C", "Is my flight delayed?"), ("S", "What is your flight number?"), ("C", "Is my flight delayed?"))
+    assert details.customer[0].again is None and "again" not in {name for name, _ in reader.seen}
+
+
+def test_a_reply_after_an_unclear_message_is_not_credited_to_the_first_request():
+    def model(name, text):
+        if name == "request":
+            return ASK if text.endswith("delayed?") else {"kind": "problem", "quote": "Lovely service"}
+        return _answers(topic=DELAY, reply={"action": "gives_answer", "quote": "It leaves at 7"} if "leaves at 7" in text
+                        else {"action": "none", "quote": ""})(name, text)
+
+    message = _first(Scripted(model), ("C", "Is my flight delayed?"), ("S", "Sorry!"), ("C", "Lovely service"),
+                     ("S", "It leaves at 7.")).customer[0]
+    assert [(reply.did.state, reply.did.reason) for reply in message.replies] == [
+        ("accepted", "agreed"), ("review", "unclear_message_in_between")]
+
+
+@pytest.mark.parametrize(("answer", "state", "reason"), [
+    ({"contradicts": True, "quote": "It was cancelled", "earlier_quote": "It leaves at 7"}, "review", "possible_contradiction"),
+    ({"contradicts": True, "quote": "It was cancelled", "earlier_quote": "It left"}, "review", "quote_not_in_message"),
+    ({"contradicts": False, "quote": "", "earlier_quote": ""}, "accepted", "only_the_ai"),
+    ({"contradicts": "yes", "quote": "", "earlier_quote": ""}, "unread", "no_model_answer"),
+    ({"contradicts": True, "quote": "It was cancelled"}, "unread", "no_model_answer"),
+])
+def test_a_contradiction_is_never_decided_by_the_model(answer, state, reason):
+    result = _first(Scripted(_answers(contradiction=answer)), ("S", "It leaves at 7."), ("C", "Thanks"), ("S", "It was cancelled."))
+    first, second = result.company
+    assert first.contradiction is None
+    assert (second.contradiction.state, second.contradiction.reason) == (state, reason)
+
+
+def test_an_apology_is_not_compared_with_other_replies():
+    reader = Scripted(_answers())
+    result = _first(reader, ("S", "Sorry!"), ("C", "Thanks"), ("S", "It leaves at 7."), ("C", "Thanks"), ("S", "Thank you!"))
+    assert [turn.contradiction for turn in result.company] == [None, None, None]
+
+
 @pytest.mark.parametrize("failure", [requests.ConnectionError(), ValueError("cut off")])
 def test_a_model_that_does_not_answer_leaves_the_message_unread(failure):
     reader = Scripted(lambda name, text: failure)
@@ -228,6 +285,20 @@ def test_the_quote_must_be_in_the_text_and_is_given_as_written():
     assert exact_quote("", text) is None and exact_quote(None, text) is None
 
 
+@pytest.mark.parametrize(("quote", "text", "found"), [
+    ("because of Alaska. Still waiting", "late because of Alaska . Still  waiting here", "because of Alaska . Still  waiting"),
+    ("no pilots, on tarmac", "w no pilots,on tarmac", "no pilots,on tarmac"),
+    ("It leaves at 7:45", "It leaves at 7:54", None),
+    ("in Lewiston", "inLewiston", None),
+    ("inLewiston", "in Lewiston", None),
+    ("the bag is lost", "the bag is not lost", None),
+    ("Your bag.", "Your bag", None),
+    ("...", "Well ...", "..."),
+])
+def test_only_spacing_around_punctuation_may_differ(quote, text, found):
+    assert exact_quote(quote, text) == found
+
+
 @pytest.mark.parametrize("text", [
     "Where is it?", "Please send the invoice", "I need help", "Still no answer from you", "Pouvez-vous vérifier la date",
     "Merci d'envoyer le connaissement",
@@ -257,7 +328,7 @@ def test_the_rules_stay_fast_on_long_text():
 def test_every_field_supplies_its_own_topics_and_words(name):
     setup = get_field(name)
     built = questions(setup)
-    assert list(built) == ["request", "topic", "reply", "promise"]
+    assert list(built) == ["request", "topic", "reply", "promise", "again", "contradiction"]
     assert all(topic.description in built["topic"][0] for topic in setup.topics.values())
     assert setup.item in built["promise"][0] and setup.business in built["request"][0]
 
@@ -276,13 +347,6 @@ def test_the_summary_holds_counts_and_no_message_text():
     counts = summary([result])
     assert counts["asks"]["accepted"] == {"question": 1} and sum(counts["asks"]["review"].values()) == 1
     assert "Sam" not in json.dumps(counts) and text not in json.dumps(counts)
-
-
-def test_files_with_customer_words_cannot_be_written_in_the_code_folder(tmp_path, capsys):
-    inside = Path(__file__).resolve().parent / "out.jsonl"
-    with pytest.raises(SystemExit):
-        main(["--exports", str(tmp_path), "--output", str(inside), "--readings", str(tmp_path / "r.jsonl")])
-    assert "outside the code folder" in capsys.readouterr().err and not inside.exists()
 
 
 def test_the_label_sample_is_fixed_and_keeps_every_drawn_conversation_reserved(tmp_path):

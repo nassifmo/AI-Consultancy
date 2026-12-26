@@ -211,7 +211,7 @@ def data_statement(data):
         notes.append(f"{len(conversations.set_aside):,} conversations are set aside because a message in them "
                      "could not be read or placed.")
     if level == "messages":
-        notes.append("This version does not report results from messages alone yet.")
+        notes.append("Messages alone show how requests were handled, not whether a reply was true.")
     return {"schema_version": "1.0", "level": level, "level_title": title + (" (partly)" if partial else ""),
             "partly": bool(partial), "results": results, "notes": notes,
             "needs": [{"id": key, **need, "blocks": [name for _, name, required in RESULTS if key in required]

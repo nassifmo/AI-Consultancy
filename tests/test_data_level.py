@@ -173,7 +173,7 @@ def test_messages_alone_are_the_first_level_and_the_account_list_applies(tmp_pat
     assert results["handling"]["status"] == "yes" and results["correct"]["status"] == "no"
     assert "desk" in questions["ai_accounts"]["found"]
     assert "Do you keep past tracking updates" in questions["tracking_times"]["question"]
-    assert any("messages alone" in note for note in statement["notes"])
+    assert any("not whether a reply was true" in note for note in statement["notes"])
     (exports / "export_metadata.json").write_text(
         json.dumps(metadata | {"sender_accounts": {"desk": "ai_agent"}}), encoding="utf-8")
     assert _statement(exports)[1]["ai_human"]["status"] == "yes"
