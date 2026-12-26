@@ -29,6 +29,10 @@ def inspect_exports(path):
     if not data.tables.get("enquiries") and not read_conversations(data).by_id:
         blocks.append("Supply at least one identifiable enquiry or readable conversation.")
 
+    review = data.metadata.get("mapping_review") or {}
+    if unanswered := sum(not item["answer"].strip() for item in review.get("questions", ())):
+        blocks.append(f"The mapping was proposed automatically. Answer its {unanswered} open questions in the mapping profile before approval.")
+
     by_file = {item["table"]: item for item in fields}
     support_sources = {
         "Reply accuracy": ("enquiries", "responses", "shipments", "tracking_events"),
@@ -55,6 +59,7 @@ def inspect_exports(path):
         "capabilities": capabilities, "blocking_reasons": blocks,
         "measurements": measurement_readiness(data),
         "tracking_creation_visibility_ref": data.metadata.get("tracking_creation_visibility_ref"),
+        "mapping_review": data.metadata.get("mapping_review"),
     }
 
 
@@ -64,6 +69,8 @@ def review_limitations(inspection):
                    for field, status in (("missing_or_invalid", "unavailable source evidence"),
                                          ("partial_or_unconfirmed", "partial or unconfirmed coverage"))
                    if item[field]]
+    if inspection.get("mapping_review"):
+        limitations.append("The column mapping was proposed automatically. A person answered its open questions before approval.")
     counts = inspection["input_quality"]["summary"]
     if counts["affected_rows"]:
         limitations.append(f"{counts['affected_rows']} exported rows have detected issues. See the review register.")

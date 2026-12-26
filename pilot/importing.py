@@ -19,6 +19,7 @@ from evaluator.sources import MAX_FILE_BYTES, MAX_ROWS, MAX_TOTAL_BYTES, parse_c
 SCHEMA_VERSION = "1.0"
 TABLE_DEFINITIONS = ALL_TABLES
 FORMATS = {"csv", "json", "jsonl"}
+DELIMITERS = (",", ";", "\t", "|")
 TYPES = {"string", "datetime", "integer", "number", "boolean", "list", "object_list"}
 
 
@@ -48,6 +49,17 @@ def _filename(value):
             and not value.endswith((".", " ")))
 
 
+def _time_format(value):
+    """A pattern such as %d/%m/%Y %H:%M that loses no part of a written time."""
+    if not isinstance(value, str):
+        return False
+    known = datetime(2026, 11, 23, 16, 5)
+    try:
+        return datetime.strptime(known.strftime(value), value) == known
+    except ValueError:
+        return False
+
+
 def _validate_columns(columns):
     if not isinstance(columns, dict) or not columns:
         raise ValueError("Each mapped table needs a nonempty columns object.")
@@ -56,7 +68,7 @@ def _validate_columns(columns):
             raise ValueError("Target field names must be nonempty text.")
         if isinstance(specification, str):
             specification = {"path": specification}
-        if not isinstance(specification, dict) or set(specification) - {"path", "type", "values", "timezone", "items"}:
+        if not isinstance(specification, dict) or set(specification) - {"path", "type", "values", "timezone", "format", "items"}:
             raise ValueError(f"Unsupported mapping for {target}.")
         if not isinstance(specification.get("path"), str) or not specification["path"].strip():
             raise ValueError(f"Supply the source path for {target}.")
@@ -70,6 +82,8 @@ def _validate_columns(columns):
                 ZoneInfo(specification["timezone"])
             except (ValueError, TypeError, ZoneInfoNotFoundError) as error:
                 raise ValueError(f"Unknown source timezone for {target}.") from error
+        if "format" in specification and (kind != "datetime" or not _time_format(specification["format"])):
+            raise ValueError(f"The time format of {target} needs a year, month, day, hour and minute.")
         if "items" in specification:
             if specification.get("type") != "object_list":
                 raise ValueError(f"Item mappings on {target} require object_list.")
@@ -114,15 +128,22 @@ def validate_profile(profile):
         raise ValueError("source_completeness needs recognized tables and complete, partial, or unknown values.")
     if "sender_accounts" in metadata and not valid_accounts(metadata["sender_accounts"]):
         raise ValueError("sender_accounts needs each account name with ai_agent or human.")
+    if "mapping_review" in metadata:
+        questions = metadata["mapping_review"].get("questions") if isinstance(metadata["mapping_review"], dict) else None
+        if not isinstance(questions, list) or not all(
+                isinstance(item, dict) and isinstance(item.get("question"), str) and isinstance(item.get("answer"), str) for item in questions):
+            raise ValueError("mapping_review needs a list of questions, each with a question and an answer.")
     tables = profile.get("tables")
     if not isinstance(tables, dict) or not tables or set(tables) - TABLE_DEFINITIONS.keys():
         raise ValueError("Supply recognized canonical table mappings.")
     for table, specification in tables.items():
-        if not isinstance(specification, dict) or set(specification) - {"file", "format", "records_path", "columns"}:
+        if not isinstance(specification, dict) or set(specification) - {"file", "format", "delimiter", "records_path", "columns"}:
             raise ValueError(f"Unsupported table mapping for {table}.")
         if (not _filename(specification.get("file")) or not isinstance(specification.get("format"), str)
                 or specification["format"] not in FORMATS):
             raise ValueError(f"{table} needs a direct filename and csv, json, or jsonl format.")
+        if "delimiter" in specification and (specification["format"] != "csv" or specification["delimiter"] not in DELIMITERS):
+            raise ValueError(f"{table}.delimiter must be a comma, semicolon, tab or vertical bar in a csv file.")
         if "records_path" in specification and not isinstance(specification["records_path"], str):
             raise ValueError(f"{table}.records_path must be a JSON object path.")
         _validate_columns(specification.get("columns"))
@@ -148,10 +169,15 @@ def _path(record, key):
     return value
 
 
-def _timestamp(value, zone_name):
-    if not isinstance(value, str) or ("T" not in value and " " not in value):
+def _timestamp(value, zone_name, pattern=None):
+    if pattern:
+        instant = datetime.strptime(value.strip(), pattern) if isinstance(value, str) else None
+        if instant is None:
+            raise ValueError("A written time is required.")
+    elif not isinstance(value, str) or ("T" not in value and " " not in value):
         raise ValueError("An ISO timestamp is required.")
-    instant = datetime.fromisoformat(value)
+    else:
+        instant = datetime.fromisoformat(value)
     if instant.utcoffset() is None:
         if not zone_name:
             raise ValueError("The source time has no offset or explicit timezone.")
@@ -175,7 +201,7 @@ def _convert(value, specification, issues, location):
             return None
     kind = specification.get("type", "string")
     if kind == "datetime":
-        return _timestamp(value, specification.get("timezone"))
+        return _timestamp(value, specification.get("timezone"), specification.get("format"))
     if kind in {"integer", "number"}:
         if isinstance(value, bool):
             raise ValueError("A boolean cannot supply a numeric measurement.")
@@ -245,7 +271,7 @@ def _source_rows(content, specification):
     text = content.decode("utf-8-sig")
     kind = specification["format"]
     if kind == "csv":
-        read = read_csv_records(text, max_rows=MAX_ROWS)
+        read = read_csv_records(text, max_rows=MAX_ROWS, delimiter=specification.get("delimiter", ","))
         if not read.ok:
             raise ValueError(read.quarantined)
         return read.rows

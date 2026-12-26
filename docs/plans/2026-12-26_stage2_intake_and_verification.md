@@ -210,3 +210,25 @@ Each disagreement is listed with both readings and the AI's quote in `reading_di
 **Tests:** the AI was made to say the opposite of the rules about the arrival time in 27 scenario replies and 112 demo replies. **All reached a person, and none was called correct.**
 
 **Changed shipping verdicts with the real local model: none.** We replayed 102 saved readings of Qwen2.5-7B over 134 replies, before and after the change. Two replies got a new disagreement label (`RSP-0000013` and `RSP-0000046` in the tiny set); both were already unknown. Our status words do not cover "gated_in" and "gated_out" written with an underscore. We leave this for stage 4, with the other shipping rules.
+
+## 14. Step 7 result (26 Dec 2026)
+
+`python -m pilot propose` drafts a mapping for files in an unknown format, and the app does the same. How it works is in `pilot/README.md`.
+
+**Test:** we wrote the tiny synthetic set (60 requests) in other formats: other file and column names, languages, separators, date styles and category words. The right answer is known.
+
+| Format | Files right at once | Columns right | Wrong columns | Left for a person |
+|---|---|---|---|---|
+| Our renamed example, names only, no AI | 9 of 9 | all | 0 | 0 |
+| Ticket system and DCSA names | 6 of 9 | 72 of 79 (after naming 3 files) | 0 | 7 |
+| French names | 7 of 8 | 61 of 65 (after naming 1 file) | 0 | 4 |
+| **German names, kept aside while building** | 8 of 8 | 61 of 65 | 0 | 4 |
+| German names, demo set (1,692 requests) | 6 of 8 | 65 of 66 (after naming 2 files) | 0 | 1 |
+| Names that say nothing (`F01`, `F02`, ...) | 1 wrong file, 1 right, 7 open | stops and asks | - | all |
+
+- **Same records:** in the tests, the ticket-system and German exports were mapped with prepared AI answers and imported. Every mapped value equals the original row.
+- **Same verdicts:** the renamed example gives the same verdicts with the proposed mapping as with the reviewed one.
+- **What we learned about the model:** asked "what is one row", it chose "AI agent run" for 12 of 17 files. Probably it wanted to write "a booking" and could only pick the choice that starts that way. With a better question it was right in 16 of 17. Asking in two ways leaves the doubtful ones to a person.
+- **The one wrong file** shows why the files that the AI named are also put to a person.
+
+**Limits:** one table per file; a file that mixes requests and replies is not split. The formats are our own renamings of synthetic data, so a real export may be harder. Columns of a controlled comparison are added by hand.
