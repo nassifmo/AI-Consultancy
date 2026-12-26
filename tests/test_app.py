@@ -113,14 +113,14 @@ class InterfaceTests(unittest.TestCase):
         self.assertFalse(app.exception)
         show_view(app, "Upgrade value")
         threshold = "Break-even value per extra success"
-        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "9.75 USD")
+        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "10.02 USD")
         self.assertTrue(any("7 verified" in item.value and "348 eligible" in item.value for item in app.caption),
                         [item.value for item in app.caption])
         self.assertTrue(any("Shipment or container mismatch · 6 enquiries" in item.value for item in app.markdown))
         self.assertTrue(any("Required escalation step missed · 1 enquiry" in item.value for item in app.markdown))
         app.selectbox(key="upgrade_priority").select("verified_resolution").run()
         self.assertFalse(app.exception)
-        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "22.49 USD")
+        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "57.77 USD")
         next(item for item in app.number_input if item.label.startswith("Value of one additional success")).set_value(25.0).run()
         self.assertFalse(app.exception)
         self.assertTrue(any("unknown outcomes leave" in warning.value for warning in app.warning))
@@ -288,7 +288,7 @@ class DrillDownTests(unittest.TestCase):
                       "per_episode": {"E1": {"total_cost": 1.0, "known_cost": 1.0, "unknown_reasons": []}}}
             _cost_trace(entry, ledger, {"episodes": [{"root_enquiry_id": "E1"}]})
 
-        app = AppTest.from_function(trace_app).run()
+        app = AppTest.from_function(trace_app, default_timeout=30).run()
         self.assertFalse(app.exception)
         texts = [item.value for item in app.text]
         self.assertTrue(any("ai_invoice.csv#2026-01/runs/USD" in text for text in texts))

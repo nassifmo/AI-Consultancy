@@ -57,6 +57,10 @@ def _first(result):
     return result["verification"]["initial_reply"]
 
 
+def _identity(result):
+    return result["criteria"]["shipment_identity"]
+
+
 # ---------------------------------------------------------------- rule B: the customer names the booking
 
 
@@ -109,6 +113,79 @@ def test_a_missing_container_list_matters_only_with_container_events(tmp_path, d
     result = _case(tmp_path, stated=BOOKING, reply=f"Shipment {BOOKING} has arrived.", status="arrived",
                    discharged=discharged, containers="")
     assert _first(result)["verdict"] == verdict
+
+
+# ---------------------------------------------------------------- rule A: the customer names a container
+
+
+@pytest.mark.parametrize(("discharged", "verdict"), [
+    ({ASKED: BEFORE, SIBLING: AFTER}, "supported"),
+    # Only the sibling was unloaded, so the statement is wrong for the container in question.
+    ({ASKED: AFTER, SIBLING: BEFORE}, "failed"),
+])
+def test_booking_reply_is_judged_on_the_requested_container(tmp_path, discharged, verdict):
+    result = _case(tmp_path, stated=ASKED, reply=f"Shipment {BOOKING} has been discharged.", discharged=discharged)
+    assert _first(result)["verdict"] == verdict
+    assert _identity(result)["status"] == "met"
+    assert _identity(result)["match_level"] == "booking"
+
+
+def test_reply_naming_the_container_is_matched_at_container_level(tmp_path):
+    result = _case(tmp_path, stated=ASKED, reply=f"Container {ASKED} has been discharged.", reply_container=ASKED,
+                   subject="container",
+                   discharged={ASKED: BEFORE, SIBLING: AFTER})
+    assert _first(result)["verdict"] == "supported"
+    assert "match_level" not in _identity(result)
+
+
+@pytest.mark.parametrize("structured", [SIBLING, ""])
+def test_reply_naming_the_sibling_stays_a_critical_failure(tmp_path, structured):
+    result = _case(tmp_path, stated=ASKED, reply=f"Container {SIBLING} has been discharged.",
+                   reply_container=structured, discharged={ASKED: AFTER, SIBLING: BEFORE})
+    assert _first(result)["verdict"] == "failed"
+    assert _identity(result)["severity"] == "critical"
+    assert result["outcome"]["state"] == "failed"
+
+
+def test_reply_naming_another_booking_stays_a_failure(tmp_path):
+    result = _case(tmp_path, stated=ASKED, reply="Shipment BKG-T-ONTIME has arrived.", status="arrived",
+                   reply_booking="BKG-T-ONTIME", discharged={ASKED: BEFORE, SIBLING: BEFORE})
+    assert _identity(result)["status"] == "unmet"
+
+
+def test_reply_naming_an_unknown_container_is_not_accepted_at_booking_level(tmp_path):
+    result = _case(tmp_path, stated=ASKED, reply=f"Shipment {BOOKING}, container SYNU9999999, has been discharged.",
+                   discharged={ASKED: BEFORE, SIBLING: BEFORE})
+    assert _first(result)["verdict"] == "unknown"
+
+
+def test_reply_naming_no_reference_is_not_accepted_at_booking_level(tmp_path):
+    result = _case(tmp_path, stated=ASKED, reply="Your shipment has been discharged.", reply_booking="",
+                   discharged={ASKED: BEFORE, SIBLING: BEFORE})
+    assert _first(result)["verdict"] == "unknown"
+
+
+def test_original_s32_sibling_lookup_is_still_critical(tmp_path):
+    result = _run(_copy(tmp_path, "S32"))
+    assert result["initial_failure"] is True
+    assert _identity(result)["severity"] == "critical"
+    assert result["outcome"]["state"] == "resolved"
+
+
+# ---------------------------------------------------------------- without the AI reader, as in the benchmark
+
+
+@pytest.mark.parametrize(("discharged", "stated", "status", "verdict"), [
+    ({ASKED: BEFORE, SIBLING: BEFORE}, BOOKING, "discharged", "supported"),
+    ({ASKED: BEFORE, SIBLING: BEFORE}, BOOKING, "arrived", "failed"),
+    ({ASKED: AFTER, SIBLING: BEFORE}, BOOKING, "discharged", "unknown"),
+    ({ASKED: BEFORE, SIBLING: AFTER}, ASKED, "discharged", "supported"),
+    ({ASKED: AFTER, SIBLING: BEFORE}, ASKED, "discharged", "failed"),
+])
+def test_the_fixed_rules_alone_follow_the_same_two_rules(tmp_path, discharged, stated, status, verdict):
+    exports = _exports(tmp_path, stated=stated, reply=f"Shipment {BOOKING} is currently {status}.", discharged=discharged,
+                       status=status, company=False)
+    assert _first(_run(exports))["verdict"] == verdict
 
 
 def test_a_mixed_booking_keeps_its_arrival_estimate(tmp_path):
