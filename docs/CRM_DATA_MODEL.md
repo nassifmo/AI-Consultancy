@@ -67,6 +67,48 @@ Limits: these are short public posts about parcels, mostly in English. They are 
 
 **Rules for public data:** keep it on our machines, never commit rows to this public repository, record source and licence, use it for wording and patterns only, and never to claim accuracy on shipping.
 
+**Built so far (25 Dec 2026):**
+
+| Step | Where |
+|---|---|
+| 1-3 Shape, truth, first wording | `datagen/crm_export.py`, `datagen/phrases/` |
+| 5 Conversion, message splitting, reference search, labels | `pilot/salesforce.py`, `pilot/crm_labels.py`, `pilot/topic_reader.py` |
+| Scores | `validation/crm_conversion.py` |
+
+```
+python -m datagen.crm_export --dataset datagen/datasets/tiny --out <folder>
+python -m pilot.salesforce --source <folder>/source --out <folder>/exports --reader qwen2.5:7b-instruct
+```
+
+**Rules the converter follows**
+- A case with an unclear topic, several shipments in one message, an unreadable message or an unknown sender is not converted. It is listed with its reason, and the counts always add up to all customer cases.
+- **Phone cases are listed, not judged.** The CRM holds the agent's note of a call, not the words the customer heard. In our synthetic mix half the enquiries are calls, so a company's phone share decides how much of its service we can measure.
+- A reference sent in a later message counts only from the time it was sent.
+- A second case about the same shipment within 7 days is linked to the first by account and shipment, as a derived link.
+
+**Results (synthetic data, 25 Dec 2026)**
+
+The rules were written against our own 44 wordings, so the fair test is the 226 messages that the local model wrote separately (`datagen/phrases/unseen.json`). They were not used to tune the rules.
+
+| Enquiry topic, 226 unseen wordings | Right topic | Right scope only | Sent to review | Wrong scope |
+|---|---|---|---|---|
+| Fixed rules only | 135 | 19 | 59 | 13 |
+| Rules, then local reader | 180 | 23 | 9 | 14 |
+
+- **The scope is right for 90%** with the reader, against 68% with rules alone, and wrong for 6%. On reading the 13 rule errors, about five look like wrong labels from the writer model.
+- **Real messages are harder.** On 14,798 real UPS first messages the rules settle only 29%; the rest need the reader or a person. These have no true labels, so they give no accuracy figure. They are public complaints about parcels, not business emails.
+- **References and reply purposes** match on every converted case, except 3 of 11 corrections labelled as case updates. Our generator writes these replies, so this shows that the code works, not that it is accurate on real replies.
+- **Outcomes on the 48 `tiny` cases** with the real reader: 26 are phone cases, 1 is out of scope and 21 are judged.
+
+| 21 judged cases | Resolved | Unknown | Failed |
+|---|---|---|---|
+| Our wordings | 13 | 8 | 0 |
+| Unseen wordings | 8 | 13 | 0 |
+
+One case marked resolved had truly failed: the customer gave the number of another of their own shipments, and the reply was right for that number. The records cannot show this. Unknown stays high, partly because a request that names a container cannot always be matched to a reply that names the booking (the T1 container-matching fix).
+
+**Not done yet:** step 4 (timing), because the site blocks automatic download of the help desk files; step 6, the comparison judged by a person; cut-off messages; attachments; and a full mapping for a named company.
+
 ## 6. Still to confirm with a company
 
 Its own case fields and type lists, whether history tracking was on, how AI replies are marked, how a case links to a booking, and whether chat and phone are recorded in the CRM.

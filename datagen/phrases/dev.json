@@ -1,0 +1,81 @@
+{
+ "written_by": "team, used while writing the label rules",
+ "customer": {
+  "status": {
+   "en": [
+    "hi where is my container {ref}",
+    "Good morning, please advise the current status of booking {ref}.",
+    "Any idea when {ref} gets to port? We need to book the truck.",
+    "Kindly share the ETA for {ref}. Also is the free time 7 days or 10?",
+    "Has {ref} been discharged yet? tracking page shows nothing since monday",
+    "Dear team, we are arranging the warehouse slot for next week. Could you confirm when shipment {ref} arrives? Thank you in advance.",
+    "tracking for {ref} pls",
+    "Has the vessel with {ref} sailed?"
+   ],
+   "fr": [
+    "Bonjour, où se trouve le conteneur {ref} ?",
+    "Bonjour, merci de me donner le statut de la réservation {ref}.",
+    "Quand arrive {ref} au port ? Nous devons prévoir le camion.",
+    "Pouvez-vous confirmer l'ETA de {ref} svp"
+   ],
+   "ar": [
+    "مرحبا، أين الحاوية رقم {ref} الآن؟",
+    "متى تصل الشحنة {ref} إلى الميناء؟",
+    "الرجاء إفادتنا بحالة الحجز رقم {ref}",
+    "هل وصلت الباخرة؟ رقم الشحنة {ref}"
+   ]
+  },
+  "delay": {
+   "en": [
+    "{ref} was supposed to arrive last week and still nothing. What is going on??",
+    "Why has the ETA for booking {ref} changed again? Our customer is waiting.",
+    "Shipment {ref} is delayed. Please give us the reason and the new arrival date.",
+    "this is the 3rd time the date moves for {ref}!! when will it really arrive",
+    "We were informed that {ref} is running late. How many days of delay should we expect?",
+    "container {ref} overdue, production line stopped, need answer today"
+   ],
+   "fr": [
+    "Le conteneur {ref} est en retard. Quelle est la nouvelle date d'arrivée ?",
+    "Pourquoi la date d'arrivée de {ref} a encore changé ?",
+    "{ref} devait arriver la semaine dernière, toujours rien. Que se passe-t-il ?"
+   ],
+   "ar": [
+    "الشحنة {ref} متأخرة، ما سبب التأخير؟",
+    "لماذا تغير موعد وصول الحجز رقم {ref} مرة أخرى؟",
+    "كان يجب أن تصل الحاوية رقم {ref} الأسبوع الماضي ولم تصل بعد"
+   ]
+  },
+  "documents": {
+   "en": [
+    "Please send the draft bill of lading for {ref}.",
+    "The consignee name on the B/L for {ref} is wrong, how do we correct it?",
+    "We still have not received the invoice for {ref}",
+    "Need the certificate of origin and packing list copy for {ref} for customs"
+   ],
+   "fr": [
+    "Merci d'envoyer le connaissement pour {ref}.",
+    "Il y a une erreur sur la facture de {ref}, pouvez-vous la corriger ?"
+   ],
+   "ar": [
+    "الرجاء إرسال بوليصة الشحن الخاصة بالحجز رقم {ref}",
+    "يوجد خطأ في الفاتورة للشحنة {ref}"
+   ]
+  },
+  "other": {
+   "en": [
+    "I want to cancel booking {ref} and get a refund.",
+    "What would be the rate for another 40ft like {ref}?",
+    "The container {ref} came with a broken door, how do I file a claim?",
+    "Please add my colleague to the account that holds {ref}."
+   ],
+   "fr": [
+    "Je souhaite annuler la réservation {ref}.",
+    "Quel est le tarif pour un nouveau conteneur comme {ref} ?"
+   ],
+   "ar": [
+    "أريد إلغاء الحجز رقم {ref}",
+    "كم سعر شحن حاوية أخرى مثل {ref}؟"
+   ]
+  }
+ }
+}

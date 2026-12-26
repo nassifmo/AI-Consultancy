@@ -52,7 +52,7 @@ This shows which inputs matter. It says nothing about accuracy on real messages:
 
 ## 5. Gaps between our data and a real CRM
 
-1. **Labels a CRM will not have.** The evaluator needs `enquiry_type` and the reply `purpose`. We must derive both from the messages (rules first, then the local reader, unclear cases to review) instead of asking the company.
+1. **Labels a CRM will not have.** The evaluator needs `enquiry_type` and the reply `purpose`. We must derive both from the messages (rules first, then the local reader, unclear cases to review) instead of asking the company. *First version built 25 Dec 2026: see `CRM_DATA_MODEL.md`, section 5.*
 2. **Messages are too clean.** Add long email threads, quoted history, signatures, typos, missing or several references, attachments mentioned but absent, and real Arabic and French text.
 3. **No customer wording in `tiny`.** Its enquiries have a type and a reference but no customer message, although the format supports one.
 4. **Partial exports.** Add test sets for each data level and for tracking that keeps only the latest status.
