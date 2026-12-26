@@ -68,8 +68,9 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 Use Python 3.11 with `requirements-lock.txt` (Windows-tested); see `README.md` for setup and the Streamlit app.
 
 ```
+python -m datagen.scenario_library --write   # test data, git-ignored: run once before the tests
 python -m pytest -q                      # full suite; at least `python -m pytest -q datagen` before committing datagen changes
-python -m datagen.build_datasets --out-root datagen/datasets/release_1 demo
+python -m datagen.build_datasets --out-root datagen/datasets/release_1 demo   # also needed by the tests
 python -m evaluator --exports <dataset>/exports --analyze
 python -m streamlit run app.py --server.address 127.0.0.1
 ```

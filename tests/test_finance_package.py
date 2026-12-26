@@ -406,11 +406,12 @@ class DemoIntegrationTests(TestCase):
     def test_real_analysis_bundle_from_scenario(self):
         from evaluator.analysis import analyze_exports
         from evaluator.reporting import write_run_bundle
+        from tests.reviewed_fixture import reviewed_fixture
         from tests.test_analysis import POLICY, install_assignment
 
         with TemporaryDirectory() as directory:
             exports, _ = install_assignment(directory, "S24")
-            result = analyze_exports(exports, POLICY)
+            result = analyze_exports(reviewed_fixture(exports), POLICY)
             arms = sorted({row["assigned_arm"] for row in result["episodes"] if row.get("eligible")})
             record = comparison_record()
             record.update(comparator=arms[0], candidate=arms[-1] if len(arms) > 1 else CANDIDATE)
