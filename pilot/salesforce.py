@@ -22,9 +22,10 @@ from pathlib import Path
 import re
 
 from evaluator.claim_checks import mentions_status
-from evaluator.eta_claims import ETA_MENTION
+from fields import get_field
 from pilot.crm_labels import classify_enquiry, classify_reply
 
+SETUP = get_field("shipping")  # this converter reads shipping cases only
 REPEAT_WINDOW = timedelta(days=7)
 CRM_FILES = ("Account", "Case", "EmailMessage", "LiveChatTranscript", "CaseComment", "CaseHistory", "User")
 REQUIRED = {"Case": ("Id", "ParentId", "AccountId", "Origin", "CreatedDate"),
@@ -213,7 +214,7 @@ def convert(source, out, topic_reader=None):
             found = references.find(text)
             opened = [row for row in linked if datetime.fromisoformat(row["CreatedDate"]) <= at
                       and (not row["ClosedDate"] or at <= datetime.fromisoformat(row["ClosedDate"]))]
-            purpose = classify_reply(text, states_facts=mentions_status(text) or bool(ETA_MENTION.search(text)),
+            purpose = classify_reply(text, states_facts=mentions_status(text, SETUP) or bool(SETUP.eta_mention.search(text)),
                                      answered_before=answered, answered_by_ai=by_ai, by_human=sender not in bots,
                                      open_case=bool(opened))
             responses.append({

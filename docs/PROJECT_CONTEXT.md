@@ -64,6 +64,8 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 
 ## Decisions log
 - 2026-12-24: Minimum company data is CRM records plus shipment tracking history with recorded times; everything else is optional. Individual salaries are never requested. See `docs/COMPANY_DATA_PROFILE.md`.
+- 2026-12-26: Architecture first (plan in `docs/plans/2026-12-26_architecture_first.md`). One common core in `evaluator/` and one setup per field in `fields/`, kept in one branch as folders; each part is developed on a short branch and merged. Permanent branches per field were rejected because core fixes would have to be copied between them. Company limits come from a criteria document.
+- 2026-12-26: Container-matching fix paused on branch `fix/container-matching` until stage 4.
 - 2026-12-25: Test data can be exported in Salesforce form and converted back (`datagen/crm_export.py`, `pilot/salesforce.py`). Enquiry type and reply purpose are derived: fixed rules, then the local reader with a checked quote, then review. Phone cases are listed but not judged, because a call note is not a record of what the customer was told.
 - 2026-12-24: Branches unified. Code and documents live on the default branch `claude/epic-einstein-wq4205`; `fyp-78-project-documents` is a frozen snapshot kept because the final report cites it.
 - 2026-12-22: `AGENTS.md` added as the single shared context file for all coding agents; `CLAUDE.md` and `GEMINI.md` import it.

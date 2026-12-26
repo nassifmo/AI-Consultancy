@@ -13,6 +13,7 @@ from reviewed_fixture import reviewed_fixture
 from evaluator.analysis import analyze_exports, validate_config
 from evaluator.cohorts import answer_quality
 from evaluator.metrics import DEFINITION_FIELDS, deadline_state, linear_quantile, summarize_group
+from fields import get_field
 from evaluator.reporting import make_downloads, metric_evidence, metric_rows, operational_rows
 
 
@@ -389,13 +390,13 @@ class MetricDefinitionTests(unittest.TestCase):
         enquiry = {"customer_message": "When will the vessel arrive?", "enquiry_type": "status"}
         criteria = {"milestone_status": {"status": "met"}, "eta_request_answered": {"status": "unmet"},
                     "eta_accuracy": {"status": "unknown"}}
-        quality = answer_quality(criteria, enquiry)
+        quality = answer_quality(criteria, enquiry, get_field("shipping"))
         self.assertEqual(quality, {"factual": None, "relevant": False, "success": False})
         truthful_departure = answer_quality({"milestone_status": {"status": "met"},
                                              "eta_request_answered": {"status": "unmet"},
-                                             "eta_accuracy": {"status": "not_applicable"}}, enquiry)
+                                             "eta_accuracy": {"status": "not_applicable"}}, enquiry, get_field("shipping"))
         self.assertEqual(truthful_departure, {"factual": True, "relevant": False, "success": False})
-        no_assertion = answer_quality({"eta_request_answered": {"status": "met"}}, enquiry)
+        no_assertion = answer_quality({"eta_request_answered": {"status": "met"}}, enquiry, get_field("shipping"))
         self.assertEqual(no_assertion["factual"], "not_applicable")
         rows = [row("F", first_answer_factual="not_applicable"), row("T", first_answer_factual=True),
                 row("U", first_answer_factual=None)]
