@@ -442,9 +442,45 @@ def _downstream_view(inputs, analysis, arms, freeze, horizon, population=None, p
                 "items": [], "excluded_items": [], "buckets": [], "reasons": []}, zero
     root_arm = {row["root_enquiry_id"]: arm for arm in arms for row in (population or {}).get(arm, ())}
     counts = {arm: sum(1 for value in root_arm.values() if value == arm) for arm in arms}
+    items, excluded, buckets, reasons = reconcile_records(inputs, root_arm, freeze, horizon)
+    reasons = [*population_reasons, *reasons]
+
+    pending = {arm: sum(1 for i in items if i["arm"] == arm and i["settlement"] == "pending") for arm in arms}
+    for arm, n in pending.items():
+        if n:
+            reasons.append({"code": "pending_settlement", "detail": f"{arm}: {n} unsettled item(s) are unknown"})
+    blocked = any(r["code"] != "pending_settlement" for r in reasons)
+    settled = {arm: sum((Decimal(i["net"]) for i in items if i["arm"] == arm and i["settlement"] == "settled"), ZERO)
+               for arm in arms}
+    net = {arm: (settled[arm] / counts[arm] if counts[arm] and not pending[arm] and not blocked else None)
+           for arm in arms}
+    status = "reconciled" if all(v is not None for v in net.values()) else (
+        "partial" if any(v is not None for v in net.values()) or any(settled.values()) else "unknown")
+    delta, difference = _named_difference(arms, net if status == "reconciled" else {})
+    return {
+        "status": status, "scope": scope,
+        "net_per_enquiry": {arm: money(v) for arm, v in net.items()},
+        "settled_subtotal": {arm: money(v) for arm, v in settled.items()},
+        "delta_per_enquiry": money(delta),
+        "difference": difference,
+        "items": items, "excluded_items": excluded, "buckets": buckets, "reasons": reasons,
+        "eligibility": ("Items for the comparison record's enquiries incurred within the horizon and posted on "
+                        "or before the ledger freeze count, including late postings; pending items are unknown; "
+                        "later postings and credits enter a new revision; each source document line counts once; "
+                        "a credit or reversal counts only against its original's payer, currency and enquiries, "
+                        "up to the original's remaining amount."),
+    }, delta
+
+
+def reconcile_records(inputs, root_arm, freeze, horizon):
+    """The posted finance records that count for these enquiries: (items, excluded, buckets, reasons).
+
+    ``root_arm`` maps each enquiry to its group. A record outside it is excluded, never dropped silently.
+    """
+    spec = inputs.get("downstream") or {}
     payer, currency = inputs["payer"], inputs["currency"]
     first, last = horizon
-    items, excluded, reasons = [], [], list(population_reasons)
+    items, excluded, reasons = [], [], []
     by_identity = {}
     item_ids = {}
     unique = []
@@ -541,32 +577,7 @@ def _downstream_view(inputs, analysis, arms, freeze, horizon, population=None, p
         buckets.append({"bucket_id": name, "state": state, "items": len(bucket_items),
                         "linkage_ref": (bucket or {}).get("linkage_ref"),
                         "verified_empty_ref": (bucket or {}).get("verified_empty_ref")})
-
-    pending = {arm: sum(1 for i in items if i["arm"] == arm and i["settlement"] == "pending") for arm in arms}
-    for arm, n in pending.items():
-        if n:
-            reasons.append({"code": "pending_settlement", "detail": f"{arm}: {n} unsettled item(s) are unknown"})
-    blocked = any(r["code"] != "pending_settlement" for r in reasons)
-    settled = {arm: sum((Decimal(i["net"]) for i in items if i["arm"] == arm and i["settlement"] == "settled"), ZERO)
-               for arm in arms}
-    net = {arm: (settled[arm] / counts[arm] if counts[arm] and not pending[arm] and not blocked else None)
-           for arm in arms}
-    status = "reconciled" if all(v is not None for v in net.values()) else (
-        "partial" if any(v is not None for v in net.values()) or any(settled.values()) else "unknown")
-    delta, difference = _named_difference(arms, net if status == "reconciled" else {})
-    return {
-        "status": status, "scope": scope,
-        "net_per_enquiry": {arm: money(v) for arm, v in net.items()},
-        "settled_subtotal": {arm: money(v) for arm, v in settled.items()},
-        "delta_per_enquiry": money(delta),
-        "difference": difference,
-        "items": items, "excluded_items": excluded, "buckets": buckets, "reasons": reasons,
-        "eligibility": ("Items for the comparison record's enquiries incurred within the horizon and posted on "
-                        "or before the ledger freeze count, including late postings; pending items are unknown; "
-                        "later postings and credits enter a new revision; each source document line counts once; "
-                        "a credit or reversal counts only against its original's payer, currency and enquiries, "
-                        "up to the original's remaining amount."),
-    }, delta
+    return items, excluded, buckets, reasons
 
 
 def _capacity(population, arms):
