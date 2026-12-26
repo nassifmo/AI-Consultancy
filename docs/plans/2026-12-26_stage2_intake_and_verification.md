@@ -192,3 +192,21 @@ The results that use these readings are step 5.
 | Contradictions we wrote ourselves | 5 of 6 found; 2 false alarms in 5 consistent pairs |
 
 **What this means:** the results are complete and honest, but too wide to be useful until fewer messages go to review. That is the first thing to improve on the 60 labelled conversations in step 8. A person's decisions on the review list are not read back yet, and the app shows no conversation results yet; the report is the only view.
+
+## 13. Step 6 result (26 Dec 2026)
+
+**Where one side won silently before:** the AI's reading of the arrival answer was ignored whenever the fixed rules had one. A status that only the rules saw gave "evidence is incomplete", without saying why.
+
+| Case | Now |
+|---|---|
+| The rules read a time; the AI reads "not given", "not available" or another passage | the arrival check is unknown; a person decides |
+| The rules read "status only" or "not available"; the AI reads an estimate | the same |
+| One side reads a status that the other does not | the status check cannot pass; both readings are listed |
+| The AI is unsure, or the rules find nothing | no disagreement; as before |
+| Another fact is wrong and both sides read it the same way | the reply still fails |
+
+Each disagreement is listed with both readings and the AI's quote in `reading_disagreements.csv`, in the result file and in the app.
+
+**Tests:** the AI was made to say the opposite of the rules about the arrival time in 27 scenario replies and 112 demo replies. **All reached a person, and none was called correct.**
+
+**Changed shipping verdicts with the real local model: none.** We replayed 102 saved readings of Qwen2.5-7B over 134 replies, before and after the change. Two replies got a new disagreement label (`RSP-0000013` and `RSP-0000046` in the tiny set); both were already unknown. Our status words do not cover "gated_in" and "gated_out" written with an underscore. We leave this for stage 4, with the other shipping rules.

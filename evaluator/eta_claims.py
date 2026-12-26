@@ -94,6 +94,38 @@ def _parse_time(timestamp, *, explicit, sent, message, port_name, port_timezone)
     return (value, 60) if value is not None else None
 
 
+def _in_the_same_passage(quote, observed, message, sent, port_name, port_timezone):
+    """Whether the quote touches the words that state this time."""
+    spans = []
+    for pattern in (ISO_TIME, WRITTEN_TIME):
+        for match in pattern.finditer(message):
+            try:
+                parsed = _parse_time(match, explicit=pattern is ISO_TIME, sent=sent, message=message,
+                                     port_name=port_name, port_timezone=port_timezone)
+            except (ValueError, OverflowError, ZoneInfoNotFoundError):
+                continue
+            if parsed is not None and parsed[0] == observed:
+                spans.append(match.span())
+    quoted = [match.span() for match in re.finditer(re.escape(quote), message)] if quote else []
+    return any(start < stop and begin < end for start, end in spans for begin, stop in quoted)
+
+
+def eta_disagreement(rules, observed, reading, message, sent, port_name, port_timezone):
+    """How the AI reads the arrival answer differently from the fixed rules, or None.
+
+    Only two opposite readings count. A side that found nothing or is unsure does not disagree.
+    """
+    if reading is None or reading.state != "classified" or "unknown" in {rules, reading.response}:
+        return None
+    ai = reading.response
+    if rules == ai:
+        if ai != "provided" or _in_the_same_passage(reading.reply_quote, observed, message, sent, port_name, port_timezone):
+            return None
+        ai = "another_passage"
+    return {"fact": "arrival_estimate", "rules": rules, "rules_value": observed.isoformat() if observed else None,
+            "ai": ai, "ai_quote": reading.reply_quote}
+
+
 def sent_eta(message, sent, port_name, port_timezone, setup):
     """Return the unique, explicit timestamp and how it was obtained."""
     message = message or ""

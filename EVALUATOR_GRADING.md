@@ -28,6 +28,8 @@ The model also extracts quoted shipment status and completed action claims. The 
 
 The reader is opt-in and uses the local Ollama service. Duplicate question and reply pairs reuse their interpretation within a run. Identical replies also reuse their shipment and action extraction. Both tasks share the model-call budget, which defaults to 25 calls and can be set up to 500. Unclear or unavailable model results leave unsupported findings unknown. Use a reviewed set of replies to measure missed, misread and unsupported claims before relying on the results for a pilot. Saved analysis runs record the model and the findings used. A new local inference may produce different findings. [Ollama structured output documentation](https://docs.ollama.com/capabilities/structured-outputs)
 
+**When the fixed rules and the AI disagree on a fact, a person decides.** If the rules read an arrival time and the AI reads none, or reads it in another passage, the arrival check becomes unknown instead of following the rules. If one side reads a status that the other does not, the status check cannot pass. The reply is marked for review and both readings are listed in `reading_disagreements.csv`, in the result file and in the app. An AI that is unsure, or rules that find nothing, is no disagreement. A fact that both sides read the same way still counts, so another verified error in the reply still fails it.
+
 ## Read sent replies with a hosted model (synthetic benchmarks only)
 
 The same reader interface can call OpenAI or Anthropic instead of Ollama. Every provider passes

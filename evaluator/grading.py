@@ -62,6 +62,7 @@ def _distance(specification: dict, record: dict) -> dict:
     if observed is None or reference is None:
         reason = {
             "sent_eta_needs_review": "The ETA in the sent message needs review before a timestamp can be assigned.",
+            "readers_disagree": "The fixed rules and the AI read the arrival estimate differently.",
             "no_eta_in_sent_message": "The sent message does not supply an identifiable ETA.",
         }.get(record.get("eta_claim_basis"), "The quoted and reference times both need known UTC offsets.")
         if observed is not None:

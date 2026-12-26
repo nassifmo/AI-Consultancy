@@ -465,6 +465,17 @@ def comparison_rows(result):
     return rows
 
 
+DISAGREEMENT_FIELDS = ("enquiry_id", "response_id", "sent_at", "fact", "rules", "rules_value", "ai", "ai_quote", "verdict")
+
+
+def disagreement_rows(enquiries):
+    """Each fact that the fixed rules and the AI read differently in one reply, for a person."""
+    return [{"enquiry_id": enquiry.get("enquiry_id"), "response_id": reply["response_id"], "sent_at": reply["sent_at"],
+             **item, "verdict": reply["verdict"]}
+            for enquiry in enquiries for reply in (enquiry.get("verification") or {}).get("replies", ())
+            for item in reply.get("disagreements", ())]
+
+
 def make_downloads(result):
     """Render the same analysis for machine use, a spreadsheet, and review."""
     ledger = result.get("cost_ledger", {})
@@ -481,6 +492,8 @@ def make_downloads(result):
         downloads["comparisons.csv"] = _csv(comparison_rows(result), COMPARISON_FIELDS)
     if "input_quality" in result:
         downloads["input_quality.csv"] = input_quality_csv(result)
+    if disputed := disagreement_rows(result.get("enquiries", ())):
+        downloads["reading_disagreements.csv"] = _csv(disputed, DISAGREEMENT_FIELDS)
     if result.get("operational_metrics"):
         downloads["operational_metrics.csv"] = _csv(operational_rows(result), ("scope", *METRIC_FIELDS))
     qa = result.get("company_qa") or {}

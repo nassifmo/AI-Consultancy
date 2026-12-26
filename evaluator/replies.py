@@ -8,9 +8,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fields import setup_for
 
-from .claim_checks import action_terms, historical_benchmark, mentions_action, mentions_status, review_claims, status_terms
+from .claim_checks import (action_terms, historical_benchmark, mentions_action, mentions_status, review_claims,
+                           status_disagreements, status_terms)
 from .claim_reader import MAX_MESSAGE_CHARS, EtaReading, read_span_end
-from .eta_claims import conflicting_eta_passage, quoted_eta, requested_eta_response, sent_eta
+from .eta_claims import conflicting_eta_passage, eta_disagreement, quoted_eta, requested_eta_response, sent_eta
 from .exports import reference
 from .sources import parse_container_refs
 
@@ -33,6 +34,7 @@ class ReplyReview:
     requested_eta: dict | None = None
     eta_interpretation: dict | None = None
     reply_claims: dict | None = None
+    disagreements: list[dict] = field(default_factory=list)  # facts the fixed rules and the AI read differently
     refs: list[str] = field(default_factory=list)
     reason: str | None = None
 
@@ -250,13 +252,18 @@ def _matches_display(observed, reference_time, precision):
     return observed == reference_time
 
 
-def _claim_check(findings, message, kind, terms):
+def _unaccounted(findings, message, kind, terms):
+    """What the fixed rules see in the reply and the AI did not report."""
     selected = [finding for finding in findings if finding["kind"] == kind]
-    verdicts = {finding["verdict"] for finding in selected}
     unquoted = message
     for finding in selected:
         unquoted = unquoted.replace(finding["quote"], " ")
-    unaccounted = terms(unquoted) or terms(message).difference(finding["value"] for finding in selected)
+    return terms(unquoted) or terms(message).difference(finding["value"] for finding in selected)
+
+
+def _claim_check(findings, message, kind, terms):
+    verdicts = {finding["verdict"] for finding in findings if finding["kind"] == kind}
+    unaccounted = _unaccounted(findings, message, kind, terms)
     return False if "contradicted" in verdicts else True if verdicts == {"supported"} and not unaccounted else None
 
 
@@ -323,6 +330,10 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         if eta_span is not None:
             result.eta_interpretation["read_span"] = eta_span
     result.requested_eta = _apply_eta_interpretation(reading, known_response, explicit_eta_request(enquiry, setup))
+    if disputed := eta_disagreement(known_response, observed, reading, message, sent, port_name, port_timezone):
+        result.disagreements.append(disputed)
+        result.requested_eta["state"] = "unknown"  # the AI saw an arrival request, so this record exists
+        observed, precision, eta_basis = None, None, "readers_disagree"
     eta_text = result.requested_eta is not None
     legacy = claim_reader is None and historical_benchmark(data)
     eta_response = (result.requested_eta or {}).get("state")
@@ -376,10 +387,17 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
             if needed:
                 passed = _claim_check(findings, message, kind, terms)
                 refs = result.refs.copy()
-                if kind == "status" and unit_result is not None:
-                    passed, unit_refs = unit_result
-                    refs.extend(ref for ref in unit_refs if ref not in refs)
-                    result.refs.extend(ref for ref in unit_refs if ref not in result.refs)
+                if kind == "status":
+                    missed = _unaccounted(findings, message, kind, terms) if unit_result is None else ()
+                    if unit_result is not None:
+                        passed, unit_refs = unit_result
+                        refs.extend(ref for ref in unit_refs if ref not in refs)
+                        result.refs.extend(ref for ref in unit_refs if ref not in result.refs)
+                    if result.reply_claims:
+                        differ = status_disagreements(result.reply_claims, missed, message, setup)
+                        result.disagreements += differ
+                        if differ and passed:
+                            passed = None  # one side may not win alone
                 result.evidence[criterion] = {"passed": passed, "refs": refs}
                 checks.append(passed)
                 record_checks.append(passed)
@@ -435,6 +453,8 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         result.reason = "The sent reply contradicted a verified status, action or decision."
     elif checks and all(check is True for check in checks):
         result.verdict = "supported"
+    elif result.disagreements:
+        result.reason = "The fixed rules and the AI read this reply differently. A person needs to decide."
     else:
         result.reason = "Evidence is incomplete for the requested reply or its operational context."
     if eta_response == "omitted" or False in record_checks:

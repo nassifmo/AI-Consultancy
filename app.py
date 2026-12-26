@@ -15,7 +15,7 @@ import streamlit as st
 from evaluator.analysis import DEFAULT_CONFIG, analyze_exports
 from evaluator.claim_reader import OllamaClaimReader
 from evaluator.exports import EXPORT_FILENAMES
-from evaluator.reporting import format_measure, label, make_downloads, metric_basis, metric_evidence, metric_id_rows, metric_rows, operational_rows, write_run_bundle
+from evaluator.reporting import disagreement_rows, format_measure, label, make_downloads, metric_basis, metric_evidence, metric_id_rows, metric_rows, operational_rows, write_run_bundle
 from evaluator.recommendation import assess_recommendation, case_review_actions
 from evaluator.upgrade_value import assess_error_loss_scenario, assess_upgrade
 from evaluator.verification import _settings
@@ -753,6 +753,11 @@ def _enquiry_evidence(result):
             "Corrected later": "Yes" if item.get("corrected_later") else "",
             "Review": label(item.get("review_state") or ""), "Evidence": ", ".join(item.get("refs", [])),
         } for item in replies], hide_index=True)
+        if disputed := disagreement_rows([assessment]):
+            st.warning("The fixed rules and the AI read these facts differently. A person needs to decide.")
+            st.dataframe([{"Response": item["response_id"], "Fact": label(item["fact"]),
+                           "Rules read": label(item["rules"]), "Rule evidence": item["rules_value"],
+                           "AI read": label(item["ai"]), "AI quote": item["ai_quote"]} for item in disputed], hide_index=True)
         if assessment.get("any_reply_critical_ai_failure") is True:
             st.warning("At least one AI reply had a critical failure, including intermediate updates.")
     deadlines = verification.get("deadlines") or {}

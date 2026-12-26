@@ -474,7 +474,8 @@ class Verifier:
                 examined += 1
                 if "unavailable" in states:
                     partially_examined.append(reply["response_id"])
-                review_state = "needs_review" if {"needs_review", "unavailable"}.intersection(states) else "read"
+                review_state = ("needs_review" if review.disagreements or {"needs_review", "unavailable"}.intersection(states)
+                                else "read")
             if reader is not None and claim_read != "extracted" and reply["actor_type"] == "ai_agent":
                 not_examined_ai.append(reply["response_id"])
             graded = grade_enquiry(self.policy, {
@@ -514,6 +515,7 @@ class Verifier:
                 "claim_read_state": claim_read,
                 "eta_read_state": interpretation["state"] if interpretation is not None else None,
                 **({"review_reasons": claims["review_reasons"]} if claims and claims.get("review_reasons") else {}),
+                **({"disagreements": review.disagreements} if review.disagreements else {}),
                 "corrected_later": bool(resolved and reply is not final
                                         and (review.verdict == "failed" or graded["initial_failure"] is True)),
                 "refs": review.refs,
@@ -558,6 +560,8 @@ class Verifier:
         }
         if review.reply_claims is not None:
             summary["reply_claims"] = review.reply_claims
+        if review.disagreements:
+            summary["disagreements"] = review.disagreements
         if review.requested_eta is not None:
             summary["requested_eta"] = review.requested_eta
         if review.eta_interpretation is not None:
