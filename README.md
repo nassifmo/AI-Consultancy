@@ -92,6 +92,14 @@ The same analysis runs from the command line. Use `--analysis-config` with an op
 
 The analysis writes JSON to standard output. An optional output directory saves an immutable run bundle with results, source hashes, versions, policy, configuration and download files. It publishes the bundle only after its files are complete. Set `--output-dir` to a directory beside the source export, such as `runs`.
 
+To see what whole conversations show (`messages.csv`), with a local model:
+
+```powershell
+.venv/Scripts/python.exe -m evaluator --exports <approved exports> --conversations --ollama-model qwen2.5:7b-instruct --output-dir runs
+```
+
+It reports what customers ask, how each request was handled, waiting times and promises, each with its unknown part. It does not say whether a reply was true. A stopped run continues from its saved answers. The output holds customer words, so keep it on the team's machines.
+
 If generated exports are absent, follow the [dataset generation instructions](datagen/RELEASE_1_DATASETS.md). Give the application a ZIP containing the recognized files directly under `exports/`. Bring benchmark answers into the separate test process.
 
 Run the generator and evaluator tests after the setup above:

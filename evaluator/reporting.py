@@ -275,6 +275,37 @@ def _data_statement_html(statement):
             + (f"<p>Open questions for the company:</p><ul>{questions}</ul>" if questions else ""))
 
 
+def html_page(title, body):
+    """The layout every report shares."""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(title)}</title>
+<style>
+body {{ max-width: 72rem; margin: 2rem auto; padding: 0 1.2rem; color: #151515;
+  background: #fff; font: 15px/1.5 system-ui, sans-serif; }}
+h1 {{ font-size: clamp(1.6rem, 4vw, 2.5rem); margin-bottom: .25rem; }}
+h2 {{ font-size: 1.25rem; margin-top: 1.7rem; }}
+table {{ border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }}
+th, td {{ border-bottom: 1px solid #d4d4d4; text-align: left; padding: .45rem .55rem; vertical-align: top; }}
+th {{ color: #fff; background: #222; }}
+.table {{ overflow: auto; }}
+@media print {{ body {{ margin: 0; padding: 0; font-size: 11pt; }}
+  th {{ color: #151515; background: #fff; }} tr {{ break-inside: avoid; }} }}
+</style>
+</head>
+<body>
+<main>
+<h1>{escape(title)}</h1>
+{body}
+</main>
+</body>
+</html>
+"""
+
+
 def _summary_html(result):
     readiness = result.get("data_readiness", {})
     config = result.get("analysis_config", {})
@@ -385,29 +416,7 @@ def _summary_html(result):
         f"<li>{escape(str(item.get('message', item)) if isinstance(item, dict) else str(item))}</li>"
         for item in result.get("limitations", [])
     )
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shipment AI value evaluation</title>
-<style>
-body {{ max-width: 72rem; margin: 2rem auto; padding: 0 1.2rem; color: #151515;
-  background: #fff; font: 15px/1.5 system-ui, sans-serif; }}
-h1 {{ font-size: clamp(1.6rem, 4vw, 2.5rem); margin-bottom: .25rem; }}
-h2 {{ font-size: 1.25rem; margin-top: 1.7rem; }}
-table {{ border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }}
-th, td {{ border-bottom: 1px solid #d4d4d4; text-align: left; padding: .45rem .55rem; vertical-align: top; }}
-th {{ color: #fff; background: #222; }}
-.table {{ overflow: auto; }}
-@media print {{ body {{ margin: 0; padding: 0; font-size: 11pt; }}
-  th {{ color: #151515; background: #fff; }} tr {{ break-inside: avoid; }} }}
-</style>
-</head>
-<body>
-<main>
-<h1>Shipment AI value evaluation</h1>
-<p><strong>{origin_label}</strong></p>
+    return html_page("Shipment AI value evaluation", f"""<p><strong>{origin_label}</strong></p>
 <p>Study period {escape(period_label)}. Follow-up {escape(str(config.get('comparison_followup_days', 'unavailable')))} days.
 Eligible initial requests {escape(str(readiness.get('eligible_roots', 'unavailable')))}.</p>
 <p>Analysis {escape(str(provenance.get('run_id') or 'unavailable'))}.
@@ -426,11 +435,7 @@ Grading policy {escape(str(provenance.get('policy_version') or 'unavailable'))}.
 <p>Differences are treatment minus comparator. Bounds show how missing outcomes can change the difference.</p>
 <div class="table">{_html_table(comparison_headings, comparison_rows)}</div>
 <p>Realized cash savings {escape(cash_text)}.</p>
-{f'<h2>Limits of the evidence</h2><ul>{limitations}</ul>' if limitations else ''}
-</main>
-</body>
-</html>
-"""
+{f'<h2>Limits of the evidence</h2><ul>{limitations}</ul>' if limitations else ''}""")
 
 
 COMPARISON_FIELDS = (
@@ -499,12 +504,18 @@ def _dependencies():
 
 
 def write_run_bundle(output_dir, result, policy):
+    """The analysis, its policy and its settings as one bundle."""
+    return publish_bundle(output_dir, {
+        **make_downloads(result), "policy.json": _json(policy),
+        "analysis_config.json": _json(result.get("analysis_config", {})),
+    }, result)
+
+
+def publish_bundle(output_dir, artifacts, result):
     """Publish a complete, content-addressed bundle with an atomic directory rename."""
     parent = Path(output_dir)
     parent.mkdir(parents=True, exist_ok=True)
-    artifacts = make_downloads(result)
-    artifacts["policy.json"] = _json(policy)
-    artifacts["analysis_config.json"] = _json(result.get("analysis_config", {}))
+    artifacts = dict(artifacts)
     manifest = {
         "schema_version": result.get("schema_version"),
         "provenance": result.get("run_provenance", {}),

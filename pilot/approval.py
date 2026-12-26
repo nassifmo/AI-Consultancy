@@ -11,7 +11,7 @@ from evaluator.exports import EXPORT_FILENAMES, _read_json
 
 APPROVAL_FILENAME = "intake_approval.json"
 REVIEW_INPUTS = (EXPORT_FILENAMES | {"service_rules.yaml"}) - {APPROVAL_FILENAME}
-REQUIRED_INPUTS = {"export_metadata.json", "enquiries.csv"}
+MAIN_INPUTS = {"enquiries.csv", "messages.csv"}  # at least one of them
 MAX_INPUT_BYTES = 100 * 1024**2
 MAX_SNAPSHOT_BYTES = 300 * 1024**2
 MAX_APPROVAL_BYTES = 2 * 1024**2
@@ -73,8 +73,8 @@ def _snapshot(root, *, retain=False):
         fingerprints[name] = {"sha256": sha256(payload).hexdigest(), "bytes": len(payload)}
         if retain:
             contents[name] = payload
-    if not REQUIRED_INPUTS <= fingerprints.keys():
-        raise ValueError("Approving an intake requires export_metadata.json and enquiries.csv.")
+    if "export_metadata.json" not in fingerprints or not MAIN_INPUTS & fingerprints.keys():
+        raise ValueError("Approving an intake requires export_metadata.json and enquiries.csv or messages.csv.")
     return fingerprints, contents
 
 
