@@ -183,10 +183,11 @@ class BoundedClaimReader:
     """
 
     provider = "unspecified"
+    max_reads_allowed = 500
 
     def __init__(self, model: str, *, max_reads: int = 25, setup=None):
-        if type(max_reads) is not int or not 1 <= max_reads <= 500:
-            raise ValueError("max_reads must be an integer between 1 and 500.")
+        if type(max_reads) is not int or not 1 <= max_reads <= self.max_reads_allowed:
+            raise ValueError(f"max_reads must be an integer between 1 and {self.max_reads_allowed}.")
         self.model = model
         self.setup = setup if setup is not None else get_field()
         self._claims_schema = claims_schema(self.setup)

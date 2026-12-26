@@ -1,6 +1,6 @@
 # Plan: stage 2, C1 Intake and C2 Verification
 
-Status: **approved 26 Dec 2026. Steps 1 to 3 are built**, see sections 8 to 10. It builds on stage 1 (`core/field-setup`).
+Status: **approved 26 Dec 2026. Steps 1 to 4 are built**, see sections 8 to 11. It builds on stage 1 (`core/field-setup`).
 
 **Goal:** the evaluator reads whole conversations, says clearly what it can and cannot check with the data it was given, and gives useful results even from messages alone.
 
@@ -129,3 +129,33 @@ We wrote the wording rules while looking at these messages, so the 18 are not an
 - **Old results are unchanged:** 119 reference results are the same, apart from the new statement in the analysis output.
 
 **Limits:** the level describes the data, not the quality of the results. Service rules are part of Level 1 but are not checked here, because they come from the criteria document. An export with messages alone is described but not evaluated until step 5. The questions are answered in the export settings; there is no answer form in the app yet.
+
+## 11. Step 4 result (26 Dec 2026)
+
+**`evaluator/conversation_reader.py`** asks the local model four small questions, one call and one exact quote each:
+
+| Question | Answers | Checked by |
+|---|---|---|
+| Does this customer message ask for something? | question, request, problem, none | wording rules in English, French and Arabic |
+| What about? | the topics of the field setup | topic words of the field setup |
+| What did the reply do? | answer, private channel, sent elsewhere, asks for details, none | wording rules; an "answer" may not quote an apology or a question |
+| Does the reply promise something? | yes, no | wording rules |
+
+- **Agreement is accepted.** Disagreement, or a quote that is not in the message, goes to a person. If the model does not answer, the message is "unread".
+- **A request is followed until it is answered.** When support asks for details and the customer sends them, the next reply is read too.
+- **Finished answers are saved**, so a stopped run continues. The limit for this local reader is now 100,000 calls; the older readers keep 500.
+- **The 200 conversations for labelling are drawn** (`validation/label_sample.py`) and were left out of all trials. Nine of the 12 earlier trial conversations were found and excluded; three were not found in the converted set.
+
+**Trial on 56 conversations** (44 real, 12 synthetic shipping), read by us, not measured:
+
+| Finding | Detail |
+|---|---|
+| Speed | about 4 s per short conversation and 7 s per longer one |
+| Quotes | every accepted request, topic, action and promise has an exact quote |
+| Faults found and fixed | "6:28 PM" read as "private message"; "merci d'envoyer" missed; no choice for "talk to your travel agent" |
+| Requests that only the AI saw | nearly all were right, mostly complaints without a question. They still go to review |
+| Still weak | sarcasm ("thank you so much for not helping" was read as no request) |
+
+**Two points for step 8.** In the longer conversations about a third of the customer messages went to review, above the 25% target. And "gives an answer" rests on the AI and its quote alone, because no wording rule can confirm it. We tune both on the 60 labelled conversations, not by eye.
+
+No result uses these readings yet; that is step 5.

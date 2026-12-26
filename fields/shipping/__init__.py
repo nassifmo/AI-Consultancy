@@ -4,9 +4,11 @@ from fields.base import Event, FieldSetup
 
 from . import prompts, words
 from .checks import scoped_discharge_check
+from .topics import TOPICS
 
 SETUP = FieldSetup(
     name="shipping",
+    business="a shipping company",
     item="shipment",
     unit="container",
     events=(
@@ -52,6 +54,7 @@ SETUP = FieldSetup(
     new_estimate=words.NEW_ESTIMATE,
     milestones=words._MILESTONES,
     not_a_milestone=words._CONFIRMATION_NOT_DELIVERED,
+    topics=TOPICS,
     claims_prompt=prompts._PROMPT,
     eta_prompt=prompts._ETA_PROMPT,
     prompt_version=prompts.PROMPT_VERSION,
