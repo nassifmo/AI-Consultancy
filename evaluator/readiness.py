@@ -5,7 +5,7 @@ from math import isfinite
 
 from .cohorts import ARMS, METHODS
 from .economics import overlapping_work_ids
-from .exports import ANALYSIS_TABLES, MEASURED_WORK_METHODS, TABLES
+from .exports import ANALYSIS_TABLES, CONVERSATION_TABLES, MEASURED_WORK_METHODS, TABLES
 from .verification import Verifier
 
 
@@ -13,6 +13,7 @@ TIME_FIELDS = {
     "enquiries": ("received_at", "assignment_at"),
     "tracking_events": ("event_created_datetime", "event_available_datetime", "event_datetime"),
     "responses": ("sent_at",),
+    "messages": ("sent_at",),
     "agent_runs": ("started_at", "ended_at"),
     "cases": ("opened_at", "closed_at"),
     "case_history": ("changed_at",),
@@ -35,6 +36,7 @@ JOIN_FIELDS = (
 EXTRA_FIELDS = {
     "enquiries": ("stated_reference", "customer_message", *ASSIGNMENT_FIELDS),
     "shipments": ("container_refs", "destination", "planned_arrival"),
+    "messages": ("sender_kind", "sender_id", "message_text"),
     "responses": ("shipment_reference", "message_text", "claimed_status", "claimed_eta"),
     "tracking_events": ("container_ref", "location"),
     "agent_runs": ("agent_version", "tokens_in", "tokens_out", "voice_seconds"),
@@ -66,7 +68,8 @@ def _notice(code, source, count, detail, action):
 
 def _table_profiles(data, issues):
     profiles = []
-    for table, (filename, required) in (TABLES | ANALYSIS_TABLES).items():
+    supplied = {table: item for table, item in CONVERSATION_TABLES.items() if table in data.tables}
+    for table, (filename, required) in (TABLES | ANALYSIS_TABLES | supplied).items():
         rows = data.tables.get(table, ())
         fields = []
         for name in dict.fromkeys((*required, *EXTRA_FIELDS.get(table, ()), *TIME_FIELDS.get(table, ()))):

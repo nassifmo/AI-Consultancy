@@ -73,6 +73,7 @@ Limits: these are short public posts about parcels, mostly in English. They are 
 |---|---|
 | 1-3 Shape, truth, first wording | `datagen/crm_export.py`, `datagen/phrases/` |
 | 5 Conversion, message splitting, reference search, labels | `pilot/salesforce.py`, `pilot/crm_labels.py`, `pilot/topic_reader.py` |
+| Whole conversations (`messages.csv`, 26 Dec 2026) | `evaluator/conversations.py`, `pilot/salesforce.py`, `validation/public_conversations.py` |
 | Scores | `validation/crm_conversion.py` |
 
 ```

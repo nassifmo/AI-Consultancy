@@ -3,13 +3,13 @@
 from collections import defaultdict
 from math import isfinite
 
-from .exports import ANALYSIS_KEYS, ANALYSIS_TABLES, MEASURED_WORK_METHODS, TABLES
+from .exports import ALL_TABLES, ANALYSIS_KEYS, CONVERSATION_TABLES, MEASURED_WORK_METHODS
 from .sources import parse_container_refs
 from .readiness import JOIN_FIELDS, TIME_FIELDS, _present
 from .tracking import creation_time_is_visibility
 
 
-DEFINITIONS = TABLES | ANALYSIS_TABLES
+DEFINITIONS = ALL_TABLES
 CRITICAL_SOURCES = {"shipments", "tracking_events", "responses", "agent_runs", "cases", "case_history"}
 DISPUTES = {"conflicting_record_id", "malformed_row", "missing_record_id", "malformed_steps",
             "tracking_visibility_unverified", "visibility_before_creation"}
@@ -130,7 +130,8 @@ def assess_input_quality(data, verified, overlap_ids, episodes=()):
                         "agent_work": "Human effort and cost", "ai_invoice": "Cost",
                         "staffing": "Cost context", "rollout_log": "Comparison design",
                         "cost_parameters": "Cost", "export_metadata": "Time and scope",
-                        "customers": "Account and enquiry links"}
+                        "customers": "Account and enquiry links",
+                        "messages": "Conversation reading"}
     clocks = {"responses": "sent_at", "cases": "opened_at", "agent_runs": "started_at"}
 
     def linked(table, row):
@@ -144,6 +145,8 @@ def assess_input_quality(data, verified, overlap_ids, episodes=()):
         return links
 
     for table in (*DEFINITIONS, "cost_parameters", "export_metadata"):
+        if table in CONVERSATION_TABLES and table not in data.tables:
+            continue
         filename = DEFINITIONS[table][0] if table in DEFINITIONS else table + ".json"
         metadata = data.files.get(filename, {})
         row_count = metadata.get("row_count") if table in DEFINITIONS else None

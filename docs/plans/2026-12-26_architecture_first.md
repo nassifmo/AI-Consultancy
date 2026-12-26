@@ -49,7 +49,7 @@ Status: **approved 26 Dec 2026. Stage 1 is built**, see section 7. Stages 2 to 5
 - List the weaknesses by size and fix the largest first. The paused container fix and the uncounted repeat contacts belong here (`2026-12-26_container_matching.md`).
 
 ### Stage 5. Decide about data
-For each remaining weakness, ask: is it the design, the model or the data? If it is the data, the first candidate is airline messages checked against official US flight records. They need message dates, which are not confirmed, and hold final times only, not earlier estimates.
+For each remaining weakness, ask: is it the design, the model or the data? If it is the data, the first candidate is airline messages checked against official US flight records. The original public set has message times (checked 26 Dec 2026). The flight records hold final times only, not earlier estimates.
 
 ## 4. Effect on the Spring plan
 
