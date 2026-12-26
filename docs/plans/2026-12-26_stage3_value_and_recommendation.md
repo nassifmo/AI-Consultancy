@@ -1,6 +1,6 @@
 # Plan: stage 3, C5 Financial and C6 Recommender
 
-Status: **proposed 26 Dec 2026, waits for approval.** It builds on stages 1 and 2. All numbers are synthetic.
+Status: **approved 26 Dec 2026**, including the container fix as step 1. It builds on stages 1 and 2. All numbers are synthetic.
 
 **Goal:** one command turns an export and the company's criteria document into a value for today's workflow, a value for each tested alternative, the causes of the failures and a ranked proposal. Every number and reason leads back to its records, and the company decides.
 
@@ -114,7 +114,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 - Any automatic change to a deployment.
 - The hidden T3 test set.
 
-## 7. Decisions needed
+## 7. Decisions (approved 26 Dec 2026; point 3 is open)
 
 1. Approve the steps and their order.
 2. **Container fix first?** *We recommend yes* (finding 1).
