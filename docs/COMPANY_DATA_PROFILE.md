@@ -1,0 +1,79 @@
+# Company data profile: what we can realistically ask for
+
+Status: proposal, 24 Dec 2026. Agreed so far: CRM records plus shipment tracking history are the minimum; everything else is optional.
+The "likely to share" ratings are **our judgment from the company's side, not evidence**. Confirm them with CMA CGM and at least one other company before relying on them.
+
+## 1. The rule
+
+Ask only for data that (a) the company already records, (b) its owner can export without new work, and (c) we need for a stated result.
+A missing optional file removes a result; it never blocks the others and is never filled with a guess.
+
+## 2. How a company will look at each request
+
+| Data | Already recorded? | Likely to share? | What will worry them | What we ask for instead |
+|---|---|---|---|---|
+| Customer messages and sent replies | Yes, in the CRM or helpdesk | Medium | Names, contacts and shipment details inside free text; customer contracts | 30-50 consecutive enquiries first, de-identified by the company, kept on our machines, read only by a local model, deleted on an agreed date |
+| Case opened, closed, escalated, reassigned | Usually; field history may be off or expired | High | Little | Case list plus whatever history is switched on |
+| Booking and container references | Yes | Medium to high | Shows who ships what | Consistent codes in place of real references, applied to messages and tracking alike |
+| Tracking events with **event time and recorded time** | Event time yes; past revisions uncertain | High if kept | Export effort | Full event history for the sampled containers only |
+| Which replies the AI sent, and its version | Usually, in the AI platform | Medium | Exposes vendor performance | An AI/human flag and version label per reply; no prompts |
+| Which policy each enquiry was assigned to | Only if they ran a split | Medium | Effort | Release dates if there was no split; the result is then descriptive |
+| AI bill | Yes | Medium to low | Vendor contract terms | Monthly total for this workflow, or a cost per enquiry |
+| Staff minutes per case | Often not: ticket open time is not work time | Low | Staff monitoring | Average handling time from the team lead, or a short timed sample |
+| **Individual salaries** | Yes, in HR | **No** | Personal and confidential | **Never request.** Use one average cost per hour, a range labelled as an assumption, or the break-even value |
+| Headcount, overtime, outsourcing spend | Yes | Low | Commercially sensitive | Not requested; needed only to prove cash savings |
+| Refunds, credits, demurrage charges | Yes, in finance | Low | Commercially sensitive, disputes | Only for incidents the company chooses to include |
+| Service rules (ETA tolerance, escalation limits) | Often informal | High | Little | A one-hour interview; we write the rules, they approve them |
+
+## 3. Data levels
+
+| Level | Files | What it supports | Not available |
+|---|---|---|---|
+| **1 Minimum** | Messages, replies, cases, shipment references, tracking history with recorded time, service rules | Reply correctness, resolution, repeat contacts, response time, critical failures | Money, AI version effects |
+| **2 Comparison** | Level 1, AI/human flag, version, assignment or release dates | Differences between versions; causal only with a randomized split | Money |
+| **3 Value** | Level 2, AI cost, average handling time, one average hourly cost | Cost per resolution, released capacity, break-even | Cash savings without spending records |
+
+## 4. What our tests show
+
+`python validation/minimum_data.py` removes files and columns from the 48-enquiry synthetic `tiny` set and verifies it with the local reader (3 enquiries are out of scope in the original).
+
+| Case | Resolved | Failed | Unknown | Out of scope |
+|---|---|---|---|---|
+| All files | 28 | 2 | 15 | 3 |
+| Level 1 files only | 28 | 2 | 15 | 3 |
+| Level 1 without tracking | 0 | 0 | 45 | 3 |
+| CRM only | 0 | 0 | 45 | 3 |
+| Level 1, recorded time not confirmed by the company | 0 | 0 | 45 | 3 |
+| Level 1 without our `claimed_*` columns | 28 | 2 | 15 | 3 |
+| Level 1 without the reply `purpose` label | 0 | 0 | 45 | 3 |
+| Level 1 without the `enquiry_type` label | 0 | 0 | 0 | 48 |
+
+This shows which inputs matter. It says nothing about accuracy on real messages: the 51 replies use only 11 wordings once references and dates are removed.
+
+## 5. Gaps between our data and a real CRM
+
+1. **Labels a CRM will not have.** The evaluator needs `enquiry_type` and the reply `purpose`. We must derive both from the messages (rules first, then the local reader, unclear cases to review) instead of asking the company.
+2. **Messages are too clean.** Add long email threads, quoted history, signatures, typos, missing or several references, attachments mentioned but absent, and real Arabic and French text.
+3. **No customer wording in `tiny`.** Its enquiries have a type and a reference but no customer message, although the format supports one.
+4. **Partial exports.** Add test sets for each data level and for tracking that keeps only the latest status.
+5. **Setup questions must be explicit.** Intake must ask what the tracking times mean and which files are complete. Without the first answer every result is unknown.
+
+## 6. First questions for a company
+
+1. Do you keep past tracking updates with the time each was recorded, or only the latest status? **If only the latest, past replies cannot be verified;** we would have to record tracking from an agreed start date.
+2. Can one export link a message to its case and to a booking or container?
+3. Can you tell which replies the AI sent?
+4. Who can approve sharing 30-50 de-identified enquiries, and what would they need from us?
+5. Which of these would you refuse, and why?
+
+## 7. Sources
+
+Read as search extracts on 24 Dec 2026, not in full; check the original before citing one in the report.
+
+- Companies weigh legal, commercial and reputational risk, with re-identification a central concern: [Future of Privacy Forum, corporate data sharing with researchers](https://fpf.org/wp-content/uploads/2017/11/FPF_Data_Sharing_Report_FINAL.pdf) (general data, not support data specifically).
+- Pseudonymized data that can be linked back to a person is still personal data: [EDPB summary of Guidelines 01/2025](https://www.edpb.europa.eu/system/files/2025-02/edpb_summary_202501_pseudonymisation_en.pdf).
+- The tracking standard separates when an event was created from when it happened: [DCSA Track and Trace 2.2](https://dcsa.org/wp-content/uploads/2021/10/202110_DCSA_P1_Interface-Standard-for-Track-and-Trace-2.2_Final.pdf). This does not show that a given carrier keeps or exports the history.
+- Standard Salesforce field history covers 20 fields per object and is kept 18-24 months: [Field Audit Trail guide](https://developer.salesforce.com/docs/platform/field-history-retention/guide/field-audit-trail.html).
+- Ticket time metrics are not work time; agent time needs a separate app: [Zendesk Time Tracking metrics](https://support.zendesk.com/hc/en-us/articles/4408825230490-Time-Tracking-app-Metrics-you-need-to-be-measuring).
+
+Related: [pilot intake plan](../pilot_prospect/INTAKE_AND_VALIDATION.md), [data sources](DATA_SOURCES_AND_ROI.md), [data dictionary](DATA_DICTIONARY.md). Where they ask for more than this profile, this profile takes precedence.
