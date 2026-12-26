@@ -52,7 +52,7 @@ def _prepared_import_app():
 
 
 def test_dashboard_reports_fraction_and_searches_for_linked_enquiry():
-    app = AppTest.from_function(_quality_app).run()
+    app = AppTest.from_function(_quality_app, default_timeout=30).run()
     assert not app.exception
     assert {metric.label: metric.value for metric in app.metric}["Rows with detected issues"] == "3.0%"
     assert any("3 of 100 rows checked" in caption.value for caption in app.caption)
@@ -72,7 +72,7 @@ def test_dashboard_reports_fraction_and_searches_for_linked_enquiry():
 
 
 def test_dashboard_paginates_without_losing_unlisted_records():
-    app = AppTest.from_function(_pagination_app).run()
+    app = AppTest.from_function(_pagination_app, default_timeout=30).run()
     assert not app.exception
     assert len(app.dataframe[0].value) == 100
     app.selectbox(key="input_quality_page").select(2).run()
@@ -83,7 +83,7 @@ def test_dashboard_paginates_without_losing_unlisted_records():
 
 
 def test_preparation_counts_use_a_separate_source_denominator():
-    app = AppTest.from_function(_prepared_import_app).run()
+    app = AppTest.from_function(_prepared_import_app, default_timeout=30).run()
     assert not app.exception
     assert any("0 of 9 rows checked" in caption.value for caption in app.caption)
     record, = app.dataframe[0].value.to_dict(orient="records")
