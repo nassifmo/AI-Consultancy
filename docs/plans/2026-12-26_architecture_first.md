@@ -46,7 +46,7 @@ Status: **approved 26 Dec 2026. Stage 1 is built** (section 7) and stage 2 is bu
 ### Stage 4. Test the whole system
 - Run it at each data level and compare with the known truth: wrong verdicts, unknowns, missed failures.
 - Compare the local model with a stronger hosted model on the same cases, **synthetic or public data only**, with a spending cap set by the team.
-- List the weaknesses by size and fix the largest first. The paused container fix and the uncounted repeat contacts belong here (`2026-12-26_container_matching.md`).
+- List the weaknesses by size and fix the largest first. The uncounted repeat contacts belong here (`2026-12-26_container_matching.md`). The container fix was moved to the start of stage 3.
 
 ### Stage 5. Decide about data
 For each remaining weakness, ask: is it the design, the model or the data? If it is the data, the first candidate is airline messages checked against official US flight records. The original public set has message times (checked 26 Dec 2026). The flight records hold final times only, not earlier estimates.
