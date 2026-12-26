@@ -1,6 +1,6 @@
 # Plan: stage 2, C1 Intake and C2 Verification
 
-Status: **approved 26 Dec 2026. Step 1 is built**, see section 8. It builds on stage 1 (`core/field-setup`).
+Status: **approved 26 Dec 2026. Steps 1 and 2 are built**, see sections 8 and 9. It builds on stage 1 (`core/field-setup`).
 
 **Goal:** the evaluator reads whole conversations, says clearly what it can and cannot check with the data it was given, and gives useful results even from messages alone.
 
@@ -100,3 +100,22 @@ This tests **reading only**. It does not show that a reply was true, and it is a
 - **Nothing else changed:** the 119 reference results are the same, and so are all other tables the converter writes.
 
 **Not done in step 1:** company senders in the public set are "unknown" until step 2. No component uses the conversations for a result yet; that starts in step 4.
+
+## 9. Step 2 result (26 Dec 2026)
+
+- **`evaluator/senders.py`** gives each company message a sender and the reason: account type, a direct statement with its quote, or unknown. If account and message disagree, the sender is unknown.
+- **The Salesforce converter** no longer sets a case aside because a reply comes from an account missing in the user list. It keeps the reply as "unknown", and its report counts senders by reason.
+- **An unknown sender is never read as "not AI" or "not human".** A critical failure or a recovery by an unknown sender now gives "unknown". Before, a recovery would have counted as no human recovery.
+- **Old results are unchanged:** all their replies name a sender.
+
+**On 129,330 real company messages**
+
+| Finding | Count |
+|---|---|
+| A person says so ("I'm not a bot") | 18; all correct when we read them |
+| An AI says so | 0 |
+| Signed with initials or a name | 92% or more for Delta, UPS, Southwest, Alaska and Virgin America; almost none for American and JetBlue |
+
+We wrote the wording rules while looking at these messages, so the 18 are not an independent test. The AI wording is tested on invented sentences only.
+
+**What this means:** messages almost never show who wrote them. **We must ask the company which accounts are AI**; step 3 makes this an intake question. A statement counts for its own message only, because one account can serve a whole team.

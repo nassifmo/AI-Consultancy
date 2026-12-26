@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 
 from evaluator.claim_checks import mentions_status
+from evaluator.senders import identify_sender
 from fields import get_field
 from pilot.crm_labels import classify_enquiry, classify_reply
 
@@ -139,6 +140,10 @@ def _threads(tables, issues):
             for case, items in threads.items()}, broken
 
 
+def _account_kind(sender, bots, people):
+    return "ai_agent" if sender in bots else "human" if sender in people else "unknown"
+
+
 def _messages(cases, threads, broken, bots, people, issues):
     """Every readable message, under the customer's own case. Returns rows and the cases set aside."""
     parent = {row["Id"]: row["ParentId"] for row in cases}
@@ -163,7 +168,7 @@ def _messages(cases, threads, broken, bots, people, issues):
             continue
         thread = sorted((item for part in grouped[root] for item in part), key=lambda item: item[0])
         for at, message_id, incoming, sender, text in thread:
-            kind = "" if incoming else "ai_agent" if sender in bots else "human" if sender in people else "unknown"
+            kind = "" if incoming else _account_kind(sender, bots, people)
             rows.append({"message_id": message_id, "conversation_id": root, "sent_at": at.isoformat(),
                          "sender_side": "customer" if incoming else "company", "sender_kind": kind,
                          "sender_id": sender, "message_text": text})
@@ -192,7 +197,7 @@ def convert(source, out, topic_reader=None):
     for row in tables["Case"]:
         if row["ParentId"]:
             children.setdefault(row["ParentId"], []).append(row)
-    enquiries, responses, cases, review, labels = [], [], [], [], []
+    enquiries, responses, cases, review, labels, senders = [], [], [], [], [], []
 
     for case in sorted((row for row in tables["Case"] if not row["ParentId"]), key=lambda row: (row["CreatedDate"], row["Id"])):
         case_id, thread = case["Id"], threads.get(case["Id"], [])
@@ -209,9 +214,6 @@ def convert(source, out, topic_reader=None):
         first = next((item for item in thread if item[2] and item[4]), None)
         if first is None:
             hold("no_customer_message")
-            continue
-        if unknown := {item[3] for item in thread if not item[2]} - bots - people:
-            hold("reply_sender_not_in_user_list", ", ".join(sorted(unknown)))
             continue
         label = classify_enquiry(first[4])
         if label.value is None and topic_reader is not None:
@@ -249,20 +251,23 @@ def convert(source, out, topic_reader=None):
             if incoming:
                 continue
             found = references.find(text)
+            writer = identify_sender(_account_kind(sender, bots, people), text)
             opened = [row for row in linked if datetime.fromisoformat(row["CreatedDate"]) <= at
                       and (not row["ClosedDate"] or at <= datetime.fromisoformat(row["ClosedDate"]))]
             purpose = classify_reply(text, states_facts=mentions_status(text, SETUP) or bool(SETUP.eta_mention.search(text)),
-                                     answered_before=answered, answered_by_ai=by_ai, by_human=sender not in bots,
+                                     answered_before=answered, answered_by_ai=by_ai, by_human=writer.kind == "human",
                                      open_case=bool(opened))
             responses.append({
                 "response_id": message_id, "enquiry_id": case_id,
                 "case_id": opened[-1]["Id"] if opened and purpose.value in {"case_update", "correction"} else "",
-                "sent_at": at.isoformat(), "actor_type": "ai_agent" if sender in bots else "human", "actor_id": sender,
+                "sent_at": at.isoformat(), "actor_type": writer.kind, "actor_id": sender,
                 "purpose": purpose.value,
                 "shipment_reference": found[0] if len(references.bookings(found)) == 1 else "", "message_text": text})
             labels.append({"record": message_id, "label": purpose.value, "reason": purpose.reason, "quote": purpose.quote})
+            senders.append({"record": message_id, "account": sender, "kind": writer.kind, "reason": writer.reason,
+                            "quote": writer.quote})
             if purpose.value in {"answer", "correction"}:
-                answered, by_ai = True, sender in bots
+                answered, by_ai = True, writer.kind == "ai_agent"
         cases += [{"case_id": row["Id"], "enquiry_id": case_id, "opened_at": row["CreatedDate"], "reason": row.get("Reason", ""),
                    "owner_id": row.get("OwnerId", ""), "priority": row.get("Priority", ""), "closed_at": row["ClosedDate"],
                    "closure_code": ""} for row in linked]
@@ -316,7 +321,8 @@ def convert(source, out, topic_reader=None):
         "messages": len(messages), "conversations": len({row["conversation_id"] for row in messages}),
         "conversations_set_aside": sorted(messages_set_aside),
         "needs_review_by_reason": dict(sorted(Counter(row["reason"].split(":")[0] for row in review).items())),
-        "issues": issues, "review": review, "labels": labels}
+        "reply_senders": dict(sorted(Counter(f"{row['kind']}:{row['reason']}" for row in senders).items())),
+        "issues": issues, "review": review, "labels": labels, "senders": senders}
     (out / "conversion_report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     return report
 

@@ -18,6 +18,7 @@ from datetime import timedelta
 
 from .exports import reference
 from .replies import request_intent, same_request_need
+from .senders import written_by_human
 
 ARMS = ("human_baseline", "agent_v1", "agent_v2")
 METHODS = {"randomized", "before_after", "regional_rollout"}
@@ -95,7 +96,7 @@ def _outcome(root, credited):
             resolved_at = final_details.get("resolved_at")
             if root.get("initial_failure") is True:
                 reply = final_details.get("last_reply") or {}
-                recovered = reply.get("actor_type") == "human"
+                recovered = written_by_human(reply.get("actor_type"))
     return outcome, resolved_at, recovered
 
 
@@ -373,13 +374,16 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
 
 def _any_reply_critical(reviews):
     """Critical AI failure on any examined reply across the root and its credited continuations."""
-    ai_replies = any(item.get("speaker", {}).get("actor_type") == "ai_agent"
-                     for review in reviews for item in review.get("verification", {}).get("replies", ()))
+    speakers = [item.get("speaker", {}).get("actor_type")
+                for review in reviews for item in review.get("verification", {}).get("replies", ())]
+    ai_replies = "ai_agent" in speakers
     flags = [review.get("any_reply_critical_ai_failure") for review in reviews if "any_reply_critical_ai_failure" in review]
     if True in flags:
         return True
     if not ai_replies:
         coverage = (review.get("verification", {}).get("reply_coverage", {}) for review in reviews)
+        if any(written_by_human(speaker) is None for speaker in speakers):
+            return None  # an unknown sender may be an AI agent
         return None if any(item.get("response_order_known") is False for item in coverage) else "not_applicable"
     if not flags or None in flags:
         return None
