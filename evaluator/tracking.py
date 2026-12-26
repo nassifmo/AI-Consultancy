@@ -239,10 +239,14 @@ class Tracking:
         booking_containers = _containers(target.shipment)
         if not allowed_containers and len(booking_containers) == 1 and container_list_complete(target.shipment):
             allowed_containers.add(_key(booking_containers[0]))
-        for event in self.events.get(booking, ()):
+        for event in self._visible(booking, as_of):
             container = _key(event.row.get("container_ref"))
-            if container and container not in allowed_containers:
-                continue
+            if not container or container in allowed_containers:
+                yield event
+
+    def _visible(self, booking, as_of):
+        """Every event of the booking that the records do not place after ``as_of``."""
+        for event in self.events.get(booking, ()):
             if event.available is not None and event.available > as_of:
                 continue
             if (event.available is None and event.row.get("event_available_datetime") in (None, "")
@@ -302,8 +306,30 @@ class Tracking:
                 (uncertain_eta if uncertain else eta_events).append(event)
 
         status, status_refs = self._status(status_events, uncertain_status)
+        if not target.container and setup.unit and status_subject not in setup.subject_kinds:
+            status, status_refs = self._status_of_all_units(target, as_of, status_subject, status, status_refs)
         eta, eta_kind, eta_refs = self._eta(eta_events, uncertain_eta)
         return Snapshot(status, eta, eta_kind, status_refs, eta_refs)
+
+    def _status_of_all_units(self, target, as_of, status_subject, status, refs):
+        """Use a booking's status only when it holds for every unit in it.
+
+        Some events belong to one unit, so the events of the whole booking can show an older status
+        than its units have reached. If the units differ, or the list may miss one, the booking has
+        no single verified status and a reply about it is unknown, not wrong.
+        """
+        shipment = target.shipment
+        listed = {_key(unit) for unit in _containers(shipment)}
+        recorded = {_key(event.row.get("container_ref")): event.ref
+                    for event in self._visible(_key(shipment["booking_ref"]), as_of)
+                    if _key(event.row.get("container_ref"))}
+        if not container_list_complete(shipment) or not recorded.keys() <= listed:
+            return None, sorted({*refs, *recorded.values()})
+        if len(listed) < 2 or not recorded:
+            return status, refs
+        each = [self.snapshot(Target(shipment, unit), as_of, status_subject=status_subject) for unit in sorted(listed)]
+        found = {item.status for item in each}
+        return found.pop() if len(found) == 1 else None, sorted({ref for item in each for ref in item.status_refs})
 
     def _status(self, events, uncertain):
         if uncertain:
