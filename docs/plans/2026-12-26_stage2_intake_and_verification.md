@@ -1,6 +1,6 @@
 # Plan: stage 2, C1 Intake and C2 Verification
 
-Status: **approved 26 Dec 2026. Steps 1 to 4 are built**, see sections 8 to 11. It builds on stage 1 (`core/field-setup`).
+Status: **approved 26 Dec 2026. Steps 1 to 7 are built and step 8 is ready for the labels**, see sections 8 to 15. It builds on stage 1 (`core/field-setup`).
 
 **Goal:** the evaluator reads whole conversations, says clearly what it can and cannot check with the data it was given, and gives useful results even from messages alone.
 
@@ -232,3 +232,36 @@ Each disagreement is listed with both readings and the AI's quote in `reading_di
 - **The one wrong file** shows why the files that the AI named are also put to a person.
 
 **Limits:** one table per file; a file that mixes requests and replies is not split. The formats are our own renamings of synthetic data, so a real export may be harder. Columns of a controlled comparison are added by hand.
+
+## 15. Step 8: ready to label (26 Dec 2026)
+
+**There is no result yet.** The measure needs labels from two people. The pages and the measuring script are built and tested on invented conversations.
+
+| Part | Conversations | Customer messages | Use |
+|---|---|---|---|
+| Improve | 60 | 105 | Find and fix weak points of the reader |
+| Final test | 140 | 207 | Once, at the end |
+
+**Labelling.** Each page opens in a browser and needs no network. For each customer message there are up to three questions:
+1. Does it ask for something or report a problem?
+2. What is it mainly about?
+3. What did the company do about it?
+
+**Order of work:**
+1. Bahaa and Mohamad label `improve.html` **separately** and save their files. After 10 conversations the page shows the time per conversation, so we can plan the rest.
+2. `label_sheet differences` makes a page with only the questions on which they differ. They decide these together.
+3. `label_measure` compares the evaluator with the shared labels. We improve the reader on these 60 only.
+4. When the reader is frozen, they label `final_test.html` in the same way, and we measure once.
+
+```
+python -m validation.label_sheet differences <first labels> <second labels> <page folder>
+python -m validation.label_measure <conversations> <label_sample.json> <first labels> <second labels> --decided <decided labels> --answers <answers.jsonl> --out <result.json>
+```
+
+**How we keep the measure honest:**
+- The pages do not show what the evaluator thinks.
+- The agreement between the two people is counted before they settle their differences.
+- The AI leaves hard replies to a person and the rules never do. So we compare the two only on the replies that the AI judged.
+- The 95% interval redraws whole conversations, because messages of one conversation belong together.
+- The final test is noted when its result is known, and a second run needs a written reason. If the model stops halfway there is no result, and the test is not used up.
+- The pages and labels hold real messages and stay outside the repository. The result file holds counts only.

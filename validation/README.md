@@ -15,6 +15,8 @@ These scripts produced the ground-truth, runtime and local-reader results in Sec
 | `crm_conversion.py` | Scores the CRM conversion against the generator's truth: labels, references, reply purposes and outcomes (added 25 Dec 2026). `--reader` and `--outcomes` need Ollama. |
 | `public_support_patterns.py` | Prints totals for the public UPS support conversations, which are kept outside the repository. |
 | `label_sample.py` | Draws the 200 real conversations that two people will label: 60 to improve the reader, 140 kept aside. Writes IDs only (added 26 Dec 2026) |
+| `label_sheet.py`, `label_page.html` | Make the offline pages on which two people label those conversations separately, then a page with only their differences. The pages hold real messages and stay outside the repository (added 26 Dec 2026). |
+| `label_measure.py` | Compares the two people, the evaluator and the wording rules alone on the labels. The final test runs once. Needs Ollama (added 26 Dec 2026). |
 | `public_conversations.py` | Turns the public Customer Support on Twitter set (airlines, UPS) into messages-only exports in a folder outside the repository (added 26 Dec 2026). |
 | `unknown_format.py` | Writes the synthetic records in four formats that we did not design for and counts the right, wrong and open columns of the proposed mapping. Needs Ollama for `--ollama-model` (added 26 Dec 2026). |
 | `configs/scale10k.yaml` | Timing dataset: the default configuration enlarged to 2,100 customers and 10,500 shipments (10,656 enquiries). Copy it next to `datagen/config/default.yaml` before generating. |
