@@ -10,6 +10,9 @@ Nothing is guessed. A case whose topic is unclear is kept out of the exports and
 `conversion_report.json`, with its reason and source record. So is a phone case: a call note is what
 the agent wrote down, not what the customer was told. The report counts every case, so the excluded
 share is always visible.
+
+`messages.csv` holds every readable message of every customer case, also of the cases kept out for
+review. Its conversation ID is the customer case ID, which is the enquiry ID of a converted case.
 """
 
 import argparse
@@ -131,7 +134,40 @@ def _threads(tables, issues):
             visitor = speaker.lower() in {"visitor", "customer"}
             threads.setdefault(row["CaseId"], []).append(
                 (at, f"{row['Id']}#{number}", visitor, "" if visitor else speaker, text.strip()))
-    return {case: sorted(items, key=lambda item: (item[0], item[1])) for case, items in threads.items()}, broken
+    # Chat lines are already in order, and one second can hold several of them.
+    return {case: sorted(items, key=lambda item: (item[0], item[1].partition("#")[0]))
+            for case, items in threads.items()}, broken
+
+
+def _messages(cases, threads, broken, bots, people, issues):
+    """Every readable message, under the customer's own case. Returns rows and the cases set aside."""
+    parent = {row["Id"]: row["ParentId"] for row in cases}
+
+    def customer_case(case):
+        seen = set()
+        while case in parent and parent[case] and case not in seen:
+            seen.add(case)
+            case = parent[case]
+        return case if case in parent and not parent[case] else None
+
+    grouped, set_aside = {}, {customer_case(case) or case for case in broken}
+    for case, thread in threads.items():
+        root = customer_case(case)
+        if root is None:
+            issues.append({"record": case, "reason": "messages_without_a_customer_case"})
+            continue
+        grouped.setdefault(root, []).append(thread)
+    rows = []
+    for root in sorted(grouped):
+        if root in set_aside:
+            continue
+        thread = sorted((item for part in grouped[root] for item in part), key=lambda item: item[0])
+        for at, message_id, incoming, sender, text in thread:
+            kind = "" if incoming else "ai_agent" if sender in bots else "human" if sender in people else "unknown"
+            rows.append({"message_id": message_id, "conversation_id": root, "sent_at": at.isoformat(),
+                         "sender_side": "customer" if incoming else "company", "sender_kind": kind,
+                         "sender_id": sender, "message_text": text})
+    return rows, set_aside
 
 
 def convert(source, out, topic_reader=None):
@@ -150,6 +186,7 @@ def convert(source, out, topic_reader=None):
     bots = {row["Id"] for row in tables["User"] if row["UserType"] == "AutomatedProcess"}
     people = {row["Id"] for row in tables["User"]} - bots
     threads, broken = _threads(tables, issues)
+    messages, messages_set_aside = _messages(tables["Case"], threads, broken, bots, people, issues)
 
     children = {}
     for row in tables["Case"]:
@@ -253,7 +290,9 @@ def convert(source, out, topic_reader=None):
         "enquiries": "partial" if review else "complete",
         "responses": "complete", "customers": "complete" if "Account" not in problems else "unknown",
         "cases": "complete", "case_history": "complete" if "CaseHistory" not in problems else "unknown",
-        "shipments": "complete", "tracking_events": "complete"}
+        "shipments": "complete", "tracking_events": "complete",
+        "messages": "partial" if messages_set_aside or not {"EmailMessage", "LiveChatTranscript"}.isdisjoint(problems)
+        or any(issue["reason"] == "messages_without_a_customer_case" for issue in issues) else "complete"}
 
     out.mkdir(parents=True, exist_ok=True)
     _write(out / "customers.csv", [{"customer_id": row["Id"], "country": row.get("BillingCountry", "")} for row in tables["Account"]],
@@ -263,6 +302,8 @@ def convert(source, out, topic_reader=None):
                                               "customer_message", "related_enquiry_id", "contact_relation"])
     _write(out / "responses.csv", responses, ["response_id", "enquiry_id", "case_id", "sent_at", "actor_type", "actor_id",
                                               "purpose", "shipment_reference", "message_text"])
+    _write(out / "messages.csv", messages, ["message_id", "conversation_id", "sent_at", "sender_side", "sender_kind",
+                                            "sender_id", "message_text"])
     _write(out / "cases.csv", cases, ["case_id", "enquiry_id", "opened_at", "reason", "owner_id", "priority", "closed_at", "closure_code"])
     _write(out / "case_history.csv", history, ["history_id", "case_id", "changed_at", "field", "old_value", "new_value", "changed_by"])
     for name in ("shipments.csv", "tracking_events.json"):
@@ -272,6 +313,8 @@ def convert(source, out, topic_reader=None):
     report = {
         "source_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(source.iterdir()) if path.is_file()},
         "customer_cases": total, "converted": len(enquiries), "needs_review": len(review),
+        "messages": len(messages), "conversations": len({row["conversation_id"] for row in messages}),
+        "conversations_set_aside": sorted(messages_set_aside),
         "needs_review_by_reason": dict(sorted(Counter(row["reason"].split(":")[0] for row in review).items())),
         "issues": issues, "review": review, "labels": labels}
     (out / "conversion_report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")

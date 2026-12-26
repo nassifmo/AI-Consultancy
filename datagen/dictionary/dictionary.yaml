@@ -264,6 +264,26 @@ files:
       - {name: claimed_eta, type: datetime, required: false, description: "ETA stated"}
       - {name: message_text, type: string, required: false, description: "Message body"}
 
+  messages:
+    id: E15
+    filename: messages.csv
+    format: csv
+    optional: true
+    primary_key: message_id
+    partner_source: CRM or helpdesk conversation history (emails and chat lines)
+    owner: Customer service / integrator
+    notes: >
+      Every message of each conversation, from both sides, in the order sent. Rows with the same time
+      keep the order of the file. The generator does not write this file; the CRM converter does.
+    fields:
+      - {name: message_id, type: string, required: true, description: "Unique message ID"}
+      - {name: conversation_id, type: string, required: true, description: "Conversation the message belongs to; the enquiry ID when the conversation is also an enquiry"}
+      - {name: sent_at, type: datetime, required: true, description: "When the message was sent"}
+      - {name: sender_side, type: enum, required: true, values: [customer, company], description: "Which side wrote it"}
+      - {name: sender_kind, type: enum, required: false, values: [ai_agent, human, unknown], description: "Who wrote a company message; empty for a customer"}
+      - {name: sender_id, type: string, required: false, description: "Pseudonymized sender ID"}
+      - {name: message_text, type: string, required: false, description: "Message body, without quoted history; empty when only an attachment was sent"}
+
   staffing:
     id: E13
     filename: staffing.csv

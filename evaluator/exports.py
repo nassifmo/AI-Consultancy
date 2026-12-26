@@ -42,6 +42,11 @@ ANALYSIS_TABLES = {
     "allocations": ("allocations.csv", ("allocation_id", "experiment_id", "block_id", "enquiry_id",
                                         "assigned_policy", "assigned_at", "source_ref")),
 }
+# Every message of each conversation. Used only when it is supplied; older exports are unchanged by it.
+CONVERSATION_TABLES = {
+    "messages": ("messages.csv", ("message_id", "conversation_id", "sent_at", "sender_side")),
+}
+ALL_TABLES = TABLES | ANALYSIS_TABLES | CONVERSATION_TABLES
 ANALYSIS_KEYS = {"ai_invoice": ("period", "line_item", "currency"),
                  "ai_invoice_reconciliation": ("period", "line_item", "currency"),
                  "rollout_log": ("date", "agent_version", "region")}
@@ -63,9 +68,9 @@ def record_identity(table: str, row: dict) -> str | None:
         tariff = [str(row.get(column) or "") for column in TARIFF_IDENTITY_KEYS]
         # Aggregates billed under separate tariffs (provider, account, billed model) are distinct records.
         return identity + "|" + "|".join(tariff) if table == "ai_invoice" and any(tariff) else identity
-    record_id = row.get((TABLES | ANALYSIS_TABLES)[table][1][0])
+    record_id = row.get(ALL_TABLES[table][1][0])
     return record_id if isinstance(record_id, str) and record_id.strip() else None
-EXPORT_FILENAMES = frozenset(filename for filename, _ in (TABLES | ANALYSIS_TABLES).values()) | {
+EXPORT_FILENAMES = frozenset(filename for filename, _ in ALL_TABLES.values()) | {
     "export_metadata.json", "cost_parameters.json", "experiment_manifest.json"
 }
 MEASURED_WORK_METHODS = frozenset({"logged", "timed"})
@@ -135,11 +140,11 @@ class ExportData:
             return None
 
 
-_FILENAMES = {table: filename for table, (filename, _) in (TABLES | ANALYSIS_TABLES).items()}
+_FILENAMES = {table: filename for table, (filename, _) in ALL_TABLES.items()}
 
 
 def reference(table: str, row: dict) -> str:
-    filename, columns = TABLES[table]
+    filename, columns = ALL_TABLES[table]
     return f"{filename}#{row[columns[0]]}"
 
 
@@ -221,7 +226,7 @@ def _read_table(data: ExportData, table: str, rows: list, columns: tuple[str, ..
     conflicting = {}
     malformed = set()
     seen = {}
-    is_csv = (TABLES | ANALYSIS_TABLES)[table][0].endswith(".csv")
+    is_csv = ALL_TABLES[table][0].endswith(".csv")
     issues_before = len(data.issues)
     data.input_rows[table] = rows
     row_issues = data.row_issues.setdefault(table, [])
@@ -307,6 +312,13 @@ def load_exports(path: Path, *, analysis: bool = False, require_approval: bool =
         else:
             data.issues.append({"table": "export_metadata", "code": "invalid_cutoff", "detail": "data_cutoff"})
 
+    declared = data.metadata.get("source_completeness")
+    for table, (filename, columns) in CONVERSATION_TABLES.items():
+        # A file that is declared but absent must be reported as missing.
+        if (root / filename).exists() or (root / filename).is_symlink() or (
+                isinstance(declared, dict) and {table, filename} & declared.keys()):
+            tables = tables | {table: (filename, columns)}
+            data.tables[table], data.conflicts[table] = [], []
     for table, (filename, columns) in tables.items():
         rows = _load_file(root, filename, table, data, lambda source: _read_rows(source, filename, columns))
         if rows is not None:

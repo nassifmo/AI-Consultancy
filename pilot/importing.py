@@ -11,12 +11,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from evaluator.exports import ANALYSIS_TABLES, TABLES, finite_json_float, record_identity
+from evaluator.exports import ALL_TABLES, finite_json_float, record_identity
 from evaluator.sources import MAX_FILE_BYTES, MAX_ROWS, MAX_TOTAL_BYTES, parse_container_refs, read_csv_records
 
 
 SCHEMA_VERSION = "1.0"
-TABLE_DEFINITIONS = TABLES | ANALYSIS_TABLES
+TABLE_DEFINITIONS = ALL_TABLES
 FORMATS = {"csv", "json", "jsonl"}
 TYPES = {"string", "datetime", "integer", "number", "boolean", "list", "object_list"}
 

@@ -217,6 +217,22 @@ Every message that gave the customer shipment information, from the AI agent or 
 | `claimed_eta` | datetime | no | ETA stated |
 | `message_text` | string | no | Message body |
 
+### E15 messages (`messages.csv`)
+
+**Real source:** CRM or helpdesk conversation history (emails and chat lines) | **Owner:** Customer service / integrator | **Optional**
+
+Every message of each conversation, from both sides, in the order sent. Rows with the same time keep the order of the file. The generator does not write this file; the CRM converter does.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `message_id` | string | yes | Unique message ID |
+| `conversation_id` | string | yes | Conversation the message belongs to; the enquiry ID when the conversation is also an enquiry |
+| `sent_at` | datetime | yes | When the message was sent |
+| `sender_side` | enum: `customer`, `company` | yes | Which side wrote it |
+| `sender_kind` | enum: `ai_agent`, `human`, `unknown` | no | Who wrote a company message; empty for a customer |
+| `sender_id` | string | no | Pseudonymized sender ID |
+| `message_text` | string | no | Message body, without quoted history; empty when only an attachment was sent |
+
 ### E13 staffing (`staffing.csv`)
 
 **Real source:** HR / finance records | **Owner:** HR / Finance | **Optional**

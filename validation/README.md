@@ -14,6 +14,7 @@ These scripts produced the ground-truth, runtime and local-reader results in Sec
 | `minimum_data.py` | Removes files and columns from the synthetic `tiny` exports to show which company data the evaluator needs (added 24 Dec 2026, after the report; see `docs/COMPANY_DATA_PROFILE.md`). Needs Ollama running. |
 | `crm_conversion.py` | Scores the CRM conversion against the generator's truth: labels, references, reply purposes and outcomes (added 25 Dec 2026). `--reader` and `--outcomes` need Ollama. |
 | `public_support_patterns.py` | Prints totals for the public UPS support conversations, which are kept outside the repository. |
+| `public_conversations.py` | Turns the public Customer Support on Twitter set (airlines, UPS) into messages-only exports in a folder outside the repository (added 26 Dec 2026). |
 | `configs/scale10k.yaml` | Timing dataset: the default configuration enlarged to 2,100 customers and 10,500 shipments (10,656 enquiries). Copy it next to `datagen/config/default.yaml` before generating. |
 
 Examples:
