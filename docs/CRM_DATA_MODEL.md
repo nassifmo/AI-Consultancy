@@ -82,8 +82,9 @@ python -m pilot.salesforce --source <folder>/source --out <folder>/exports --rea
 ```
 
 **Rules the converter follows**
-- A case with an unclear topic, several shipments in one message, an unreadable message or an unknown sender is not converted. It is listed with its reason, and the counts always add up to all customer cases.
+- A case with an unclear topic, several shipments in one message, or an unreadable message is not converted. It is listed with its reason, and the counts always add up to all customer cases.
 - **Phone cases are listed, not judged.** The CRM holds the agent's note of a call, not the words the customer heard. In our synthetic mix half the enquiries are calls, so a company's phone share decides how much of its service we can measure.
+- **Who sent a reply** comes from the account type, then from a direct statement in the message, otherwise it is "unknown" (`evaluator/senders.py`). A signature proves nothing. If account and message disagree, the sender is unknown and the quote is kept.
 - A reference sent in a later message counts only from the time it was sent.
 - A second case about the same shipment within 7 days is linked to the first by account and shipment, as a derived link.
 

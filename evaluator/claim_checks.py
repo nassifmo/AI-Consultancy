@@ -215,8 +215,8 @@ def _known_identities(data, reply):
     human = {row.get("agent_id") for row in data.tables.get("agent_work", ())}
     human |= {row.get("actor_id") for row in data.tables.get("responses", ()) if row.get("actor_type") == "human"}
     human |= {row.get("owner_id") for row in data.tables.get("cases", ())}
-    if reply.get("actor_id"):
-        (ai if reply.get("actor_type") == "ai_agent" else human).add(reply["actor_id"])
+    if reply.get("actor_id") and reply.get("actor_type") == "ai_agent":
+        ai.add(reply["actor_id"])
     return ai - {None, ""}, human - {None, ""} - ai
 
 

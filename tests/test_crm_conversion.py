@@ -64,12 +64,12 @@ def test_answer_folders_are_refused(crm, tmp_path):
         convert(folder / "ground_truth", tmp_path / "out")
 
 
-def test_unknown_reply_sender_goes_to_review(tmp_path):
+def test_unknown_reply_senders_are_kept_as_unknown(tmp_path):
     build(TINY, tmp_path)
     path = tmp_path / "source" / "User.csv"
     path.write_text("Id,UserType,Title\n", encoding="utf-8")
     report = convert(tmp_path / "source", tmp_path / "exports")
-    assert report["converted"] == 0 and "reply_sender_not_in_user_list" in report["needs_review_by_reason"]
+    assert report["converted"] > 0 and set(report["reply_senders"]) == {"unknown:not_stated"}
 
 
 def test_quoted_history_and_signature_are_dropped():

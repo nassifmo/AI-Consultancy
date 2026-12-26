@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .exports import ExportData, reference
+from .senders import Sender, identify_sender
 
 SIDES = ("customer", "company")
 KINDS = ("human", "ai_agent", "unknown")  # who wrote a company message
@@ -19,10 +20,14 @@ class Message:
     message_id: str
     at: datetime
     side: str
-    kind: str | None  # None for a customer
+    sender: Sender | None  # who wrote a company message and why we think so; None for a customer
     sender_id: str | None
     text: str         # empty when the message had no text, such as an attachment alone
     ref: str
+
+    @property
+    def kind(self) -> str | None:
+        return self.sender.kind if self.sender else None
 
 
 @dataclass
@@ -64,9 +69,10 @@ def read_conversations(data: ExportData) -> Conversations:
         elif side not in SIDES or (kind is not None and (side == "customer" or kind not in KINDS)):
             result.set_aside.setdefault(conversation, "sender_not_recognized")
         elif at <= data.cutoff:
+            text = (row.get("message_text") or "").strip()
             groups[conversation].append(Message(
-                row["message_id"], at, side, None if side == "customer" else kind or "unknown",
-                _text(row.get("sender_id")), (row.get("message_text") or "").strip(), reference("messages", row)))
+                row["message_id"], at, side, None if side == "customer" else identify_sender(kind, text),
+                _text(row.get("sender_id")), text, reference("messages", row)))
     result.by_id = {key: tuple(sorted(items, key=lambda item: item.at))
                     for key, items in groups.items() if key not in result.set_aside}
     return result

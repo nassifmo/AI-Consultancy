@@ -18,6 +18,7 @@ from .replies import (
     coordination_request, explicit_eta_request, interpret_exchange, request_intent, review_reply,
     same_request_need,
 )
+from .senders import written_by_human
 from .tracking import Tracking
 
 
@@ -419,12 +420,15 @@ class Verifier:
             resolved_at = max(delivered_at, casework.resolved_at or delivered_at).isoformat()
         recovered = None
         if result["outcome"]["state"] != "unknown" and result["initial_failure"] is not None:
-            recovered = resolved and result["initial_failure"] and last.reply["actor_type"] == "human"
+            recovered = resolved and result["initial_failure"] and written_by_human(last.reply["actor_type"])
         replies, coverage = self._reply_findings(
             enquiry, profile, ordered, first, final, response_order_known, resolved, review_sent,
         )
         _annotate_actor_attribution(result, replies)
         ai_critical = [item["critical_failure"] for item in replies if item["speaker"]["actor_type"] == "ai_agent"]
+        # A failure by an unknown sender may be an AI failure.
+        ai_critical += [None for item in replies if item["critical_failure"] is not False
+                        and written_by_human(item["speaker"]["actor_type"]) is None]
         result["any_reply_critical_ai_failure"] = (
             True if True in ai_critical else None if (None in ai_critical or not response_order_known
                                                        or coverage["not_examined_ai_response_ids"])
