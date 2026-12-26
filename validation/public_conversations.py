@@ -11,6 +11,7 @@ set. The others are counted by reason: with several customers in one thread we c
 from collections import Counter, defaultdict
 import csv
 from datetime import datetime
+import html
 import io
 import json
 from pathlib import Path
@@ -38,7 +39,7 @@ def read_rows(source):
             raise ValueError(f"The file has no column {', '.join(sorted(missing))}.")
         for row in reader:
             answers = row["in_response_to_tweet_id"]
-            yield (int(row["tweet_id"]), row["author_id"], row["inbound"] == "True", row["created_at"], row["text"],
+            yield (int(row["tweet_id"]), row["author_id"], row["inbound"] == "True", row["created_at"], html.unescape(row["text"]),
                    int(float(answers)) if answers else 0)
 
 

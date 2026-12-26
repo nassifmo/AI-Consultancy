@@ -18,9 +18,18 @@ class Event:
     at_destination: bool = False  # counts only when recorded at the final destination
 
 
+@dataclass(frozen=True)
+class Topic:
+    """Something customers write about."""
+
+    description: str  # shown to the AI reader
+    words: Pattern    # what the fixed rules look for
+
+
 @dataclass(frozen=True, kw_only=True)
 class FieldSetup:
     name: str
+    business: str                 # who answers the customer: "an airline"
     item: str                     # what the customer asks about: shipment, flight
     unit: str | None = None       # a part of the item with its own events: container
 
@@ -66,6 +75,8 @@ class FieldSetup:
     milestones: Mapping[str, Pattern] = field(default_factory=dict)
     not_a_milestone: Pattern = NEVER                # removed before a request is read
 
+    topics: Mapping[str, Topic]                     # must include "other"
+
     # AI reader
     claims_prompt: str
     eta_prompt: str
@@ -85,6 +96,8 @@ class FieldSetup:
                 raise ValueError(f"{self.name}: {name} must cover exactly the statuses of its events.")
         if not self.origin_statuses | self.unit_excluded_statuses <= statuses:
             raise ValueError(f"{self.name}: a listed status has no event.")
+        if "other" not in self.topics:
+            raise ValueError(f"{self.name}: the topics need an \"other\".")
         if not set(self.subject_kinds) <= set(self.subject_terms):
             raise ValueError(f"{self.name}: subject_kinds names an unknown subject.")
         if self.unit is not None and self.unit not in self.subject_terms:

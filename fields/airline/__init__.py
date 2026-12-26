@@ -11,9 +11,11 @@ arrived. Public records give both times, but support messages rarely separate th
 from fields.base import Event, FieldSetup
 
 from . import prompts, words
+from .topics import TOPICS
 
 SETUP = FieldSetup(
     name="airline",
+    business="an airline",
     item="flight",
     events=(
         Event("DEPA", "departed", "FLIGHT"),
@@ -44,6 +46,7 @@ SETUP = FieldSetup(
     repeat=words.REPEAT,
     new_estimate=words.NEW_ESTIMATE,
     milestones=words.MILESTONES,
+    topics=TOPICS,
     claims_prompt=prompts.CLAIMS_PROMPT,
     eta_prompt=prompts.ETA_PROMPT,
     prompt_version=prompts.PROMPT_VERSION,
