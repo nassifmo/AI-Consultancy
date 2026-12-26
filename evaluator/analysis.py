@@ -12,6 +12,7 @@ from .cohorts import ARMS, assemble_episodes, assemble_operational_roots
 from .attribution import DEFAULT_SAFETY_CONFIDENCE, build_comparison_records
 from .company_qa import compare_company_qa
 from .comparisons import apply_validated_status, compare, design_diagnostics
+from .data_level import data_statement
 from .economics import build_cost_ledger, overlapping_work_ids
 from .exports import load_exports, reference
 from .input_quality import assess_input_quality
@@ -256,6 +257,7 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
     return {
         "schema_version": "1.0", "run_provenance": _provenance(data, policy, config, claim_extraction, intake_audit),
         "analysis_config": config,
+        "data_statement": data_statement(data),
         "data_readiness": {
             "dataset_origin": data.metadata.get("dataset_origin", "unconfirmed"),
             "reviewed_synthetic_fixture": data.reviewed_synthetic_fixture,

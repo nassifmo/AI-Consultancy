@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from evaluator.exports import ALL_TABLES, finite_json_float, record_identity
+from evaluator.senders import valid_accounts
 from evaluator.sources import MAX_FILE_BYTES, MAX_ROWS, MAX_TOTAL_BYTES, parse_container_refs, read_csv_records
 
 
@@ -111,6 +112,8 @@ def validate_profile(profile):
     if (not isinstance(completeness, dict) or set(completeness) - TABLE_DEFINITIONS.keys()
             or any(not isinstance(value, str) or value not in {"complete", "partial", "unknown"} for value in completeness.values())):
         raise ValueError("source_completeness needs recognized tables and complete, partial, or unknown values.")
+    if "sender_accounts" in metadata and not valid_accounts(metadata["sender_accounts"]):
+        raise ValueError("sender_accounts needs each account name with ai_agent or human.")
     tables = profile.get("tables")
     if not isinstance(tables, dict) or not tables or set(tables) - TABLE_DEFINITIONS.keys():
         raise ValueError("Supply recognized canonical table mappings.")

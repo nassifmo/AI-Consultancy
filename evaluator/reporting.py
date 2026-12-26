@@ -254,6 +254,27 @@ def _html_table(headers, rows):
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+DATA_ANSWERS = {"yes": "Yes", "partly": "Partly", "no": "No"}
+
+
+def data_statement_rows(statement):
+    """(question, can it be shown, what holds it back) for each result."""
+    return [(item["result"], DATA_ANSWERS[item["status"]], " ".join(item["held_back_by"]))
+            for item in statement["results"]]
+
+
+def _data_statement_html(statement):
+    if not statement:
+        return ""
+    questions = "".join(f"<li>{escape(item['question'])} {escape(item['found'])}</li>"
+                        for item in statement["questions"] if item["status"] == "open")
+    notes = "".join(f"<p>{escape(note)}</p>" for note in statement["notes"])
+    return ("<h2>What this data can and cannot show</h2>"
+            f"<p>Data level reached: <strong>{escape(statement['level_title'])}</strong>.</p>{notes}"
+            f"<div class=\"table\">{_html_table(('Result', 'Can this data show it?', 'What holds it back'), data_statement_rows(statement))}</div>"
+            + (f"<p>Open questions for the company:</p><ul>{questions}</ul>" if questions else ""))
+
+
 def _summary_html(result):
     readiness = result.get("data_readiness", {})
     config = result.get("analysis_config", {})
@@ -392,6 +413,7 @@ Eligible initial requests {escape(str(readiness.get('eligible_roots', 'unavailab
 <p>Analysis {escape(str(provenance.get('run_id') or 'unavailable'))}.
 Grading policy {escape(str(provenance.get('policy_version') or 'unavailable'))}.</p>
 {audit_html}
+{_data_statement_html(result.get('data_statement'))}
 {f'<h2>Evidence readiness</h2><div class="table">{evidence_table}</div>' if evidence_table else ''}
 {quality_html}
 <h2>Service quality, human effort, and cost</h2>
