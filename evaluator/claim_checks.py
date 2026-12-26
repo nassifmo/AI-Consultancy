@@ -99,6 +99,18 @@ def status_terms(message, setup):
             if re.search(rf"\b{term}\b", message or "", re.IGNORECASE)}
 
 
+def status_disagreements(claims, missed, message, setup):
+    """Statuses that the AI and the fixed wording rules read differently in one reply."""
+    found = [{"fact": "status", "rules": "not_stated", "rules_value": finding["reason"], "ai": finding["value"],
+              "ai_quote": finding["quote"]}
+             for finding in claims["findings"] if finding["kind"] == "status" and finding.get("differs")]
+    if claims["state"] == "extracted":  # an AI that is unsure already sends the reply to review
+        found += [{"fact": "status", "rules": status, "ai": "not_stated", "ai_quote": None,
+                   "rules_value": re.search(rf"\b{setup.status_terms[status]}\b", message, re.IGNORECASE)[0]}
+                  for status in sorted(missed)]
+    return found
+
+
 def action_terms(message):
     return {label for label, term in _ACTION_TERMS.items() if re.search(term, message or "", re.IGNORECASE)}
 
@@ -127,20 +139,20 @@ def _check_status(tracking, target, claim, sent, settings, clause, setup):
     head = _head(clause, quote)
     if is_courtesy(clause) or not _status_supported(clause, status, setup):
         return _finding("status", status, quote, None, "The original clause does not state this milestone.",
-                        review=True, **fields)
+                        review=True, differs=True, **fields)
     if setup.other_event.search(clause):
         return _finding("status", status, quote, None,
                         f"The clause describes an appointment or pickup, not a {setup.item} milestone.",
-                        review=True, **fields)
+                        review=True, differs=True, **fields)
     if target is None or _NONFACT.search(head):
         return _finding("status", status, quote, None, "The stated milestone could not be scoped.", **fields)
     if status_terms(quote, setup).difference({status}):
         return _finding("status", status, quote, None, "The extracted status does not match the words in the quote.",
-                        review=True, **fields)
+                        review=True, differs=True, **fields)
     named_subjects = {name for name, term in setup.subject_terms.items() if re.search(rf"\b{term}\b", head, re.IGNORECASE)}
     if len(named_subjects) == 1 and subject not in named_subjects:
         return _finding("status", status, quote, None, "The extracted subject does not match the words in the clause.",
-                        review=True, **fields)
+                        review=True, differs=True, **fields)
     shipment_ref = reference("shipments", target.shipment)
     identifiers = [claim.reference] if claim.reference else []
     identifiers.extend(tracking.references_in_text(clause))

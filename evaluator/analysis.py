@@ -241,6 +241,11 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
     if claim_reader is not None:
         claim_extraction = _claim_provenance(claim_reader, latest, checkpoints)
         limitations.append("AI-assisted reading can miss or misread questions and reply claims. Review uncertain findings and validate coverage before relying on these results for a pilot.")
+        disputed = sum("disagreements" in reply for result in latest.values()
+                       for reply in (result.get("verification") or {}).get("replies", ()))
+        if disputed:
+            limitations.append(f"The fixed rules and the AI read {disputed:,} replies differently. A person needs to decide "
+                               "these; they are listed in reading_disagreements.csv.")
     if data.metadata.get("dataset_origin") == "synthetic":
         limitations.append("Synthetic results represent the simulated workflow.")
     if data.metadata.get("rule_version") and data.metadata["rule_version"] != policy["version"]:
