@@ -105,7 +105,7 @@ The rules were written against our own 44 wordings, so the fair test is the 226 
 | Our wordings | 13 | 8 | 0 |
 | Unseen wordings | 8 | 13 | 0 |
 
-One case marked resolved had truly failed: the customer gave the number of another of their own shipments, and the reply was right for that number. The records cannot show this. Unknown stays high, partly because a request that names a container cannot always be matched to a reply that names the booking (the T1 container-matching fix).
+One case marked resolved had truly failed: the customer gave the number of another of their own shipments, and the reply was right for that number. The records cannot show this. Unknown stays high, partly because a request that names a container cannot always be matched to a reply that names the booking (see `plans/2026-12-26_container_matching.md`).
 
 **Not done yet:** step 4 (timing), because the site blocks automatic download of the help desk files; step 6, the comparison judged by a person; cut-off messages; attachments; and a full mapping for a named company.
 

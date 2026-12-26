@@ -28,7 +28,9 @@ from time import perf_counter
 
 import requests
 
-from .claim_reader import BoundedClaimReader, PROMPT_VERSION, ReaderFailure, _unique_object
+from fields import setup_for
+
+from .claim_reader import BoundedClaimReader, ReaderFailure, _unique_object
 from .exports import load_exports
 from .provider_usage import CACHE_WRITE_LONG, MILLION, normalize_usage, usage_cost
 
@@ -271,11 +273,11 @@ class HostedClaimReader(BoundedClaimReader):
 
     def __init__(self, provider: str, model: str, *, api_key: str, max_reads: int = DEFAULT_MAX_READS,
                  max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS, max_usd=DEFAULT_MAX_USD,
-                 rate_card: dict | None = None, session=None):
+                 rate_card: dict | None = None, session=None, setup=None):
         settings = _reader_settings(provider, model, max_reads, max_output_tokens, max_usd, rate_card)
         if not isinstance(api_key, str) or not api_key.strip():
             raise ValueError(f"Set {KEY_VARIABLES[provider]} before billable hosted reads.")
-        super().__init__(settings["model"], max_reads=settings["max_reads"])
+        super().__init__(settings["model"], max_reads=settings["max_reads"], setup=setup)
         self.provider = provider
         self.rates = settings["rates"]
         self.max_output_tokens = settings["max_output_tokens"]
@@ -522,7 +524,7 @@ def _worst_case(rates, tokens, max_output_tokens):
 
 def hosted_reader(provider: str, *, model: str | None = None, allow_billable: bool = False,
                   max_reads: int | None = None, max_output_tokens: int | None = None, max_usd=None,
-                  rate_card: dict | None = None, environ=None, session=None) -> HostedClaimReader:
+                  rate_card: dict | None = None, environ=None, session=None, setup=None) -> HostedClaimReader:
     """Validate mode, key and spend settings, then build a hosted reader. No network use."""
     if provider not in ENDPOINTS:
         raise ValueError("Choose openai or anthropic.")
@@ -537,7 +539,7 @@ def hosted_reader(provider: str, *, model: str | None = None, allow_billable: bo
         max_reads=DEFAULT_MAX_READS if max_reads is None else max_reads,
         max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS if max_output_tokens is None else max_output_tokens,
         max_usd=DEFAULT_MAX_USD if max_usd is None else max_usd,
-        rate_card=rate_card, session=session,
+        rate_card=rate_card, session=session, setup=setup,
     )
 
 
@@ -546,7 +548,7 @@ def hosted_reader_for_exports(exports_path, provider: str, **settings) -> Hosted
     data = load_exports(exports_path)
     if not data.reviewed_synthetic_fixture:
         raise ValueError(_UNREVIEWED)
-    reader = hosted_reader(provider, **settings)
+    reader = hosted_reader(provider, setup=setup_for(data), **settings)
     enforce_hosted_input(data, reader)
     return reader
 
@@ -566,7 +568,7 @@ def preflight(exports_path, provider: str, *, model=None, max_reads=None, max_ou
         "max_reads": settings["max_reads"], "max_output_tokens": settings["max_output_tokens"],
         "estimated_spend_stop_usd": float(settings["max_usd"]), "rate_card_as_of": rates.as_of,
         "worst_case_usd_per_read": float(worst.quantize(Decimal("0.000001"), rounding=ROUND_CEILING)),
-        "prompt_version": PROMPT_VERSION, "network_used": False,
+        "prompt_version": setup_for(data).prompt_version, "network_used": False,
         "reviewed_synthetic_fixture": data.reviewed_synthetic_fixture,
         "credentials_present": bool(env.get(KEY_VARIABLES[provider], "").strip()),
         "billable_opt_in": bool(allow_billable),

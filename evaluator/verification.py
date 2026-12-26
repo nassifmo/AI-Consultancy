@@ -7,13 +7,15 @@ from datetime import timedelta
 from math import isfinite
 import re
 
+from fields import setup_for
+
 from .casework import review_casework
 from .claim_checks import historical_benchmark, mentions_action, mentions_status
 from .eta_handoff import review_eta_handoff
 from .exports import MEASURED_WORK_METHODS, load_exports, reference
 from .grading import grade_enquiry
 from .replies import (
-    ETA_REQUEST, coordination_request, explicit_eta_request, interpret_exchange, request_intent, review_reply,
+    coordination_request, explicit_eta_request, interpret_exchange, request_intent, review_reply,
     same_request_need,
 )
 from .tracking import Tracking
@@ -174,6 +176,10 @@ class Verifier:
         self.data = data
         self.policy = policy
         self.settings = _settings(policy)
+        self.setup = setup_for(data)
+        reader_setup = getattr(claim_reader, "setup", None)
+        if reader_setup is not None and reader_setup is not self.setup:
+            raise ValueError(f"The AI reader is set up for {reader_setup.name}, but the export is for {self.setup.name}.")
         self.tracking = Tracking(data)
         self.tracking.set_reference_patterns(self.settings.get("reference_patterns", []))
         self.enquiries = data.tables["enquiries"]
@@ -265,7 +271,7 @@ class Verifier:
                    or "related_enquiry_id" not in enquiry)
         refs = []
         ports = tuple(self.settings.get("port_names", {}).values())
-        original = request_intent(enquiry, ports)
+        original = request_intent(enquiry, self.setup, ports)
         for related in self.related[enquiry["enquiry_id"]]:
             if related.get("contact_relation") == "new_request":
                 continue
@@ -282,7 +288,7 @@ class Verifier:
             if same_target is False:
                 continue
             refs.append(reference("enquiries", related))
-            later = request_intent(related, ports)
+            later = request_intent(related, self.setup, ports)
             same_need = same_request_need(original, later)
             if same_need is True and later["repeat"]:
                 return {"same_unresolved_request": True, "refs": refs}
@@ -302,9 +308,9 @@ class Verifier:
             return False
         text = row.get("message_text") or ""
         if (self.claim_reader is None and historical_benchmark(self.data)
-                and text.strip().casefold() == "update on your shipment."):
+                and text.strip().casefold() == f"update on your {self.setup.item}."):
             return bool(row.get("claimed_eta") or row.get("claimed_status"))
-        if ETA_REQUEST.search(text) or mentions_status(text) or mentions_action(text):
+        if self.setup.eta_request.search(text) or mentions_status(text, self.setup) or mentions_action(text):
             return True
         reading, _ = interpret_exchange(self.claim_reader, enquiry.get("customer_message") or "", text)
         return bool(reading and reading.state == "classified" and reading.intent == "arrival_time"
@@ -375,7 +381,7 @@ class Verifier:
                     required, trigger, trigger_refs = self.tracking.escalation(target, start, through, settings["delay_hours"])
 
         profile = "shipment_status"
-        if coordination_request(enquiry):
+        if coordination_request(enquiry, self.setup):
             profile = "arrival_coordination"
         elif enquiry["enquiry_type"] == "delay" or required is True:
             profile = "shipment_delay"
@@ -393,7 +399,7 @@ class Verifier:
             "escalation_required": required,
             "follow_up_required": casework.follow_up_required,
             "eta_reply_in_scope": initial.eta_in_scope if initial else None,
-            "eta_requested": explicit_eta_request(enquiry) or bool(initial and initial.requested_eta),
+            "eta_requested": explicit_eta_request(enquiry, self.setup) or bool(initial and initial.requested_eta),
             "status_reply_in_scope": initial.status_in_scope if initial else None,
             "sent_action_claim_in_scope": bool(initial.action_in_scope) if initial else None,
         }
@@ -472,7 +478,7 @@ class Verifier:
                 "conditions": {
                     "escalation_required": False, "follow_up_required": False,
                     "eta_reply_in_scope": review.eta_in_scope,
-                    "eta_requested": explicit_eta_request(enquiry) or bool(review.requested_eta),
+                    "eta_requested": explicit_eta_request(enquiry, self.setup) or bool(review.requested_eta),
                     "status_reply_in_scope": review.status_in_scope,
                     "sent_action_claim_in_scope": bool(review.action_in_scope),
                 },

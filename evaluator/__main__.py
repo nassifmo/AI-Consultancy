@@ -1,13 +1,24 @@
-"""Grade shipment exports or a single normalized enquiry."""
+"""Grade support exports or a single normalized enquiry."""
 
 import argparse
 import json
 from pathlib import Path
 import sys
 
+from fields import get_field
+
 from .claim_reader import OllamaClaimReader
 from .grading import grade_enquiry
 from .verification import verify_exports
+
+
+def _declared_field(exports):
+    """The field an export names. The loader checks the file itself later."""
+    path = Path(exports) / "export_metadata.json" if exports is not None else None
+    if path is None or not path.is_file():
+        return get_field()
+    metadata = json.loads(path.read_text(encoding="utf-8-sig"))
+    return get_field(metadata.get("field") if isinstance(metadata, dict) else None)
 
 
 def main() -> int:
@@ -15,6 +26,8 @@ def main() -> int:
     parser.add_argument("enquiry", nargs="?", help="Path to a normalized enquiry JSON file, or - for standard input.")
     parser.add_argument("--exports", type=Path, help="Path to an exports directory.")
     parser.add_argument("--policy", type=Path, default=Path(__file__).with_name("policy.json"))
+    parser.add_argument("--criteria", type=Path,
+                        help="Company criteria document (YAML). Its limits replace those in the policy.")
     parser.add_argument("--analyze", action="store_true", help="Compare assigned groups and calculate costs.")
     parser.add_argument("--analysis-config", type=Path, help="Optional JSON analysis settings.")
     parser.add_argument("--output-dir", type=Path, help="Parent directory for the immutable analysis bundle.")
@@ -51,10 +64,11 @@ def main() -> int:
     if options.max_claim_reads is not None and options.ollama_model is None and options.claim_provider is None:
         parser.error("--max-claim-reads requires --ollama-model or --claim-provider.")
     try:
+        setup = _declared_field(options.exports)
         reader = None
         if options.ollama_model is not None:
             limit = 25 if options.max_claim_reads is None else options.max_claim_reads
-            reader = OllamaClaimReader(options.ollama_model, max_reads=limit)
+            reader = OllamaClaimReader(options.ollama_model, max_reads=limit, setup=setup)
             if problem := reader.check_ready():
                 raise ValueError(f"The local AI reader cannot run. {problem}")
         elif options.claim_provider is not None:
@@ -70,6 +84,13 @@ def main() -> int:
                 return 0
             reader = hosted_reader_for_exports(options.exports, options.claim_provider, **settings)
         policy = json.loads(options.policy.read_text(encoding="utf-8-sig"))
+        if options.criteria is not None:
+            from .company_criteria import load_criteria, policy_for
+
+            criteria = load_criteria(options.criteria)
+            if criteria.field != setup.name:
+                raise ValueError(f"The criteria document is for {criteria.field}, but the export is for {setup.name}.")
+            policy = policy_for(criteria, policy)
         intake_audit = None
         if options.exports is not None:
             from pilot.approval import audit_for_evaluation

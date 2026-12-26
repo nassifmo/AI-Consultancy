@@ -10,20 +10,12 @@ from who performed it.
 import re
 
 from .claim_reader import MAX_MESSAGE_CHARS, read_span_end
-from .eta_claims import ETA_MENTION, OTHER_EVENT  # appointments and pickups are not shipment milestones
+from fields import setup_for
+
 from .exports import reference
 
 
-_STATUSES = {"booked", "gated_in", "loaded", "departed", "arrived", "discharged", "released", "gated_out"}
-_SUBJECTS = {"vessel", "container", "shipment", "unspecified"}
 _ACTIONS = {"opened_case", "routed_to_operations"}
-_STATUS_TERMS = {
-    "booked": "booked", "gated_in": "gated[ -]in", "loaded": "loaded", "departed": "departed",
-    "arrived": "arrived", "discharged": "(?:discharged|unloaded)", "released": "released",
-    "gated_out": "gated[ -]out",
-}
-_ARRIVAL_EVENT = re.compile(r"\b(?:arrived|docked|berthed|reached|actual arrival|arrival (?:was |is )?recorded)\b", re.IGNORECASE)
-_SUBJECT_TERMS = {"vessel": r"(?:vessel|ship)", "container": "container", "shipment": r"(?:shipment|booking)"}
 _OPEN_TERMS = r"(?:opened|created|raised|logged)"
 _ROUTE_TERMS = r"(?:routed|assigned|escalated|forwarded|transferred)"
 _ACTION_TERMS = {
@@ -34,10 +26,6 @@ _ACTION_TERMS = {
     "operations_notification": r"\b(?:notified|informed|contacted|alerted)\b.{0,35}\b(?:operations|ops)\b"
                                r"|\b(?:operations|ops)\b.{0,35}\b(?:notified|informed|contacted|alerted)\b",
 }
-_PORT_PHRASE = re.compile(
-    r"\b(?:arrived|arrival|departed|discharged|unloaded|released|gated out)\s+(?:at|in|from)\s+([\w-]+)",
-    re.IGNORECASE,
-)
 _NONFACT = re.compile(r"\b(?:not|never|expected to|scheduled to|will)\b|n['’]t\b", re.IGNORECASE)
 _HISTORICAL = re.compile(r"\b(?:previously|earlier|originally|recorded on|on \d{1,2} \w+)\b", re.IGNORECASE)
 _ACTOR_PATTERNS = {
@@ -48,18 +36,6 @@ _ACTOR_PATTERNS = {
 }
 _QUOTED_CASE = re.compile(r"\b(?:case|ticket)(?:\s+(?:id|number))?(?:\s+|\s*[:#]\s*)#?([\w-]*\d[\w-]*)\b", re.IGNORECASE)
 _OPERATIONS = {"operations", "ops", "operations team"}
-# Words that can support each status label in the clause around a quote. A courtesy or a
-# neutral sentence contains none of them and therefore cannot establish a milestone.
-_STATUS_SUPPORT = {
-    "booked": r"\bbooked\b|\bbooking (?:is |was |has been )?confirmed\b",
-    "gated_in": r"\bgated[ -]in\b|\bentered the (?:origin )?terminal\b",
-    "loaded": r"\bloaded\b|\bon board\b",
-    "departed": r"\bdeparted\b|\b(?:left|sailed|set sail)\b|\bput to sea\b|\bcleared the (?:origin )?port\b",
-    "arrived": _ARRIVAL_EVENT.pattern,
-    "discharged": r"\b(?:discharged|unloaded|offloaded)\b",
-    "released": r"\breleased\b",
-    "gated_out": r"\bgated[ -]out\b|\bleft the (?:destination )?terminal\b",
-}
 _SENTENCE = re.compile(r"[^.!?;\n]+[.!?;]?")
 _CLAUSE_BREAK = re.compile(r",|\b(?:but|while|whereas|although|however)\b", re.IGNORECASE)
 _COURTESY = re.compile(
@@ -102,8 +78,8 @@ def is_courtesy(text):
     return bool(_COURTESY.match(text or ""))
 
 
-def _status_supported(clause, status):
-    pattern = _STATUS_SUPPORT.get(status)
+def _status_supported(clause, status, setup):
+    pattern = setup.status_support.get(status)
     return bool(pattern and re.search(pattern, clause, re.IGNORECASE))
 
 
@@ -118,8 +94,8 @@ def historical_benchmark(data):
     return data.reviewed_synthetic_fixture is not None
 
 
-def status_terms(message):
-    return {label for label, term in _STATUS_TERMS.items()
+def status_terms(message, setup):
+    return {label for label, term in setup.status_terms.items()
             if re.search(rf"\b{term}\b", message or "", re.IGNORECASE)}
 
 
@@ -127,12 +103,16 @@ def action_terms(message):
     return {label for label, term in _ACTION_TERMS.items() if re.search(term, message or "", re.IGNORECASE)}
 
 
-def mentions_status(message):
-    return bool(status_terms(message))
+def mentions_status(message, setup):
+    return bool(status_terms(message, setup))
 
 
 def mentions_action(message):
     return bool(action_terms(message))
+
+
+def _different_item(setup):
+    return f"The quote identifies {'different equipment or ' if setup.unit else ''}a different {setup.item}."
 
 
 def _finding(kind, value, quote, passed, reason, refs=(), **fields):
@@ -141,23 +121,23 @@ def _finding(kind, value, quote, passed, reason, refs=(), **fields):
             "refs": list(dict.fromkeys(refs)), "reason": reason, **fields}
 
 
-def _check_status(tracking, target, claim, sent, settings, clause):
+def _check_status(tracking, target, claim, sent, settings, clause, setup):
     status, subject, quote = claim.status, claim.subject, claim.quote
     fields = {"subject": subject, "reference": claim.reference, "clause": clause}
     head = _head(clause, quote)
-    if is_courtesy(clause) or not _status_supported(clause, status):
+    if is_courtesy(clause) or not _status_supported(clause, status, setup):
         return _finding("status", status, quote, None, "The original clause does not state this milestone.",
                         review=True, **fields)
-    if OTHER_EVENT.search(clause):
+    if setup.other_event.search(clause):
         return _finding("status", status, quote, None,
-                        "The clause describes an appointment or pickup, not a shipment milestone.",
+                        f"The clause describes an appointment or pickup, not a {setup.item} milestone.",
                         review=True, **fields)
     if target is None or _NONFACT.search(head):
         return _finding("status", status, quote, None, "The stated milestone could not be scoped.", **fields)
-    if status_terms(quote).difference({status}):
+    if status_terms(quote, setup).difference({status}):
         return _finding("status", status, quote, None, "The extracted status does not match the words in the quote.",
                         review=True, **fields)
-    named_subjects = {name for name, term in _SUBJECT_TERMS.items() if re.search(rf"\b{term}\b", head, re.IGNORECASE)}
+    named_subjects = {name for name, term in setup.subject_terms.items() if re.search(rf"\b{term}\b", head, re.IGNORECASE)}
     if len(named_subjects) == 1 and subject not in named_subjects:
         return _finding("status", status, quote, None, "The extracted subject does not match the words in the clause.",
                         review=True, **fields)
@@ -172,15 +152,15 @@ def _check_status(tracking, target, claim, sent, settings, clause):
                             [shipment_ref], review=True, **fields)
         if (match.shipment["booking_ref"] != target.shipment["booking_ref"]
                 or (target.container and match.container and match.container != target.container)):
-            return _finding("status", status, quote, False, "The quote identifies different equipment or a different shipment.",
+            return _finding("status", status, quote, False, _different_item(setup),
                             [shipment_ref, reference("shipments", match.shipment)], reason_code="wrong_reference", **fields)
         # A booking-only request does not establish which container the customer meant.
         if match.container and not target.container:
-            return _finding("status", status, quote, None, "The request did not identify the quoted container.",
+            return _finding("status", status, quote, None, f"The request did not identify the quoted {setup.unit}.",
                             [shipment_ref], **fields)
-    port = _PORT_PHRASE.search(clause)
+    port = setup.place_phrase.search(clause)
     if port:
-        port_code = target.shipment.get("origin" if status == "departed" else "destination") or ""
+        port_code = target.shipment.get("origin" if status in setup.origin_statuses else "destination") or ""
         port_name = settings.get("port_names", {}).get(port_code, "")
         permitted = {port_code.casefold()}
         if port_name:
@@ -188,8 +168,8 @@ def _check_status(tracking, target, claim, sent, settings, clause):
         if port[1].casefold() not in permitted:
             return _finding("status", status, quote, None, "The quoted location could not be matched to the tracking milestone.",
                             [shipment_ref], **fields)
-    if subject == "container" and not target.container:
-        return _finding("status", status, quote, None, "The request did not identify a single container.",
+    if subject == setup.unit and not target.container:
+        return _finding("status", status, quote, None, f"The request did not identify a single {setup.unit}.",
                         [shipment_ref], **fields)
 
     snapshot = tracking.snapshot(target, sent, status_subject=subject)
@@ -197,8 +177,8 @@ def _check_status(tracking, target, claim, sent, settings, clause):
     if snapshot.status is None:
         return _finding("status", status, quote, None, "The matching tracking milestone is unavailable at the reply time.",
                         refs, **fields)
-    if subject == "container" and status in {"arrived", "departed"}:
-        return _finding("status", status, quote, None, "The available events do not establish the transport movement of this container.",
+    if subject == setup.unit and status in setup.unit_excluded_statuses:
+        return _finding("status", status, quote, None, f"The available events do not establish the transport movement of this {setup.unit}.",
                         refs, **fields)
     passed = snapshot.status == status
     if not passed and _HISTORICAL.search(clause):
@@ -388,6 +368,7 @@ def _check_action(data, enquiry, reply, claim, sent, cases, histories, clause):
 
 
 def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings, cases, histories):
+    setup = setup_for(data)
     message = reply.get("message_text") or ""
     if not message.strip():
         return {"state": "unavailable", "findings": []}
@@ -413,19 +394,20 @@ def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings
         clause, problem = locate_clause(message, claim.quote or "")
         if not problem and claim.quote not in read_text:
             problem = "quote_outside_read_span"
-        if (problem or claim.status not in _STATUSES or claim.subject not in _SUBJECTS
+        if (problem or claim.status not in setup.statuses or claim.subject not in setup.subjects
                 or (claim.reference and claim.reference not in claim.quote)):
             state = "needs_review"
             review_reasons.append(problem or "unsupported_status_claim")
             continue
-        if claim.status == "arrived" and ETA_MENTION.search(claim.quote) and not _ARRIVAL_EVENT.search(claim.quote):
+        if (claim.status == setup.arrival_status and setup.eta_mention.search(claim.quote)
+                and not _status_supported(claim.quote, claim.status, setup)):
             # An explicitly identified estimate cannot by itself assert that arrival occurred.
             continue
         if _negated_prefix(message, claim.quote):
             state = "needs_review"
             review_reasons.append("negated_statement")
             continue
-        finding = _check_status(tracking, target, claim, sent, settings, clause)
+        finding = _check_status(tracking, target, claim, sent, settings, clause, setup)
         if finding.get("review"):
             state = "needs_review"
             review_reasons.append("unsupported_wording")

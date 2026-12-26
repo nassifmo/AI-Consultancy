@@ -3,7 +3,7 @@
 Shared context for every coding agent (Claude Code, Codex, Cursor, Copilot, Gemini, ...) and every person on the team.
 Read this file first, then the documents it points to for the task at hand. Keep it current: see "Updating this file".
 
-Last updated: 25 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
+Last updated: 26 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
 
 ## 1. The project in one paragraph
 
@@ -19,7 +19,8 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 
 | What | Where |
 |---|---|
-| Code | repository root (`evaluator/`, `datagen/`, `pilot/`, `replay/`, `app.py`, `tests/`) |
+| Code | repository root (`evaluator/` common core, `fields/` one setup per field, `datagen/`, `pilot/`, `replay/`, `app.py`, `tests/`) |
+| **Current work plan** (architecture first, five stages) | `docs/plans/2026-12-26_architecture_first.md` |
 | Fall final report (PDF, 108 pp.) — **the authoritative design** | `docs/reports/2026-12-08_FYP78_Final_Report_Fall_2026.pdf` |
 | Report LaTeX source, figures, meeting minutes (9 records) | `docs/reports/2026-12_final_report_latex/` |
 | Fall defense deck (HTML) | `docs/presentations/2026-12-08_FYP78_Fall_Defense.html` |
@@ -36,6 +37,8 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 Report text is easiest to search in the LaTeX (`docs/reports/2026-12_final_report_latex/`): `Chapter_3.tex` (requirements, architecture, component design), `Chapter_5.tex` (prototype, iterations I1–I7, validation), `Appendix_B.tex` (Spring plan, owners, risks), `Appendix_D.tex` (settings).
 
 ## 3. Architecture (six components)
+
+**Core and fields.** `evaluator/` is the common core. Everything specific to a field (statuses, words, reference formats, AI prompts) lives in `fields/<name>/`: `shipping` (complete) and `airline` (a first small setup: status and arrival estimates only). An export names its field in `export_metadata.json` (`"field"`; missing means shipping). Do not add field words to the checking core; a test enforces it for the main shipping terms. A company's limits come from its criteria document (`--criteria`, examples in `fields/*/criteria.example.yaml`).
 
 Lane A values the current deployment. Lane B tests alternatives with the **same** checks and scores.
 

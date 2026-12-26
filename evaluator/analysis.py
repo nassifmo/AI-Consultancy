@@ -133,8 +133,10 @@ def _claim_provenance(reader, latest, checkpoints):
 def _provenance(data, policy, config, claim_extraction=None, intake_audit=None):
     package = Path(__file__).parent
     sources = hashlib.sha256()
-    for path in sorted(package.glob("*.py")):
-        sources.update(path.name.encode("utf-8"))
+    setups = package.parent / "fields"
+    for path in [*sorted(package.glob("*.py")), *sorted(setups.rglob("*.py"))]:
+        name = path.name if path.parent == package else path.relative_to(package.parent).as_posix()
+        sources.update(name.encode("utf-8"))
         sources.update(path.read_bytes())
     dependencies = {}
     names = ("numpy", "scipy", "streamlit", "pydantic", "pyyaml", "tzdata")

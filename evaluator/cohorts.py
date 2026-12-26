@@ -45,7 +45,7 @@ def _criterion_flag(grade):
     return None
 
 
-def answer_quality(criteria, enquiry):
+def answer_quality(criteria, enquiry, setup):
     """Separate factual correctness of a reply from whether it addressed the request."""
     facts = [_criterion_flag(criteria.get(name)) for name in _FACT_CRITERIA]
     facts = [flag for flag in facts if flag != "na"]
@@ -57,7 +57,7 @@ def answer_quality(criteria, enquiry):
         relevant = False if False in relevance_flags else None if None in relevance_flags else True
     else:
         # A status request is addressed when a checkable status was given.
-        intent = request_intent(enquiry) or {}
+        intent = request_intent(enquiry, setup) or {}
         milestone = _criterion_flag(criteria.get("milestone_status"))
         if intent.get("status") or intent.get("milestones") or enquiry.get("enquiry_type") in {"status", "delay"}:
             relevant = None if milestone in (None, "na") else True
@@ -241,7 +241,8 @@ def _timing(verifier, contacts, reviews, root_reply_reviews, received, at, compl
     useful_ids = {
         reply["response_id"] for review in root_reply_reviews
         for reply in review.get("verification", {}).get("replies", ())
-        if reply["verdict"] == "supported" and answer_quality(reply["criteria"], contacts[0])["success"] is True
+        if reply["verdict"] == "supported" and answer_quality(
+                reply["criteria"], contacts[0], verifier.setup)["success"] is True
     }
     useful = next(((when, reply) for when, reply in sent if reply["response_id"] in useful_ids),
                   (None, None)) if coverage else (None, None)
@@ -307,7 +308,7 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
     contacts, reviews = scoped_contacts, scoped_reviews
     root = reviews[0]
     ports = tuple(verifier.settings.get("port_names", {}).values())
-    intents = {contact["enquiry_id"]: request_intent(contact, ports) for contact in contacts}
+    intents = {contact["enquiry_id"]: request_intent(contact, verifier.setup, ports) for contact in contacts}
     credited, notes, root_reply_reviews = (
         _credit(verifier, row, contacts, reviews, at, overlap_ids, intents) if at else ([], [], [root]))
     outcome, resolved_at, recovered = _outcome(root, credited)
@@ -334,7 +335,7 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
     known = [record["recorded_seconds"] for record in records if record.get("recorded_seconds") is not None]
     only_ai = [record.get("ai_only_handling") for record in records]
     resolved = data.time("responses", resolved_at)
-    quality = answer_quality(root.get("criteria", {}), row)
+    quality = answer_quality(root.get("criteria", {}), row, verifier.setup)
     corrections = _human_corrections(verifier, contacts, received, at, root, outcome["state"])
     critical = _any_reply_critical(reviews)
     if (conflicting_link or unknown_scope) and critical is not True:

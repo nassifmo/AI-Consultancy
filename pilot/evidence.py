@@ -154,9 +154,9 @@ def _historical_tracking_gaps(tracking, enquiry, sent):
     if not tracking.data.is_complete("tracking_events"):
         return ["tracking_coverage_unconfirmed"]
 
-    intent = request_intent(enquiry) or {}
-    container_status = "discharge" in intent.get("milestones", ())
-    snapshot = tracking.snapshot(target, sent, status_subject="container" if container_status else None)
+    intent = request_intent(enquiry, tracking.setup) or {}
+    unit_status = not tracking.setup.unit_milestones.isdisjoint(intent.get("milestones", ()))
+    snapshot = tracking.snapshot(target, sent, status_subject=tracking.setup.unit if unit_status else None)
     need_eta = intent.get("eta")
     need_status = intent.get("status") or intent.get("milestones") or not need_eta
     unavailable = []

@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from evaluator.eta_claims import quoted_eta
+from fields import get_field
 
 
 SENT = datetime(2026, 3, 1, 13, tzinfo=UTC)
@@ -18,7 +19,7 @@ UNKNOWN = (None, None, "sent_eta_needs_review")
      (datetime(2026, 3, 16, 10, 0, 10, tzinfo=UTC), 1, "ai_quote")),
 ])
 def test_parses_absolute_time_from_verbatim_quote(message, quote, port, expected):
-    assert quoted_eta(quote, message, SENT, port, "Europe/Amsterdam") == expected
+    assert quoted_eta(quote, message, SENT, port, "Europe/Amsterdam", get_field("shipping")) == expected
 
 
 @pytest.mark.parametrize(("message", "quote"), [
@@ -40,4 +41,4 @@ def test_parses_absolute_time_from_verbatim_quote(message, quote, port, expected
     ("We expect her on 16 March at 11:00 UTC.", "16 March at 11:00"),
 ])
 def test_leaves_invalid_clipped_or_ambiguous_times_unknown(message, quote):
-    assert quoted_eta(quote, message, SENT, "Rotterdam", "Europe/Amsterdam") == UNKNOWN
+    assert quoted_eta(quote, message, SENT, "Rotterdam", "Europe/Amsterdam", get_field("shipping")) == UNKNOWN

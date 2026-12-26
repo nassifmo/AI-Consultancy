@@ -1,0 +1,38 @@
+# Company criteria document, example for airline support.
+# These are the project's example limits. A company reviews and replaces every value.
+schema_version: 1
+company: Example airline (synthetic)
+field: airline
+version: "0.1-example"
+approved_by:              # name and date, once the company approves
+
+limits:
+  delay_hours: 3                  # later than planned by more than this: a delay to escalate
+  escalation_hours: 2             # time allowed to escalate a delay
+  follow_up_hours: 24             # time allowed for the next update to the customer
+  repeat_window_days: 7           # a new contact inside this window can be a repeat
+  eta_tolerance_seconds: 300      # smaller differences in an ETA are minor
+  deadline_tolerance_seconds: 1
+
+places:                           # needed to read "local time" in a reply
+  LAX: {name: Los Angeles, timezone: America/Los_Angeles}
+  JFK: {name: New York, timezone: America/New_York}
+
+reference_formats: []             # extra flight or booking formats, as regular expressions
+
+critical_failures:                # failures the company cannot accept
+  - shipment_identity
+  - sent_action_claim
+  - initial_escalation
+
+outcome: verified_resolution      # the result that matters most
+
+service_limits:                   # shares from 0 to 1. Empty means not approved yet.
+  critical_failure_definition:
+  max_critical_rate:
+  min_service_rate:
+  max_degradation:
+  approval_ref:
+
+rates: []                         # e.g. {name: handling, amount: 20, currency: USD, per: hour, source: approval reference}
+priorities: []                    # in the company's words, most important first

@@ -4,10 +4,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import re
 
+from fields import setup_for
+
 from .claim_checks import (
     _operations_route, _source_complete, historical_benchmark, is_courtesy, mentions_action, mentions_status,
 )
-from .eta_claims import ARRIVAL_CONTEXT, OTHER_EVENT
 from .exports import ExportData, reference
 from .replies import _sent_run
 
@@ -17,15 +18,6 @@ RESOLVED_CODES = {"resolved_info_provided", "resolved_after_investigation"}
 UNRESOLVED_CODES = {"customer_unreachable", "cancelled", "escalated_to_operations"}
 CUSTOMER_UPDATE_PURPOSES = {"case_update", "correction"}
 DEADLINE_STATES = ("on_time", "late", "missed", "pending", "unknown", "not_applicable")
-# Case progress: a named team or investigation step acting on the delay, schedule or case.
-_PROGRESS = re.compile(
-    r"\b(?:review(?:ed|ing)|check(?:ed|ing)|investigat(?:ed|ing|ion)|confirm(?:ed|s)|identified|found|"
-    r"completed|resolved|closed|rescheduled|revised|updated)\b[^.!?]{0,60}"
-    r"\b(?:schedule|delay|eta|arrival|investigation|case|ticket|routing|operations|vessel|container|release)\b"
-    r"|\b(?:operations|ops|carrier|terminal)(?: team)?\b[^.!?]{0,40}"
-    r"\b(?:review(?:ed|ing)|check(?:ed|ing)|investigat\w*|confirm(?:ed|s)|reported|advised)\b",
-    re.IGNORECASE,
-)
 _HANDOFF_UPDATE = re.compile(
     r"\b(?:transferred|handed (?:over|off)|passed (?:on|over)?|forwarded|assigned|routed|escalated)\b[^.!?]{0,40}"
     r"\b(?:colleague|specialist|team|human|agent|operations|department)\b",
@@ -39,16 +31,17 @@ _FIRST_PERSON = re.compile(r"\bI(?:['’]ve)?\b", re.IGNORECASE)
 
 def qualifying_update(data, response, case, sent, creation, routes, changes, review_sent):
     """Distinguish a verified case update, a non-update, and an update lacking proof."""
+    setup = setup_for(data)
     message = response.get("message_text")
     if not isinstance(message, str) or not message.strip():
         return None, []
     sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", message.strip()) if part.strip()]
     if sentences and all(is_courtesy(sentence) for sentence in sentences):
         return False, []
-    placeholder = historical_benchmark(data) and message.strip().casefold() == "update on your shipment."
+    placeholder = historical_benchmark(data) and message.strip().casefold() == f"update on your {setup.item}."
     action_patterns = (_CASE_OPENED, _HANDOFF_UPDATE, _CASE_CLOSED)
-    if not (placeholder or ARRIVAL_CONTEXT.search(message) or mentions_status(message)
-            or mentions_action(message) or _PROGRESS.search(message)
+    if not (placeholder or setup.arrival_context.search(message) or mentions_status(message, setup)
+            or mentions_action(message) or setup.progress.search(message)
             or any(pattern.search(message) for pattern in action_patterns)):
         return False, []
     review = review_sent(response)
@@ -83,16 +76,16 @@ def qualifying_update(data, response, case, sent, creation, routes, changes, rev
             ):
                 return True, [reference("cases", case)]
 
-    if action_mentioned and not action_asserted and not (ARRIVAL_CONTEXT.search(message) or mentions_status(message)):
+    if action_mentioned and not action_asserted and not (setup.arrival_context.search(message) or mentions_status(message, setup)):
         return False, review.refs
     requested = (review.requested_eta or {}).get("state")
-    if requested == "omitted" or (requested in {"unknown", "declared_unavailable"} and mentions_status(message)):
+    if requested == "omitted" or (requested in {"unknown", "declared_unavailable"} and mentions_status(message, setup)):
         return False, review.refs
     eta = review.evidence.get("eta_accuracy") or review.evidence.get("coordination_eta") or {}
     follows_tracking = eta.get("observed_at") and eta["observed_at"] == eta.get("reference_at")
     if follows_tracking or review.verdict == "supported":
         return True, review.refs
-    if (review.verdict == "failed" or (OTHER_EVENT.search(message) and not eta.get("observed_at"))
+    if (review.verdict == "failed" or (setup.other_event.search(message) and not eta.get("observed_at"))
             or (eta.get("observed_at") and eta.get("reference_at"))):
         return False, review.refs
     return None, review.refs
