@@ -313,9 +313,23 @@ def _not_counted(line, reason):
             "found": None, "low": None, "high": None, "reason": reason, "items": [], "covered": []}
 
 
-def count_quantities(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=None, finance_inputs=None,
-                     lines=None) -> dict:
-    """Count every priceable consequence per group. Nothing is assumed for a missing input."""
+@dataclass
+class Tally:
+    """The facts of every enquiry, before they are added up per group."""
+
+    groups: dict[str, list]           # group -> its enquiries with full follow-up
+    facts: dict[str, dict[str, Fact]]  # enquiry -> line -> what the records say
+    counted: tuple[str, ...]
+    skipped: dict[str, str]           # line -> why it is not counted
+    left_out: dict[str, int]
+    excluded: list                    # finance records that belong to no enquiry
+    tolerance: Decimal | None
+    cap: Decimal | None
+    open_ends: dict[str, dict[str, str]]  # group -> line -> why its high end has no limit
+
+
+def tally(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=None, finance_inputs=None, lines=None) -> Tally:
+    """Read the facts of every enquiry from a finished analysis. Nothing is assumed for a missing input."""
     tolerance, cap = _hours(eta_tolerance_hours, "eta_tolerance_hours"), _hours(eta_cap_hours, "eta_cap_hours")
     chosen = tuple(CATALOGUE) if lines is None else tuple(lines)
     if unknown := set(chosen) - set(CATALOGUE):
@@ -347,7 +361,7 @@ def count_quantities(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=
     group_of = {row["root_enquiry_id"]: name for name, rows in groups.items() for row in rows}
     reviews = {row["root_enquiry_id"]: [(contact, results[contact]) for contact in row["all_contacts"] if results.get(contact)]
                for rows in groups.values() for row in rows}
-    facts, output = {}, {}
+    facts = {}
     for rows in groups.values():
         errors = {row["root_enquiry_id"]: [] for row in rows}
         for row in rows:
@@ -355,26 +369,33 @@ def count_quantities(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=
             facts[root] = _facts(row, reviews[root], usage, tolerance, errors[root], readable)
         _place_eta_errors(facts, {root: _shipment(reviews[root]) for root in errors}, errors, cap)
     credit_reasons, excluded = _add_credits(facts, finance_inputs, group_of) if "credits" in counted else (set(), [])
-    for name, rows in groups.items():
+    ends = {name: _open_ends(rows, reviews, analysis["cost_ledger"], credit_reasons) for name, rows in groups.items()}
+    return Tally(groups, facts, counted, skipped, left_out, excluded, tolerance, cap, ends)
+
+
+def count_quantities(analysis: dict, **options) -> dict:
+    """Count every priceable consequence per group. The options are those of ``tally``."""
+    found, output = tally(analysis, **options), {}
+    for name, rows in found.groups.items():
         bounds = {}
         for row in rows:
             root = row["root_enquiry_id"]
-            every = list(outcomes(facts[root], counted))
-            bounds[root] = {key: (min(way[key] for way in every), max(way[key] for way in every)) for key in counted}
-        ends = _open_ends(rows, reviews, analysis["cost_ledger"], credit_reasons)
+            every = list(outcomes(found.facts[root], found.counted))
+            bounds[root] = {key: (min(way[key] for way in every), max(way[key] for way in every)) for key in found.counted}
         # A later contact about another shipment belongs to no enquiry here. It is listed, never dropped silently.
         elsewhere = sorted(note["enquiry_id"] for row in rows for note in row["continuation_review"]
                            if note["enquiry_id"] not in row["all_contacts"])
         output[name] = {"enquiries": len(rows), "contacts_not_placed": elsewhere, "lines": {
-            key: _not_counted(line, skipped[key]) if key in skipped
-            else _line_result(line, rows, facts, bounds, counted, ends.get(key)) for key, line in CATALOGUE.items()}}
+            key: _not_counted(line, found.skipped[key]) if key in found.skipped
+            else _line_result(line, rows, found.facts, bounds, found.counted, found.open_ends[name].get(key))
+            for key, line in CATALOGUE.items()}}
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": (analysis.get("run_provenance") or {}).get("run_id"),
         "currency": analysis["cost_ledger"].get("currency"),
         "followup_days": analysis["analysis_config"]["comparison_followup_days"],
-        "eta_tolerance_hours": _text(tolerance), "eta_cap_hours": _text(cap),
-        "groups": output, "left_out": left_out, "excluded_finance_records": excluded,
+        "eta_tolerance_hours": _text(found.tolerance), "eta_cap_hours": _text(found.cap),
+        "groups": output, "left_out": found.left_out, "excluded_finance_records": found.excluded,
     }
 
 

@@ -116,6 +116,11 @@ def load_criteria(path) -> CompanyCriteria:
     return CompanyCriteria.model_validate(raw)
 
 
+def criteria_sha256(criteria: CompanyCriteria) -> str:
+    """The fingerprint of the entries. Comments and layout do not change it."""
+    return sha256(criteria.model_dump_json().encode("utf-8")).hexdigest()
+
+
 def policy_for(criteria: CompanyCriteria, base: dict) -> dict:
     """The grading policy with this company's limits and its own list of critical failures."""
     policy = deepcopy(base)
@@ -144,7 +149,7 @@ def policy_for(criteria: CompanyCriteria, base: dict) -> dict:
         else:
             item.pop("critical", None)
     record = criteria.model_dump(mode="json")
-    fingerprint = sha256(criteria.model_dump_json().encode("utf-8")).hexdigest()
+    fingerprint = criteria_sha256(criteria)
     policy["version"] = f"{base['version']}+criteria.{fingerprint[:12]}"
     policy["company_criteria"] = {**record, "sha256": fingerprint}
     return policy

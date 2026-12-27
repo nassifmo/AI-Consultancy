@@ -343,11 +343,17 @@ def approved_prices(sheet, criteria_path) -> dict[str, Price]:
 # ---------------------------------------------------------------- files and command line
 
 
-def write_sheet(path, sheet):
+def private_path(path, what):
+    """The path for a file with company prices. Refused where it could be committed by mistake."""
     path, project = Path(path).resolve(), Path(__file__).resolve().parents[1]
     if path.is_relative_to(project) and not any(path.is_relative_to(project / name) for name in ("runs", "finance_packages")):
-        raise ValueError("A price sheet holds company prices. Write it to finance_packages/, runs/ or outside the code folder.")
+        raise ValueError(f"{what} holds company prices. Write it to finance_packages/, runs/ or outside the code folder.")
     path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def write_sheet(path, sheet):
+    path = private_path(path, "A price sheet")
     temporary = path.with_name(f".{path.name}.tmp")
     temporary.write_text(json.dumps(sheet, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     os.replace(temporary, path)

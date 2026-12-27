@@ -106,6 +106,12 @@ To turn the price sentences of a criteria document into approved prices, with a 
 .venv/Scripts/python.exe -m evaluator.prices draft finance_packages/prices.json --criteria fields/shipping/criteria.example.yaml --ollama-model qwen2.5:7b-instruct
 ```
 
+To see what each workflow costs and what an alternative is worth, with the approved prices. Results with example prices are marked as such. How to read them: [section 10 of the stage 3 plan](docs/plans/2026-12-26_stage3_value_and_recommendation.md).
+
+```powershell
+.venv/Scripts/python.exe -m evaluator.value runs/<run-folder> --criteria fields/shipping/criteria.example.yaml --prices finance_packages/prices.json --today human_baseline --output finance_packages/value.json
+```
+
 To see what whole conversations show (`messages.csv`), with a local model:
 
 ```powershell
