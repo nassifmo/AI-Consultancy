@@ -1,0 +1,255 @@
+# Handover: the whole project in one document
+
+For a person or a coding agent who starts without our earlier conversations. Read `AGENTS.md` first (rules and file map), then this file, then the plan of the step you work on.
+
+Last updated: 27 Dec 2026. All results are on **synthetic data** unless a line says otherwise.
+
+**Contents:** 1 The idea · 2 How the evaluator works · 3 What happened so far · 4 Where we are now · 5 What comes next · 6 Designs that are already agreed · 7 What we learned from tests · 8 Known weak points · 9 Open questions · 10 How we work · 11 Tried and rejected · 12 Words we use
+
+## 1. The idea
+
+Companies pay for AI customer-service agents and cannot tell what the agent is worth. Dashboards come from the seller of the agent and count activity: tickets closed, time saved, messages sent. They do not check whether the replies were **true**, and they treat freed time as money.
+
+We build an **independent evaluator** that answers four questions, with evidence for each:
+
+1. Was each sent reply correct, given what the records showed **when it was sent**?
+2. How does the agent do on the company's own measures, and how much is unknown?
+3. Is a difference between two ways of working caused by the agent, or only observed?
+4. What is it worth in money, and which option should the company consider next?
+
+The company decides. The evaluator never changes a deployment.
+
+**First field:** shipment-status and delay enquiries in container shipping. **Second, small field:** airline support. The common core must not know either of them, so that other fields can be added with a setup folder and a criteria document.
+
+**People:** Bahaa Hamdan and Mohamad Nassif (students), Dr. Imad Moukadem (advisor), American University of Beirut, EECE 501/502, project 78.
+
+**Company contact:** CMA CGM replied and is deciding on a pilot. The MSFEA Career Center helped identify further companies. Until a company agrees, we use generated data, plus public conversations to test reading only.
+
+## 2. How the evaluator works
+
+```
+company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C4 comparison ─► C5 value ─► C6 recommendation ─► company decides
+                 (approval)    (records at        (rates with    (valid or        (money,      (causes, limits,
+                                send time)         bounds)        not, and why)    3 kinds)     ranking)
+```
+
+- **Lane A** values today's workflow. **Lane B** runs an alternative through the same checks and the same prices.
+- **The pattern in every component:** AI reads and proposes, code checks and calculates, people approve.
+- **Every number leads back** to enquiry IDs and source rows.
+
+| Component | Main files | Try it |
+|---|---|---|
+| Field setups | `fields/base.py`, `fields/shipping/`, `fields/airline/` | the `field` entry of `export_metadata.json` selects one |
+| Criteria document | `evaluator/company_criteria.py`, `fields/*/criteria.example.yaml` | `--criteria <file>` |
+| C1 Intake | `pilot/` (mapping, approval, audit, Salesforce converter, first mapping of an unknown format), `evaluator/data_level.py`, `evaluator/input_quality.py` | `python -m pilot --help` |
+| C2 Verification | `evaluator/verification.py`, `replies.py`, `tracking.py`, `claim_reader.py`, `claim_checks.py`, `eta_claims.py`, `casework.py`, `senders.py` | `python -m evaluator --exports <folder>/exports --analyze` |
+| C2 Whole conversations | `evaluator/conversations.py`, `conversation_reader.py`, `conversation_rules.py`, `conversation_results.py` | `--conversations --ollama-model qwen2.5:7b-instruct` |
+| C3 Metrics | `evaluator/metrics.py`, `cohorts.py` | part of `--analyze` |
+| C4 Comparison | `evaluator/comparisons.py`, `attribution.py`, `replay/` | part of `--analyze`; `docs/REPLAY_QUICKSTART.md` |
+| C5 Value | `evaluator/economics.py` (cost ledger), `finance_package.py`, `quantities.py` | `python -m evaluator.quantities <run folder>` |
+| C6 Recommendation | `evaluator/decisions.py` (ten gates), `decision_store.py`, `recommendation.py` (three fixed cause rules) | `python -m evaluator.decisions --help` |
+| App | `app.py`, `intake_ui.py`, `ui_review.py` | `python -m streamlit run app.py --server.address 127.0.0.1` |
+| Test data | `datagen/` (generator, 56 scenarios with 61 expected results, CRM-shaped export) | `python -m datagen.scenario_library --write` |
+
+**Datasets.** `tiny` (48 enquiries, in the repository) for quick checks. `demo` (1,692 enquiries; staff, agent v1, agent v2) for the figures in this document. Both have a `ground_truth/` folder next to `exports/`: the evaluator must never read it, only scoring scripts may.
+
+## 3. What happened so far
+
+| When | What |
+|---|---|
+| Sep – Oct 2026 | Problem framing, research on performance measures, competitors and data sources |
+| 3 Nov | Advisor confirmed the field (shipment status and delays) and reviewed the architecture |
+| Nov | Generator, scenario library, replay of agents, first evaluator and app |
+| 24 Nov | Advisor saw the demonstration. He asked us to plan the next stages, keep components common to all fields apart from each field's setup, and improve the architecture from results |
+| 29 Nov – 8 Dec | Finance package, decision gates, review of AI roles and privacy, check against the generator's truth |
+| 8 Dec | Fall final report (108 pages) and defense deck. **The report is the authoritative design** |
+| 22 – 25 Dec | Shared context for agents; which data a company can realistically give; Salesforce-shaped data and converter |
+| 26 Dec | Order changed to **architecture first**: build C1 to C6 end to end, test, then improve the weakest part. Stage 1 and stage 2 built and merged; stage 3 planned; its steps 1 and 2 built |
+
+Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
+
+## 4. Where we are now
+
+The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
+
+| Stage | State |
+|---|---|
+| **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
+| **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
+| **3. C5 and C6** | Steps 1 (container rules) and 2 (quantities) are built. Step 3 (prices) is next. Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
+| **4. Test the whole system** | Not started |
+| **5. Decide about data** | Not started |
+
+**Open pull requests on 27 Dec 2026**, stacked in this order, so merge them in this order: 13 (stage 3 plan), 14 (container rules), 15 (quantities), then the one that adds this document. Run `gh pr list` for the current state: this paragraph gets old quickly.
+
+## 5. What comes next
+
+### Stage 3, remaining steps (one pull request each)
+
+| Step | Build | Notes for whoever builds it |
+|---|---|---|
+| **3. Prices** | The criteria document gets sentences in the company's own words, such as "a wrong reply costs us about $50". The local AI links each sentence to one of the nine quantities, asked in two orders and with an exact quote. Code reads the amount, unit and currency. A person answers what is open. Finance approves the exact file | The AI never writes a number. In a trial of 15 sentences: 8 linked right, 0 wrong, 7 left for a person. Never accept a price for an individual's salary. Two prices for one thing are a question to Finance |
+| **4. Value** | Pass A and pass B with a low and a high end; cash, staff time and estimates apart; half-estimate test; break-even where a price is missing | Build totals **enquiry by enquiry** with `place()` and `outcomes()` in `evaluator/quantities.py`: the ends of single lines cannot be added. The worked example in report Section 3 (Table "Worked example of Passes A and B") must come out to the cent: $6.00 and $3.40 per enquiry |
+| **5. Causes** | Rules read the agent's run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open | A reply that repeats current data was almost always correct (1 of 27 wrong), so such a failure means "check the evaluator or the records". **Agree with Mohamad who builds steps 5 and 6** |
+| **6. Ranking** | Today's gates first. Then the reference ranking from the company's weights, and five AI runs in changing order. Code fills in numbers and rejects false reasons | Only tested options are ranked. In a trial only 28 of 39 reasons written by the AI were true, so each is checked before anyone reads it. Needs the coverage warnings of C4 (Mohamad, task T1) |
+| **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes one readable page | The decision goes into the existing store |
+| **8. Measure** | The measures in section 4 of the stage 3 plan | Write results down, good or bad |
+
+### Stage 4: test the whole system, then fix the largest weakness first
+
+- Run it at each data level (messages only, minimum, comparison, value) and compare with the known truth.
+- Compare the local model with a stronger hosted model, on synthetic or public data only, with a spending cap.
+- Known candidates to fix: section 8 below.
+
+### Stage 5: decide about data
+
+For each weakness that remains, ask whether the design, the model or the data causes it. If it is the data, the first candidate is airline messages checked against official US flight records. The public set has 9,141 airline conversations with a flight number. The flight records hold final times only, not earlier estimates, and are not downloaded.
+
+### Spring 2027 (report Appendix B)
+
+| Date | Milestone |
+|---|---|
+| 26 Jan | M1: shipment core frozen, hidden test set frozen |
+| 23 Feb | M2: pilot go or no-go; benchmark against an analyst delivered |
+| 23 Mar | M3: pilot (or synthetic fallback) findings; criteria to value works |
+| 20 Apr | M4: transfer to new fields assessed |
+| 4 May | M5: final release, report, defense |
+
+Tasks T1 to T7 and their owners are in `AGENTS.md`, section 7. Our stage 3 is the early part of T5, and stage 1 the early part of T6.
+
+**If a company says yes:** follow `docs/COMPANY_DATA_PROFILE.md` (what to ask for) and `PILOT_PREPARATION.md` (how to receive it). Ask the questions in section 9 before the first file.
+
+## 6. Designs that are already agreed
+
+These were decided with their reasons. Change one only with a new entry in the decisions log.
+
+**C1 Intake**
+- Minimum data: CRM records plus tracking history **with the time each update was recorded**. Everything else is optional.
+- No silent correction. Every issue is listed with its source row, and approval belongs to the exact files (SHA-256).
+- For an unknown format, known names come first, then the local AI chooses among columns that fit. A person answers every open question before approval.
+
+**C2 Verification**
+- Two passes: fixed rules first, then the AI reader for what the rules miss. Each AI claim needs a word-for-word quote, which code checks.
+- The AI only reads. Verdicts come from rules and records.
+- If rules and AI read a fact differently, neither wins: the check is unknown and a person decides.
+- The sender (AI or person) comes from the account, then from a direct statement in the message, otherwise unknown. A signature proves nothing.
+- Asking for details, or moving to a private channel, is neither an answer nor a failure.
+- A booking has a status only when all its containers share it.
+
+**C3 and C4**
+- Every rate carries its numerator, denominator, unknown count, bounds and enquiry IDs.
+- A comparison counts as an estimate only with random assignment fixed before handling and matching group sizes. Before-and-after is descriptive.
+
+**C5 Value**
+- Cost per enquiry = sum of (count × rate) / enquiries. A rate already expresses importance in money, so it is never multiplied by a weight.
+- Arrival-time cost counts only the hours beyond the tolerance. Example: 10 hours off with 6 hours allowed counts 4 hours.
+- One consequence sits on one line.
+- Three kinds of money stay apart: **cash**, **freed staff time**, **estimated value**. An option is robust if it still wins with half of the estimated value.
+- No price for something? Then we show the break-even: how much it must be worth for the option to pay off.
+
+**C6 Recommendation**
+- Order: evidence, causes, limits, ranking, stability, decision by the company.
+- Rules find the known causes and separate a data problem from a model problem. The AI reads the rest and must cite enquiry IDs. A person confirms a cause that repeats.
+- An option over a limit is never ranked, whatever it saves.
+- The AI proposes the ranking in five runs (temperature 0.7, seeds 1 to 5, changing order). If the winner changes, the result is "too close to call" and we propose a targeted retest.
+- The weighted reference ranking is only a check. Where the AI differs, it must name the stated priority behind it.
+
+**Privacy**
+- Company data is read only by a local model on our machines (Ollama, `qwen2.5:7b-instruct`). Hosted models see synthetic or public data only.
+
+## 7. What we learned from tests
+
+| Finding | Numbers | Consequence |
+|---|---|---|
+| Uneven unknowns can create a false gain | Fall: +8.9 points measured, +0.7 true. After the container rules: +3.4, interval −1.3 to 8.0 | Show the coverage gap beside every estimate |
+| Most failures in the demo were false | False failures fell from 112 to 18 and unknowns from 311 to 122 with the container rules | Failures must be right before they get a price |
+| Small questions work better than one big one | Exact quotes: 23 of 24 against 31 of 39 | One AI call answers one thing |
+| The local model misses or doubts complaints without a question | About a third of customer messages in longer talks went to review (target: 25%) | Tune on the 60 labelled conversations |
+| Real messages rarely say who wrote them | 18 statements in 129,330 company messages | Ask the company which accounts are AI |
+| Wording rules alone are weak on real text | They settle 29% of 14,798 real first messages | Rules and AI together, the rest to a person |
+| Unknown file formats can be mapped | A German format kept aside: 61 of 65 columns right, 0 wrong, 4 left open | Questions to a person instead of guesses |
+
+Details and more numbers: section 6 of `AGENTS.md`, `docs/CRM_DATA_MODEL.md`, and the result sections of each plan in `docs/plans/`.
+
+## 8. Known weak points
+
+Listed by where we expect to fix them.
+
+| Weak point | Size | Planned |
+|---|---|---|
+| Repeat contacts are not proven | 0 of 78 real ones proven in the demo, 48 marked possible. First messages have no text there | Stage 4: customer messages in the test data |
+| Wide ranges in the counts | Example: agent v2 has 5 to 33 wrong replies | Stage 4, by reducing unknowns |
+| Customer gives another booking number than the one they meant | 15 of the 18 false failures that remain | Stage 4; the records cannot show it |
+| "Not solved" is the least reliable line | Of 19 proven, 7 really failed; 9 were solved after the 7 days | Read with care; stage 4 |
+| "Gives an answer" rests on the AI alone | No wording rule can confirm it | Stage 2 labels |
+| Sarcasm is misread | Seen in the trial | Stage 2 labels |
+| Status words with an underscore (`gated_in`) are not recognised in replies | 2 replies in `tiny` | Stage 4 |
+| Memory while writing large outputs | 1.7 GiB peak, target 1 GiB | T1, Mohamad |
+| Defects that sit across files | 78.9% found, target 99% | T1, Mohamad |
+| App screens | No screen for conversation results, criteria document or quantities | After stage 3 |
+| The airline setup | Status and arrival only; not tested on real messages; no departure estimates | T6 |
+
+## 9. Open questions
+
+**For a company**
+1. Do you keep past tracking updates with the time each was recorded, or only the latest status?
+2. Which accounts belong to the AI agent?
+3. Can you send the complete container list of each booking?
+4. If a delay becomes known only after the first reply, must the agent still escalate it? Until we know, it counts only as "possible".
+5. What does each kind of error cost you, and who in Finance can approve those numbers?
+
+**For the team**
+1. Bahaa and Mohamad label the conversations **separately**, first the 60 for improving, then the 140 for the final test. The pages hold real public messages, so they stay on our machines and outside this repository. Order of work: `docs/plans/2026-12-26_stage2_intake_and_verification.md`, section 15.
+2. Who builds steps 5 and 6 of stage 3, and when are the C4 coverage warnings ready?
+3. Report Section 5.4 says that Agent v1 "picked the wrong container". The accurate wording is "answered about a different shipment" (`docs/plans/2026-12-26_container_matching.md`, section 7). Do we correct it?
+4. The demo data says $20 per staff hour and the report's example $30. Both are illustrative. Finance of a real company decides.
+
+## 10. How we work
+
+1. **Plan, approve, build, review.** Write a short plan for a stage or component in `docs/plans/`, wait for approval, then build one step per pull request. Say what each step must show before it counts as done.
+2. **Architecture before details.** Name the component a task belongs to. No new shipping rule until the whole system runs, unless a test is wrong without it. Use the AI for meaning, not more word lists.
+3. **Old results must not move by accident.** Before and after a change, run the scenarios and the `tiny`, `demo` and CRM sets and compare the result files. We compare 119 files. Exports without a new optional file must give identical results. Explain each intended change.
+4. **Measure against the truth** with a separate scoring script. Report misses and false alarms too.
+5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
+6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
+7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
+8. **Tests.** The full suite has 1,065 tests (27 Dec 2026). Split over ten processes it takes about four minutes on our laptop; in one process it is much slower. While working, run the tests of the files you touch, and the full suite before a pull request.
+9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
+10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
+
+**Traps that cost us time**
+- The evaluator refuses changed exports: edited test data needs an approval. In tests use `reviewed_fixture()` from `tests/reviewed_fixture.py`, and name the folder `exports`.
+- Reviewed fixtures are matched by SHA-256. A changed line ending breaks them.
+- `docs/DATA_DICTIONARY.md` is generated. Edit the YAML.
+- On Windows set `PYTHONUTF8=1`, because messages contain Arabic and French.
+- The local model needs about 5 GB of GPU memory. Run one job at a time.
+- `tests/test_field_setups.py` fails if shipping words appear in the checking core. Put them in `fields/shipping/`.
+
+## 11. Tried and rejected
+
+| Idea | Why not |
+|---|---|
+| One permanent branch per field | Each core fix would have to be copied. Fields are folders in one branch |
+| Asking companies for salaries | Personal and confidential. One average cost per hour is enough |
+| Scraping tracking sites for real data | We respect terms of use and bot checks. A tracking page would also not show what was known when an old reply was sent |
+| Judging replies with an AI | Not repeatable and not traceable. The AI reads, rules decide |
+| Letting the AI write numbers or final reasons | 11 of 39 reasons in our trial were false |
+| Ranking ideas nobody tested, such as "fix the data feed" | There is no measured result. They become proposed tests |
+| One total for all savings | It would present freed time and estimates as cash |
+| Public support datasets as proof of accuracy | They have no record of the truth. We use them to test reading and wording only |
+| Phone notes as replies | A note is not what the customer heard. Such cases are listed, not judged |
+
+## 12. Words we use
+
+| Word | Meaning |
+|---|---|
+| Enquiry | One customer request, with every message, case and contact that belongs to it |
+| Send time | When the reply left. Only records visible then can prove it right or wrong |
+| Unknown | The records do not decide it. Never the same as failed or zero |
+| Low and high end | Low: only what is proven. High: if every unknown had gone wrong |
+| Arm, group | One way of handling enquiries: staff, agent v1, agent v2 |
+| Critical failure | One the company cannot accept, such as an answer about the wrong shipment. It stays visible after a person repaired it |
+| Repeat contact | The same request again within 7 days |
+| Criteria document | A short file with the company's limits, prices and priorities |
+| Export | The folder of files that the evaluator reads |
+| Run bundle | The saved result of one analysis, with fingerprints of its inputs |

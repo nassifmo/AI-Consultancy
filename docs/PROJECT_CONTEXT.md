@@ -1,5 +1,7 @@
 # Project Context
 
+**New here? Read [HANDOVER.md](HANDOVER.md) first.** It holds the current state and the next steps. This file keeps the history and the decisions log.
+
 ## Team
 - Students: Bahaa Hamdan, Mohamad Nassif
 - Advisor: Prof. Imad Moukadem (first meeting 22 Sept 2026, requested by Bahaa)
@@ -76,6 +78,8 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 - 2026-12-26: Stage 3 (C5, C6) follows `docs/plans/2026-12-26_stage3_value_and_recommendation.md`. The AI links prices, names causes and orders options; code fills in every number and checks every reason; only tested options are ranked.
 - 2026-12-26: The container fix came first in stage 3, because most failures in the demo were false and must not get a price. A reply that names only the booking is checked against the requested container. A booking has a status only when all its containers share it, otherwise it is unknown. The Fall figures stay as the Fall record.
 - 2026-12-26: What can be priced is a fixed list of nine quantities (`evaluator/quantities.py`), each with a low and a high end. One consequence sits on one line: a late escalation, a repeat contact or an unsolved enquiry counts only when the enquiry has no earlier failure. A delay known only after the first reply is a possible late escalation until the company decides.
+- 2026-12-27: `docs/HANDOVER.md` added, so that a new person or agent can continue from the repository alone. It is updated with each step.
+- 2026-12-26: Real data comes from a company or from public sets. We do not scrape shipping or tracking sites and never work around bot checks. A tracking page would also not show what was known when an old reply was sent. Airline messages with official US flight records are the first candidate for stage 5, and the records are not downloaded.
 - 2026-12-26: Container-matching fix paused on branch `fix/container-matching` until stage 4. (Changed the same day, see above.)
 - 2026-12-25: Test data can be exported in Salesforce form and converted back (`datagen/crm_export.py`, `pilot/salesforce.py`). Enquiry type and reply purpose are derived: fixed rules, then the local reader with a checked quote, then review. Phone cases are listed but not judged, because a call note is not a record of what the customer was told.
 - 2026-12-24: Branches unified. Code and documents live on the default branch `claude/epic-einstein-wq4205`; `fyp-78-project-documents` is a frozen snapshot kept because the final report cites it.
