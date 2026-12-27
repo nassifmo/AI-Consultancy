@@ -84,5 +84,5 @@ For each remaining weakness, ask: is it the design, the model or the data? If it
 - Table and column names stay as they are (`shipments.csv`, `booking_ref`, `container_refs`). An airline flight uses the same tables. Renaming them would change every evidence reference.
 - Advice texts in `recommendation.py` and some intake messages still speak of shipments. They change with stages 2 and 3.
 - The app uses the policy file; the criteria document works from the command line only.
-- Rates and priorities are read and saved, but no component uses them yet (stage 3).
+- Priorities are read and saved, but no component uses them yet. Prices are used since stage 3, step 3.
 - The airline setup does not read departure estimates, the most common airline statement. It has not been tested on real messages.

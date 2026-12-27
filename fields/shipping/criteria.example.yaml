@@ -33,5 +33,12 @@ service_limits:                   # shares from 0 to 1. Empty means not approved
   max_degradation:
   approval_ref:
 
-rates: []                         # e.g. {name: handling, amount: 20, currency: USD, per: hour, source: approval reference}
+currency: USD                     # of the cost records
+prices:                           # one sentence per price, in your own words. These examples are illustrative
+  - "Each wrong answer costs us about $50 in lost business."
+  - "We count $5 for every hour the arrival time is off by more than 6 hours, up to 24 hours per shipment."
+  - "Support staff cost $20 per hour on average, all included."
+  - "The invoice of the AI provider counts in full."
+  - "Refunds and credits paid to customers count in full."
+rates: []                         # the same as a table, e.g. {name: support staff, amount: 20, currency: USD, per: hour, source: approval reference}
 priorities: []                    # in the company's words, most important first

@@ -5,8 +5,9 @@ One short YAML file per company, reviewed by a person. It replaces the example l
 ``policy.json``: a company sets limits, not how evidence is checked.
 
 Nothing is filled in for the company. An empty service limit stays unset, and the decision step
-then reports that it is not approved. Rates and priorities are recorded for the financial and
-recommendation steps, which do not read them yet.
+then reports that it is not approved. ``evaluator.prices`` turns the price sentences and rates into
+prices that Finance approves. Priorities are recorded for the recommendation step, which does not
+read them yet.
 """
 
 from copy import deepcopy
@@ -81,7 +82,9 @@ class CompanyCriteria(_Strict):
     critical_failures: list[Text]
     outcome: Literal["verified_resolution", "first_answer_accuracy"] = "verified_resolution"
     service_limits: ServiceLimits = ServiceLimits()
-    rates: list[Rate] = []
+    currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] | None = None  # of the cost records
+    prices: Annotated[list[Text], Field(max_length=100)] = []  # one sentence per price, in the company's own words
+    rates: Annotated[list[Rate], Field(max_length=100)] = []   # the same as a table
     priorities: list[Text] = []
 
 
