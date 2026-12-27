@@ -1,9 +1,9 @@
 # AGENTS.md — FYP 78: KPI-Based Valuation of AI Deployments
 
 Shared context for every coding agent (Claude Code, Codex, Cursor, Copilot, Gemini, ...) and every person on the team.
-Read this file first, then the documents it points to for the task at hand. Keep it current: see "Updating this file".
+Read this file first, then **`docs/HANDOVER.md`**: the whole project in one document, with its state, the next steps in detail, agreed designs, test results, weak points and open questions. Then read the plan of the step you work on. Keep them current: see "Updating this file".
 
-Last updated: 26 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
+Last updated: 27 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
 
 ## 1. The project in one paragraph
 
@@ -19,8 +19,10 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 
 | What | Where |
 |---|---|
+| **Full handover** (state, next steps, designs, lessons, open questions) | `docs/HANDOVER.md` |
 | Code | repository root (`evaluator/` common core, `fields/` one setup per field, `datagen/`, `pilot/`, `replay/`, `app.py`, `tests/`) |
 | **Current work plan** (architecture first, five stages) | `docs/plans/2026-12-26_architecture_first.md` |
+| Plans with results: stage 2 (C1, C2), stage 3 (C5, C6), container rules | `docs/plans/2026-12-26_stage2_intake_and_verification.md`, `..._stage3_value_and_recommendation.md`, `..._container_matching.md` |
 | Fall final report (PDF, 108 pp.) — **the authoritative design** | `docs/reports/2026-12-08_FYP78_Final_Report_Fall_2026.pdf` |
 | Report LaTeX source, figures, meeting minutes (9 records) | `docs/reports/2026-12_final_report_latex/` |
 | Fall defense deck (HTML) | `docs/presentations/2026-12-08_FYP78_Fall_Defense.html` |
@@ -109,12 +111,16 @@ python -m streamlit run app.py --server.address 127.0.0.1
 
 ## 8. Working conventions
 
+- **Plan first:** write a short plan for a stage or component, wait for approval, then build one step per pull request. Architecture before details.
+- **Old results must not move by accident:** compare result files before and after a change, and explain each intended difference.
+- **Ask a person before** merging, downloading, installing, spending on hosted models, or sending anything to a company.
+- **Commits and pull requests** carry the student's account only, without tool signatures or co-author lines.
 - **Branches:** make a branch per task and open a pull request into `claude/epic-einstein-wq4205`. Do not push straight to the default branch. Code and documents live together on it (documents under `docs/`); never commit to the frozen `fyp-78-project-documents` snapshot.
 - **Parallel agents:** one agent per set of files. Use `git worktree` so two agents never edit the same checkout.
-- **Decisions:** record each new design decision as one dated line in the decisions log of `docs/PROJECT_CONTEXT.md`, and update this file when the architecture, status, rules or plan change.
+- **Decisions:** record each new design decision as one dated line in the decisions log of `docs/PROJECT_CONTEXT.md`, and update this file and `docs/HANDOVER.md` when the architecture, status, rules or plan change.
 - **Writing for the advisor:** concise, main points first, "we" voice. Word output is black and white, 12 pt minimum, with only a page number in the footer.
 - **Wording in reports:** describe limitations as external (synthetic data until a company authorizes, illustrative rates until Finance approves). Use they/them for people unless their pronouns are known.
 
 ## Updating this file
 
-Edit `AGENTS.md` in the same pull request as the change it describes. Keep it short: facts an agent needs to act correctly, and links to the rest. `CLAUDE.md` imports this file, so Claude Code and other agents read the same text.
+Edit `AGENTS.md` in the same pull request as the change it describes. Keep it short: facts an agent needs to act correctly, and links to the rest. Details, results and next steps belong in `docs/HANDOVER.md`. `CLAUDE.md` imports this file, so Claude Code and other agents read the same text.

@@ -1,5 +1,7 @@
 # Shipment enquiry benchmark
 
+**New to the project?** Read [AGENTS.md](AGENTS.md) and [the handover](docs/HANDOVER.md): what we build, where it stands and what comes next. This page explains how to run it.
+
 The app extends Mohamad Nassif's [data handoff at commit 26e0206](https://github.com/nassifmo/AI-Consultancy/tree/26e0206a311f75641e1f4321b79eb95aabc60ac3) as its base. The original library, coverage cases and case outcome snapshots test earlier rule versions. The [grading cases](datagen/scenarios/eta_accuracy.yaml) exercise the contextual rubric in the [scoring rules](RULES_FOR_REVIEW.md). Each export identifies its applicable rule version.
 
 The [evaluator](EVALUATOR_GRADING.md) links the exported records, verifies each enquiry and selects grading methods by request and criterion. The output includes source references, the initial findings, the final outcome, and recorded human work.
