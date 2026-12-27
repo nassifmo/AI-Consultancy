@@ -46,7 +46,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | C2 Whole conversations | `evaluator/conversations.py`, `conversation_reader.py`, `conversation_rules.py`, `conversation_results.py` | `--conversations --ollama-model qwen2.5:7b-instruct` |
 | C3 Metrics | `evaluator/metrics.py`, `cohorts.py` | part of `--analyze` |
 | C4 Comparison | `evaluator/comparisons.py`, `attribution.py`, `replay/` | part of `--analyze`; `docs/REPLAY_QUICKSTART.md` |
-| C5 Value | `evaluator/economics.py` (cost ledger), `finance_package.py`, `quantities.py` | `python -m evaluator.quantities <run folder>` |
+| C5 Value | `evaluator/economics.py` (cost ledger), `finance_package.py`, `quantities.py` (what is counted), `prices.py` and `price_text.py` (approved prices) | `python -m evaluator.quantities <run folder>`; `python -m evaluator.prices --help` |
 | C6 Recommendation | `evaluator/decisions.py` (ten gates), `decision_store.py`, `recommendation.py` (three fixed cause rules) | `python -m evaluator.decisions --help` |
 | App | `app.py`, `intake_ui.py`, `ui_review.py` | `python -m streamlit run app.py --server.address 127.0.0.1` |
 | Test data | `datagen/` (generator, 56 scenarios with 61 expected results, CRM-shaped export) | `python -m datagen.scenario_library --write` |
@@ -65,6 +65,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | 8 Dec | Fall final report (108 pages) and defense deck. **The report is the authoritative design** |
 | 22 – 25 Dec | Shared context for agents; which data a company can realistically give; Salesforce-shaped data and converter |
 | 26 Dec | Order changed to **architecture first**: build C1 to C6 end to end, test, then improve the weakest part. Stage 1 and stage 2 built and merged; stage 3 planned; its steps 1 and 2 built |
+| 27 Dec | Stage 3, step 3 built: prices from the company's own sentences |
 
 Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
 
@@ -76,11 +77,11 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 |---|---|
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
-| **3. C5 and C6** | Steps 1 (container rules) and 2 (quantities) are built. Step 3 (prices) is next. Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
+| **3. C5 and C6** | Steps 1 (container rules), 2 (quantities) and 3 (prices) are built. Step 4 (value) is next. Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
 | **4. Test the whole system** | Not started |
 | **5. Decide about data** | Not started |
 
-**Open pull requests on 27 Dec 2026**, stacked in this order, so merge them in this order: 13 (stage 3 plan), 14 (container rules), 15 (quantities), then the one that adds this document. Run `gh pr list` for the current state: this paragraph gets old quickly.
+**Open pull requests on 27 Dec 2026**, stacked in this order, so merge them in this order: 13 (stage 3 plan), 14 (container rules), 15 (quantities), 16 (this document), then the one for prices. Run `gh pr list` for the current state: this paragraph gets old quickly.
 
 ## 5. What comes next
 
@@ -88,8 +89,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 
 | Step | Build | Notes for whoever builds it |
 |---|---|---|
-| **3. Prices** | The criteria document gets sentences in the company's own words, such as "a wrong reply costs us about $50". The local AI links each sentence to one of the nine quantities, asked in two orders and with an exact quote. Code reads the amount, unit and currency. A person answers what is open. Finance approves the exact file | The AI never writes a number. In a trial of 15 sentences: 8 linked right, 0 wrong, 7 left for a person. Never accept a price for an individual's salary. Two prices for one thing are a question to Finance |
-| **4. Value** | Pass A and pass B with a low and a high end; cash, staff time and estimates apart; half-estimate test; break-even where a price is missing | Build totals **enquiry by enquiry** with `place()` and `outcomes()` in `evaluator/quantities.py`: the ends of single lines cannot be added. The worked example in report Section 3 (Table "Worked example of Passes A and B") must come out to the cent: $6.00 and $3.40 per enquiry |
+| **4. Value** | Pass A and pass B with a low and a high end; cash, staff time and estimates apart; half-estimate test; break-even where a price is missing | Build totals **enquiry by enquiry** with `place()` and `outcomes()` in `evaluator/quantities.py`: the ends of single lines cannot be added. The worked example in report Section 3 (Table "Worked example of Passes A and B") must come out to the cent: $6.00 and $3.40 per enquiry. Prices come from `approved_prices()` in `evaluator/prices.py`. A staff price that differs from the labour rate in the export is a question to Finance |
 | **5. Causes** | Rules read the agent's run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open | A reply that repeats current data was almost always correct (1 of 27 wrong), so such a failure means "check the evaluator or the records". **Agree with Mohamad who builds steps 5 and 6** |
 | **6. Ranking** | Today's gates first. Then the reference ranking from the company's weights, and five AI runs in changing order. Code fills in numbers and rejects false reasons | Only tested options are ranked. In a trial only 28 of 39 reasons written by the AI were true, so each is checked before anyone reads it. Needs the coverage warnings of C4 (Mohamad, task T1) |
 | **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes one readable page | The decision goes into the existing store |
@@ -167,6 +167,7 @@ These were decided with their reasons. Change one only with a new entry in the d
 | The local model misses or doubts complaints without a question | About a third of customer messages in longer talks went to review (target: 25%) | Tune on the 60 labelled conversations |
 | Real messages rarely say who wrote them | 18 statements in 129,330 company messages | Ask the company which accounts are AI |
 | Wording rules alone are weak on real text | They settle 29% of 14,798 real first messages | Rules and AI together, the rest to a person |
+| The AI can link price sentences if it may only choose, twice, and code reads the numbers | 61 invented sentences: 0 wrong, 28 of 39 prices complete, the rest asked | A person answers the rest; Finance sees every sentence |
 | Unknown file formats can be mapped | A German format kept aside: 61 of 65 columns right, 0 wrong, 4 left open | Questions to a person instead of guesses |
 
 Details and more numbers: section 6 of `AGENTS.md`, `docs/CRM_DATA_MODEL.md`, and the result sections of each plan in `docs/plans/`.
@@ -186,7 +187,8 @@ Listed by where we expect to fix them.
 | Status words with an underscore (`gated_in`) are not recognised in replies | 2 replies in `tiny` | Stage 4 |
 | Memory while writing large outputs | 1.7 GiB peak, target 1 GiB | T1, Mohamad |
 | Defects that sit across files | 78.9% found, target 99% | T1, Mohamad |
-| App screens | No screen for conversation results, criteria document or quantities | After stage 3 |
+| Price conditions in unusual words, such as "on Fridays" | Not noticed; Finance sees the sentence | Stage 4 |
+| App screens | No screen for conversation results, criteria document, quantities or prices | After stage 3 |
 | The airline setup | Status and arrival only; not tested on real messages; no departure estimates | T6 |
 
 ## 9. Open questions
@@ -213,7 +215,7 @@ Listed by where we expect to fix them.
 5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
 6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
 7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
-8. **Tests.** The full suite has 1,065 tests (27 Dec 2026). Split over ten processes it takes about four minutes on our laptop; in one process it is much slower. While working, run the tests of the files you touch, and the full suite before a pull request.
+8. **Tests.** The full suite has 1,150 tests (27 Dec 2026). Split over ten processes it takes about four minutes on our laptop; in one process it is much slower. While working, run the tests of the files you touch, and the full suite before a pull request.
 9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
 10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
 

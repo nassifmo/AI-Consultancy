@@ -72,7 +72,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 |---|---|---|
 | **1. Container fix** | Finish `fix/container-matching` with its approved rules | The targets of its own plan are met: at most 130 unknown and 20 false failures in the demo. **Built 26 Dec 2026: 122 and 18** |
 | **2. Quantities** | A fixed list of what can be priced: wrong replies, arrival-time hours beyond the tolerance, staff minutes, credits, AI invoices, repeat contacts, late escalations, unsolved enquiries, actions claimed but not done. Each has a low and high count and its enquiry IDs. No money yet | Counts equal hand counts. A test shows that no consequence sits on two lines. **Built 26 Dec 2026** (section 8) |
-| **3. Prices** | The criteria document gets a section in the company's own words. The AI links each sentence to a quantity, in two orders and with an exact quote. Code checks amount, unit and currency. A person answers what is open, then Finance approves the exact file | A changed file loses its approval. No sentence is linked wrongly without a question |
+| **3. Prices** | The criteria document gets a section in the company's own words. The AI links each sentence to a quantity, in two orders and with an exact quote. Code checks amount, unit and currency. A person answers what is open, then Finance approves the exact file | A changed file loses its approval. No sentence is linked wrongly without a question. **Built 27 Dec 2026** (section 9) |
 | **4. Value** | Pass A for today's workflow and pass B for each alternative: low and high cost, the three kinds of money, the half-estimate test, and a break-even where a price is missing | The worked example of the report is reproduced to the cent |
 | **5. Causes** | Rules read the run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open, with enquiry IDs and quotes. A person confirms a cause that repeats | Seeded cases get the right cause. No cause appears without its evidence |
 | **6. Ranking** | Limits first, using today's gates. Then the reference ranking from the company's weights, and five AI runs in changing order. The AI names an option, a column and a priority. Code fills in the number and rejects a false reason | The three cases below behave as required |
@@ -173,3 +173,52 @@ No reply in the demo claims an action, and Finance supplied no credits.
 | Not solved | Of the 19 proven, 7 really failed. 9 were solved after the 7 days, and 3 have a closing code that says "unresolved" although the truth says solved |
 
 **What this means for step 4:** the low ends are mostly right, and the high ends are wide. Repeat contacts are the largest gap, planned for stage 4.
+
+## 9. Step 3 as built: the prices
+
+The company writes one sentence per price in its criteria document (`prices:`), in English or French. `evaluator/prices.py` turns them into a price sheet:
+
+```
+python -m evaluator.prices draft <sheet.json> --criteria <criteria.yaml> --ollama-model qwen2.5:7b-instruct
+python -m evaluator.prices answer <sheet.json> --sentence 3 --by "<name>" --quantity staff_minutes --amount 22 --per hour
+python -m evaluator.prices approve <sheet.json> --criteria <criteria.yaml> --approver "<Finance name>" --reference "<where the approval is>"
+```
+
+**Who does what**
+
+| Who | Does | Never does |
+|---|---|---|
+| Local AI | Chooses which of the nine quantities a sentence prices. It is asked twice, with the choices in opposite order, and quotes the sentence | Write a number |
+| Fixed rules (`price_text.py`) | Read amount, currency, unit, tolerance and cap from the words | Guess |
+| A person | Answers what is open | |
+| Finance | Approves the exact document and the exact sheet | |
+
+**What becomes a question**
+- The two AI answers differ, or a quote is not in the sentence.
+- Two amounts, a limit ("up to $500"), a percentage, or a number that nothing explains.
+- A total or a period ("per year"), or no sign that the amount is for one.
+- A person's pay. We ask for the average cost of a staff hour instead.
+- Another currency. We never convert.
+- A condition ("only", "except"), or a price that no longer counts.
+- Money that fits none of the nine quantities. It is never dropped silently.
+- Two different prices for the same quantity.
+- An arrival-time price without its tolerance.
+
+**Approval:** a changed document, a changed sheet or a new answer ends it. A sheet edited by hand is refused. Example prices are marked as illustrative, and results that use them must say so.
+
+**Measured** with Qwen2.5-7B on 61 invented sentences. We wrote them before the reader and used them once, after it was frozen (`validation/price_links.py`). Another 24 sentences served for tuning.
+
+| 61 test sentences | Right | Left for a person | Wrong without a question |
+|---|---|---|---|
+| 39 real prices, English and French | 28 | 11 | **0** |
+| 14 traps, such as pay, yearly totals and "up to" | | 14 | **0** |
+| 8 sentences without a price for us | 4 | 4 | **0** |
+
+- After the test we made three rules stricter: ordinary words such as "try" are no currency, unreadable amounts still count as money, and conditions are asked about. Replaying the saved AI answers gives the same table.
+- Zero wrong of 61 still allows a true rate of up to about 6% (95% interval). We wrote both the sentences and the rules, so a company's own sentences may be harder. Finance therefore sees every sentence next to its formula.
+- **Not noticed:** a condition without one of our words, such as "on Fridays". Arabic sentences are untested.
+
+**For step 4**
+- `approved_prices(sheet, document)` gives the approved prices by quantity. Pass the arrival-time tolerance and cap to `count_quantities`.
+- Leave a quantity without a price out of the total, and show its break-even.
+- The staff price can differ from the labour rate inside the export ($20 in the demo, $30 in the report). Step 4 must ask Finance and never choose.

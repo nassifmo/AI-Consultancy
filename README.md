@@ -100,6 +100,12 @@ To count what a company can put a price on, use the saved run bundle. Each count
 .venv/Scripts/python.exe -m evaluator.quantities runs/<run-folder> --eta-tolerance-hours 6 --output quantities.json
 ```
 
+To turn the price sentences of a criteria document into approved prices, with a local model. Doubtful sentences come back as questions, `answer` settles them and `approve` records Finance's approval. The rules are in [section 9 of the stage 3 plan](docs/plans/2026-12-26_stage3_value_and_recommendation.md).
+
+```powershell
+.venv/Scripts/python.exe -m evaluator.prices draft finance_packages/prices.json --criteria fields/shipping/criteria.example.yaml --ollama-model qwen2.5:7b-instruct
+```
+
 To see what whole conversations show (`messages.csv`), with a local model:
 
 ```powershell
