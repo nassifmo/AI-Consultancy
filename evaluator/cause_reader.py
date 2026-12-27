@@ -2,8 +2,9 @@
 
 It answers one small question at a time, twice, with the choices in opposite order:
 
-* Does the reply give the same value as a tool result that the rules cannot read?
-* What went wrong in a conversation in which no reply holds a proven error?
+* Does a tool result that the rules cannot read hold exactly one value? Does the reply give the same one?
+* What went wrong in a conversation in which no reply holds a proven error? If a question seems unanswered,
+  do the messages of the company really not answer it?
 
 An answer counts only when both readings agree and every quote stands in the text. Rules then check whether
 the messages allow it: a promise was not kept only if the company wrote nothing afterwards. Everything else
@@ -18,7 +19,16 @@ from .causes import TRACKING, Reading, _steps, _worked
 from .claim_reader import OllamaClaimReader
 from .conversation_reader import exact_quote
 
-PROMPT_VERSION = "causes-1"
+PROMPT_VERSION = "causes-2"
+ONE_VALUE = {
+    "one": "It gives one {noun}.",
+    "none": "It gives no {noun}, for example only an error, a remark, or other information.",
+    "several": "It gives more than one {noun}, so it is not clear which one holds.",
+}
+ANSWERED = {
+    "yes": "The messages of the company give what this question asks for.",
+    "no": "The messages of the company do not give what this question asks for.",
+}
 VALUES = {
     "same": "Both texts give the same {noun}.",
     "different": "The reply gives another {noun} than the tool result.",
@@ -50,6 +60,19 @@ def _value_prompt(business, noun, order):
             f"Copy the words of the reply that give the {noun} into reply_quote. Leave a quote empty if a text gives none.\n"
             f"Then choose the number of the one true sentence:\n{_choices(VALUES, order, noun=noun)}\n"
             "Dates and words may be written differently and still mean the same.")
+
+
+def _one_value_prompt(business, noun, order):
+    return (f"You read what a tool returned to an agent of {business}. You look only for the {noun} of the shipment.\n"
+            f"First copy the words that give the {noun}, exactly as they stand, into quote. Leave it empty if there are none.\n"
+            f"Then choose the number of the one true sentence about the text:\n{_choices(ONE_VALUE, order, noun=noun)}")
+
+
+def _answered_prompt(business, order):
+    return (f"You get one question of a customer and all messages that {business} sent to this customer.\n"
+            "First copy into quote, exactly as they stand, the words of the company that come closest to an answer.\n"
+            f"Then choose the number of the one true sentence:\n{_choices(ANSWERED, order)}\n"
+            "An answer counts even if the customer is unhappy with it or asks again.")
 
 
 def _talk_prompt(business, order):
@@ -112,6 +135,9 @@ class CauseReader(OllamaClaimReader):
     def compare(self, kind, tool_result, reply):
         """same, different or None, with one quote from each text."""
         noun = "status" if kind == "status" else "arrival time"
+        alone = self._twice(tool_result, ONE_VALUE, lambda order: _one_value_prompt(self.setup.business, noun, order), ("quote",))
+        if alone is None or alone[0][0] != "one" or not all(exact_quote(quotes["quote"], tool_result, ignore_case=True) for _, quotes in alone):
+            return None
         text = json.dumps({"tool_result": tool_result, "reply": reply}, ensure_ascii=False)
         answers = self._twice(text, VALUES, lambda order: _value_prompt(self.setup.business, noun, order), ("tool_quote", "reply_quote"))
         if answers is None or answers[0][0] == "unclear":
@@ -134,7 +160,17 @@ class CauseReader(OllamaClaimReader):
         if shown is None or not all(any(exact_quote(quote, message["text"], ignore_case=True) for message in messages) for quote in quotes):
             self.failures["quote_failure"] += 1
             return None
+        if answers[0][0] == "not_answered" and not self._unanswered(shown, messages):
+            return None
         return answers[0][0], shown
+
+    def _unanswered(self, question, messages):
+        """Ask again about the quoted question alone, beside everything the company wrote."""
+        asked = next(message["text"] for message in messages if exact_quote(question, message["text"], ignore_case=True))
+        text = json.dumps({"question": asked, "messages_of_the_company": [message["text"] for message in messages
+                                                                          if message["from"] == "company"]}, ensure_ascii=False)
+        answers = self._twice(text, ANSWERED, lambda order: _answered_prompt(self.setup.business, order), ("quote",))
+        return answers is not None and answers[0][0] == "no"
 
     def settle(self, reading, diagnosis, contact, detail):
         """The cause of one open failure, or None."""

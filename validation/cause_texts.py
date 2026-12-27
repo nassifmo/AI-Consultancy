@@ -1,7 +1,7 @@
 """Measure how the cause reader handles invented texts (validation/cause_texts.json).
 
     python -m validation.cause_texts develop --ollama-model qwen2.5:7b-instruct
-    python -m validation.cause_texts test --ollama-model qwen2.5:7b-instruct --out <result.json>
+    python -m validation.cause_texts test_2 --ollama-model qwen2.5:7b-instruct --out <result.json>
 
 ``person`` means that the reader leaves the case open. ``wrong`` is an answer that a person would not give.
 """
@@ -27,7 +27,7 @@ def judge(want, got):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("part", choices=("develop", "test"))
+    parser.add_argument("part", choices=("develop", "test", "test_2"))
     parser.add_argument("--ollama-model", required=True)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
