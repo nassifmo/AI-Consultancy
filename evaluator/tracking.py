@@ -244,6 +244,16 @@ class Tracking:
             if not container or container in allowed_containers:
                 yield event
 
+    def change_times(self, target, through):
+        """Every moment up to ``through`` at which a snapshot of this item can change, and ``through`` itself.
+
+        Events of the other units count too: they can change the status of the whole booking.
+        """
+        events = self._visible(_key(target.shipment["booking_ref"]), through)
+        moments = {moment for event in events for moment in (event.available, event.occurred)
+                   if moment is not None and moment <= through}
+        return sorted(moments | {through})
+
     def _visible(self, booking, as_of):
         """Every event of the booking that the records do not place after ``as_of``."""
         for event in self.events.get(booking, ()):

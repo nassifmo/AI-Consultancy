@@ -112,6 +112,12 @@ To see what each workflow costs and what an alternative is worth, with the appro
 .venv/Scripts/python.exe -m evaluator.value runs/<run-folder> --criteria fields/shipping/criteria.example.yaml --prices finance_packages/prices.json --today human_baseline --output finance_packages/value.json
 ```
 
+To see why handling failed, from the agent's run log, with proposed tests. Add `--ollama-model qwen2.5:7b-instruct` to let the local AI read what the rules leave open. How to read it: [section 11 of the stage 3 plan](docs/plans/2026-12-26_stage3_value_and_recommendation.md).
+
+```powershell
+.venv/Scripts/python.exe -m evaluator.causes find runs/<run-folder> --exports <the same approved exports> --eta-tolerance-hours 6 --output runs/causes.json
+```
+
 To see what whole conversations show (`messages.csv`), with a local model:
 
 ```powershell

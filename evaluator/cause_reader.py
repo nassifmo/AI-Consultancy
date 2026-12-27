@@ -11,11 +11,12 @@ the messages allow it: a promise was not kept only if the company wrote nothing 
 stays open for a person.
 """
 
+from hashlib import sha256
 import json
 
 import requests
 
-from .causes import TRACKING, Reading, _steps, _worked
+from .causes import Reading
 from .claim_reader import OllamaClaimReader
 from .conversation_reader import exact_quote
 
@@ -104,7 +105,11 @@ class CauseReader(OllamaClaimReader):
         super().__init__(model, max_reads=max_reads, setup=setup)
 
     def run_record(self):
-        return {**super().run_record(), "prompt_version": PROMPT_VERSION}
+        business = self.setup.business
+        asked = [*(_value_prompt(business, noun, VALUES) + _one_value_prompt(business, noun, ONE_VALUE) for noun in ("status", "arrival time")),
+                 _talk_prompt(business, TALKS), _answered_prompt(business, ANSWERED)]
+        return {**super().run_record(), "prompt_version": PROMPT_VERSION,
+                "prompt_schema_sha256": sha256("\n".join(asked).encode("utf-8")).hexdigest()}
 
     def _twice(self, text, options, prompt, quotes):
         """The one choice on which both readings agree, with the quotes of the first. None: no agreement."""
@@ -191,12 +196,13 @@ class CauseReader(OllamaClaimReader):
         seen = f'The AI read "{quotes["tool_quote"]}" in the tool result and "{quotes["reply_quote"]}" in the reply.'
         if answer == "different":
             return Reading("reply_changed_data", seen, reading.refs)
-        _, reply = detail
+        # Both texts give the same value, so the value read in the reply is what the tool returned.
+        name, reply = detail
         row = diagnosis.replies[reply["response_id"]]
-        run = diagnosis._run(contact, row)
-        age = diagnosis.age(ask["kind"], diagnosis._target(contact, row["sent_at"]), _worked(_steps(run, TRACKING))[-1], run,
-                            diagnosis.data.time("responses", row["sent_at"]))
-        return None if age.cause is None else Reading(age.cause, f"{seen} {age.why}", [*reading.refs, *age.refs])
+        target = diagnosis._target(contact, row["sent_at"])
+        data = diagnosis._data(ask["kind"], diagnosis._claimed(ask["kind"], name, row, reply, target), target,
+                               diagnosis._run(contact, row), diagnosis.data.time("responses", row["sent_at"]))
+        return None if data.cause is None else Reading(data.cause, f"{seen} {data.why}", [*reading.refs, *data.refs])
 
 
 def conversation(diagnosis, contacts):

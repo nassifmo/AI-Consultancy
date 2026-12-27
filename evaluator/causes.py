@@ -38,6 +38,7 @@ WHERE = {"data": "the data or the lookup", "agent": "the prompt or the model", "
          "check": "our evaluator or the records"}
 SAME_TIME = 60  # seconds: a message may leave out the seconds of an arrival time
 LOOKUP, TRACKING, OPEN_CASE, ROUTE_CASE = "lookup_shipment", "get_tracking_status", "create_case", "escalate_case"
+HANDOVER = "handoff_to_human"
 
 
 @dataclass(frozen=True)
@@ -142,6 +143,18 @@ def _steps(run, *tools):
 
 def _worked(steps):
     return [step for step in steps if step.get("success") is True]
+
+
+def _attempt(run, tool):
+    """What the log shows about one action: worked, failed, never, or unclear when steps are missing."""
+    steps = _steps(run, tool)
+    return "worked" if _worked(steps) else "failed" if steps else "never" if _complete(run) else "unclear"
+
+
+def _before_reply(run, tool):
+    """The steps with this tool before the last message was sent. A later step did not shape the reply."""
+    sent = max((number for number, step in enumerate(run["steps"]) if step.get("tool_name") == "send_message"), default=len(run["steps"]))
+    return [step for step in run["steps"][:sent] if step.get("tool_name") == tool]
 
 
 def _complete(run):
@@ -267,7 +280,7 @@ class Diagnosis:
     def _wrong_item(self, contact, target, row, run, refs):
         """Where the other item came in: the search, its result, the data request or the reply."""
         asked = f"The customer asked about {self._name(target)}"
-        lookups = _steps(run, LOOKUP)
+        lookups = _before_reply(run, LOOKUP)
         if lookups and not _worked(lookups):
             return Reading("tool_failed", f"{asked}. The lookup failed, and the agent answered anyway.", refs)
         if lookups:
@@ -283,7 +296,7 @@ class Diagnosis:
             if not self._matches(target, found):
                 return Reading("other_item_found", f"{asked} and the agent searched for it. The lookup returned {self._name(found)}.",
                                [*refs, reference("shipments", found.shipment)])
-        requested = [self._resolve(step.get("tool_input")) for step in _worked(_steps(run, TRACKING))]
+        requested = [self._resolve(step.get("tool_input")) for step in _worked(_before_reply(run, TRACKING))]
         named = [self._resolve(row.get(name)) for name in ("shipment_reference", "container_reference") if row.get(name)]
         named += [self._resolve(word) for word in self.tracking.references_in_text(row.get("message_text"))]
         for what, items in (("requested the data of", requested), ("answered about", named)):
@@ -309,7 +322,7 @@ class Diagnosis:
     def _value(self, kind, claimed, target, contact, row, run, refs, *, decision=False):
         """Whether the reply changed the data, or the data was already wrong."""
         noun = "status" if kind == "status" else "arrival time"
-        steps = _steps(run, TRACKING)
+        steps = _before_reply(run, TRACKING)
         if not steps:
             if not _complete(run):
                 return Reading(None, "The run log is incomplete.", refs)
@@ -347,7 +360,7 @@ class Diagnosis:
             return Reading(None, f"The records do not show one certain {noun} for that time.", refs)
         if _same(kind, value, current):
             return Reading("check_evaluator", f"The agent received the {noun} that our records show for that time.", refs)
-        times = sorted({event.available for event in self.tracking._scoped(target, sent) if event.available is not None})
+        times = self.tracking.change_times(target, sent)
         history = [getattr(self.tracking.snapshot(target, at), kind) for at in times]
         shown = max((index for index, known in enumerate(history) if _same(kind, value, known)), default=None)
         if shown is None:
@@ -362,25 +375,18 @@ class Diagnosis:
         return Reading("old_data", f"The tool returned {_say(kind, value)}. Our records had replaced it {hours:.1f} hours before the "
                                    f"reply, and show {_say(kind, current)} for that time.", refs)
 
-    def age(self, kind, target, step, run, sent):
-        """The same question when only a person or the AI could read the value: did the records change after the data was taken?"""
-        taken = self.data.time("agent_runs", step.get("snapshot_time"))
-        if target is None or taken is None:
-            return Reading(None, "The log does not say how old the data was.")
-        return self._data(kind, getattr(self.tracking.snapshot(target, taken), kind), target, run, sent)
-
     def _action(self, reply, run, refs):
-        claimed = {claim["value"] for claim in reply.get("claims") or () if claim.get("kind") == "action"
-                   and claim.get("verdict") == "contradicted"}
         tools = {"opened_case": OPEN_CASE, "routed_to_operations": ROUTE_CASE}
-        steps = _steps(run, *(tools[name] for name in claimed if name in tools)) if claimed else _steps(run, OPEN_CASE, ROUTE_CASE)
-        if not steps:
-            if not _complete(run):
-                return Reading(None, "The run log is incomplete.", refs)
-            return Reading("action_not_done", "The log shows no attempt at the action that the reply claims.", refs)
-        if any(step.get("success") is not True for step in steps):
+        claimed = {tools[claim["value"]] for claim in reply.get("claims") or () if claim.get("kind") == "action"
+                   and claim.get("verdict") == "contradicted" and claim["value"] in tools}
+        attempts = {_attempt(run, tool) for tool in claimed or tools.values()}
+        if "never" in attempts and (claimed or attempts == {"never"}):
+            return Reading("action_not_done", "The log shows no attempt at an action that the reply claims.", refs)
+        if "failed" in attempts:
             return Reading("tool_failed", "The action failed in the log, and the reply claims it was done.", refs)
-        return Reading("check_evaluator", "The log says that the action worked, and the case records do not show it.", refs)
+        if attempts == {"worked"}:
+            return Reading("check_evaluator", "The log says that the action worked, and the case records do not show it.", refs)
+        return Reading(None, "The log does not show clearly which action was tried.", refs)
 
     def _late_escalation(self, contact, review):
         details = review["verification"]
@@ -393,16 +399,18 @@ class Diagnosis:
         if run is None:
             return Reading(None, "No run log matches the first reply.", [*deadline_refs, reference("responses", first)])
         refs = [reference("responses", first), reference("agent_runs", run), *deadline_refs]
-        steps = _steps(run, OPEN_CASE, ROUTE_CASE)
-        if any(step.get("success") is not True for step in steps):
-            return Reading("tool_failed", "The agent tried to escalate, and the tool failed.", refs)
-        if {step["tool_name"] for step in steps} == {OPEN_CASE, ROUTE_CASE}:
-            return Reading("check_evaluator", "The log says that the agent escalated, and the case records do not show it in time.", refs)
         known = _moment(details["deadlines"]["escalation"].get("trigger_at"))
         if known is not None and known > self.data.time("responses", first["sent_at"]):
             return Reading("delay_after_reply", f"The reply was sent before the delay was known ({_say('eta', known)}).", refs)
+        if _attempt(run, HANDOVER) == "worked":
+            return Reading("staff_escalated_late", "The agent handed the enquiry to staff, and the escalation was late or missing.", refs)
+        attempts = {_attempt(run, tool) for tool in (OPEN_CASE, ROUTE_CASE)}
+        if "failed" in attempts:
+            return Reading("tool_failed", "The agent tried to escalate, and the tool failed.", refs)
+        if attempts == {"worked"}:
+            return Reading("check_evaluator", "The log says that the agent escalated, and the case records do not show it in time.", refs)
         target = self._target(contact, first["sent_at"])
-        requests = _worked(_steps(run, TRACKING))
+        requests = _worked(_before_reply(run, TRACKING))
         output = read_output(requests[-1].get("tool_output")) if requests else None
         plan = None if target is None else self.data.time("shipments", target.shipment.get("planned_arrival"))
         limit = None if plan is None else plan + timedelta(hours=self.verifier.settings["delay_hours"])
@@ -421,7 +429,7 @@ class Diagnosis:
         elif not _complete(run):
             return Reading(None, "The run log is incomplete.", refs)
         else:
-            tried = "opened a case and did not pass it on" if steps else "did not try to escalate"
+            tried = "opened a case and did not pass it on" if "worked" in attempts else "did not try to escalate"
             return Reading("escalation_not_tried", f"The agent received {_say('eta', output['eta'])}, which is beyond the agreed delay, "
                                                    f"and {tried}.", refs)
         why.why += " So the agent did not see the delay."
@@ -442,9 +450,6 @@ class Diagnosis:
 
 
 # ---------------------------------------------------------------- everything together
-
-KINDS = {"wrong_reply": "Wrong reply", "arrival_time": "Arrival-time error", "action_claim": "Action claimed but not done",
-         "escalation": "Late or missed escalation", "asked_again": "Customer asked again", "not_solved": "Not solved"}
 
 
 def find_causes(analysis, data, policy, *, eta_tolerance_hours=None, reader=None) -> dict:
