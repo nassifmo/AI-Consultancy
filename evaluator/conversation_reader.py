@@ -144,7 +144,7 @@ class ConversationReading:
 _STRAIGHT = str.maketrans("’‘“”", "''\"\"")  # one character for one character, so positions stay the same
 
 
-def exact_quote(quote: object, text: str) -> str | None:
+def exact_quote(quote: object, text: str, *, ignore_case: bool = False) -> str | None:
     """The quoted words as they stand in the text. Only spacing and straight or curly quote marks may differ."""
     parts = re.findall(r"\w+|[^\w\s]", quote.translate(_STRAIGHT)) if isinstance(quote, str) else []
     if len("".join(parts)) < 2:
@@ -152,7 +152,7 @@ def exact_quote(quote: object, text: str) -> str | None:
     pattern = re.escape(parts[0])
     for before, part in zip(parts, parts[1:]):  # "here ." may be quoted as "here."; two words stay two words
         pattern += (r"\s+" if before[-1].isalnum() and part[0].isalnum() else r"\s*") + re.escape(part)
-    match = re.search(pattern, text.translate(_STRAIGHT))
+    match = re.search(pattern, text.translate(_STRAIGHT), re.IGNORECASE if ignore_case else 0)
     return text[match.start():match.end()] if match else None
 
 
