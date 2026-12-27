@@ -338,7 +338,7 @@ class Diagnosis:
         before, now = self.tracking.snapshot(target, taken), self.tracking.snapshot(target, sent)
         known, current = getattr(before, kind), getattr(now, kind)
         newer = now.status_refs if kind == "status" else now.eta_refs
-        if current is None:
+        if current is None or value is None:
             return Reading(None, f"The records do not show one certain {noun} for that time.", newer)
         if _same(kind, value, current):
             return Reading("check_evaluator", f"The agent received the {noun} that our records show for that time.", newer)
@@ -354,6 +354,13 @@ class Diagnosis:
         hours = (sent - taken).total_seconds() / 3600
         return Reading("old_data", f"The data was {hours:.1f} hours old. In that time the {noun} changed from "
                                    f"{_say(kind, known)} to {_say(kind, current)}.", newer)
+
+    def age(self, kind, target, step, run, sent):
+        """The same question when only a person or the AI could read the value: did the records change after the data was taken?"""
+        taken = self.data.time("agent_runs", step.get("snapshot_time"))
+        if target is None or taken is None:
+            return Reading(None, "The log does not say how old the data was.")
+        return self._data(kind, getattr(self.tracking.snapshot(target, taken), kind), target, step, run, sent)
 
     def _action(self, reply, run, refs):
         claimed = {claim["value"] for claim in reply.get("claims") or () if claim.get("kind") == "action"
