@@ -85,7 +85,7 @@ def planted(generated):
                              else {"check_evaluator"}),
             "escalation": ({"reply_changed_data"} if late(received.eta) and not late(answer.claimed_eta)
                            else {"escalation_not_tried"} if late(received.eta)
-                           else {"old_data"} if late(current.eta) else {"check_evaluator"}),
+                           else {"old_data"} if late(current.eta) else {"delay_after_reply"}),
         }
     return result
 
@@ -106,7 +106,9 @@ def measure(folder, **options):
             table["not planted: staff replies, open cases, repeat contacts"][failure["cause"] or "open"] += 1
             continue
         (cause,) = want
-        verdict = "open" if failure["cause"] is None else "right" if failure["cause"] == cause else "wrong"
+        # No planted fault: a person must look. Both causes of that kind say so.
+        found = "check_evaluator" if failure["cause"] == "data_conflict" else failure["cause"]
+        verdict = "open" if found is None else "right" if found == cause else "wrong"
         table[cause][verdict] += 1
         if verdict != "right":
             wrong.append({**failure, "planted": cause})

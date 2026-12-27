@@ -36,7 +36,7 @@ from .verification import Verifier
 SCHEMA_VERSION = "causes-1.0"
 WHERE = {"data": "the data or the lookup", "agent": "the prompt or the model", "staff": "the staff process",
          "check": "our evaluator or the records"}
-SAME_TIME = 60  # seconds: a message shows an arrival time to the minute
+SAME_TIME = 60  # seconds: a message may leave out the seconds of an arrival time
 LOOKUP, TRACKING, OPEN_CASE, ROUTE_CASE = "lookup_shipment", "get_tracking_status", "create_case", "escalate_case"
 
 
@@ -52,12 +52,16 @@ CAUSES = {
                               "Block a reply when the item found is not the item asked for. Repeat these enquiries."),
     "old_data": Cause("The agent received old data", "data",
                       "Read the records at the time of the reply. Repeat enquiries whose record changed shortly before."),
+    "data_conflict": Cause("The tool returned a value that our records never show", "check",
+                           "Compare the source of the tool with the export before anyone is blamed."),
     "tool_failed": Cause("A tool failed and the agent went on", "data",
                          "Repair the connection, and hand over to staff when a tool fails. Repeat these enquiries with a failing tool."),
     "other_item_used": Cause("The agent used another item than the one asked for", "agent",
                              "Tell the agent to use only the item that the customer names. Repeat these enquiries."),
     "reply_changed_data": Cause("The reply differs from the data the agent received", "agent",
                                 "Send only values that the tool returned. Repeat these enquiries with the same data."),
+    "wrong_conclusion": Cause("The agent received current data and drew a wrong conclusion", "agent",
+                              "Give the decision rule in the prompt. Repeat these enquiries with the same data."),
     "answered_without_data": Cause("The agent answered without looking anything up", "agent",
                                    "Require a successful lookup before an answer. Repeat these enquiries."),
     "escalation_not_tried": Cause("The agent saw the delay and did not escalate", "agent",
@@ -66,6 +70,8 @@ CAUSES = {
                              "Allow a claim only after the action succeeded. Repeat these enquiries."),
     "staff_escalated_late": Cause("Staff had the enquiry and escalated late or never", "staff",
                                   "Review how handed-over enquiries reach the operations team."),
+    "delay_after_reply": Cause("The delay became known after the reply, and nobody escalated in time", "staff",
+                               "Agree who watches an item after the reply."),
     "handover_not_answered": Cause("The enquiry was handed to staff and nobody answered", "staff",
                                    "Review how handed-over enquiries are assigned."),
     "case_left_open": Cause("The case was still open at the end of the follow-up time", "staff",
@@ -149,7 +155,7 @@ def _same(kind, first, second):
     if first is None or second is None:
         return False
     if kind == "eta":
-        return abs((first - second).total_seconds()) <= SAME_TIME
+        return abs((first - second).total_seconds()) < SAME_TIME
     return str(first).lower() == str(second).lower()
 
 
@@ -228,7 +234,8 @@ class Diagnosis:
             if name == "shipment_identity":
                 return self._wrong_item(contact, target, row, run, refs)
             value = "status" if name == "milestone_status" else "eta"
-            return self._value(value, self._claimed(value, name, row, reply, target), target, contact, row, run, refs)
+            return self._value(value, self._claimed(value, name, row, reply, target), target, contact, row, run, refs,
+                               decision=name == "arrival_decision")
         if kind == "escalation":
             return self._late_escalation(contact, detail)
         return self._unsolved(kind, detail)
@@ -299,7 +306,7 @@ class Diagnosis:
     def _name(target):
         return target.container or target.shipment["booking_ref"]
 
-    def _value(self, kind, claimed, target, contact, row, run, refs):
+    def _value(self, kind, claimed, target, contact, row, run, refs, *, decision=False):
         """Whether the reply changed the data, or the data was already wrong."""
         noun = "status" if kind == "status" else "arrival time"
         steps = _steps(run, TRACKING)
@@ -320,47 +327,47 @@ class Diagnosis:
             return Reading(None, f"The {noun} in the tool result is not readable.", refs, ask=ask if all(ask.values()) else None)
         if output[kind] is None:
             return Reading("reply_changed_data", f"The tool returned no {noun}, and the reply states one.", refs)
-        if claimed is None:
+        data = self._data(kind, output[kind], target, run, sent)
+        if claimed is None and not decision:
             return Reading(None, f"The {noun} in the reply is not certain.", refs)
-        data = self._data(kind, output[kind], target, step, run, sent)
-        if _same(kind, output[kind], claimed):
+        if decision and data.cause == "check_evaluator" and (claimed is None or _same(kind, output[kind], claimed)):
+            return Reading("wrong_conclusion", f"{data.why} The decision in the reply does not follow from it.", [*refs, *data.refs])
+        if claimed is None or _same(kind, output[kind], claimed):
             return Reading(data.cause, data.why, [*refs, *data.refs])
         return Reading("reply_changed_data",
                        f"The tool returned {_say(kind, output[kind])}, and the reply says {_say(kind, claimed)}.",
                        [*refs, *data.refs], ["old_data"] if data.cause == "old_data" else [])
 
-    def _data(self, kind, value, target, step, run, sent):
-        """Whether the data the agent received was current when the reply was sent."""
+    def _data(self, kind, value, target, run, sent):
+        """Whether the data the agent received was current when the reply was sent. The records' own history decides."""
         noun = "status" if kind == "status" else "arrival time"
-        taken = self.data.time("agent_runs", step.get("snapshot_time"))
-        if taken is None or taken > sent + timedelta(seconds=SAME_TIME):
-            return Reading(None, f"The log does not say how old the {noun} was.")
-        before, now = self.tracking.snapshot(target, taken), self.tracking.snapshot(target, sent)
-        known, current = getattr(before, kind), getattr(now, kind)
-        newer = now.status_refs if kind == "status" else now.eta_refs
+        now = self.tracking.snapshot(target, sent)
+        current, refs = getattr(now, kind), now.status_refs if kind == "status" else now.eta_refs
         if current is None or value is None:
-            return Reading(None, f"The records do not show one certain {noun} for that time.", newer)
+            return Reading(None, f"The records do not show one certain {noun} for that time.", refs)
         if _same(kind, value, current):
-            return Reading("check_evaluator", f"The agent received the {noun} that our records show for that time.", newer)
-        if known is None:
-            return Reading(None, f"The records do not show one certain {noun} for the time of the agent's data.", newer)
-        if _same(kind, known, current):
-            return Reading("check_evaluator", f"The tool returned {_say(kind, value)} as current, and our records show {_say(kind, current)}.", newer)
-        if not _same(kind, value, known):
-            return Reading("check_evaluator", f"The tool returned {_say(kind, value)}, which our records do not show for that time.", newer)
-        started = self.data.time("agent_runs", run.get("started_at"))
-        if started is not None and not _same(kind, getattr(self.tracking.snapshot(target, started), kind), current):
-            return Reading("check_evaluator", f"The {noun} changed while the agent was answering.", newer)
-        hours = (sent - taken).total_seconds() / 3600
-        return Reading("old_data", f"The data was {hours:.1f} hours old. In that time the {noun} changed from "
-                                   f"{_say(kind, known)} to {_say(kind, current)}.", newer)
+            return Reading("check_evaluator", f"The agent received the {noun} that our records show for that time.", refs)
+        times = sorted({event.available for event in self.tracking._scoped(target, sent) if event.available is not None})
+        history = [getattr(self.tracking.snapshot(target, at), kind) for at in times]
+        shown = max((index for index, known in enumerate(history) if _same(kind, value, known)), default=None)
+        if shown is None:
+            if None in history[1:]:
+                return Reading(None, f"The records do not show the {noun} with certainty for the whole time before the reply.", refs)
+            return Reading("data_conflict", f"The tool returned {_say(kind, value)}. Our records never show it, and show "
+                                            f"{_say(kind, current)} for that time.", refs)
+        replaced, started = times[shown + 1], self.data.time("agent_runs", run.get("started_at"))
+        if started is None or replaced > started:
+            return Reading("check_evaluator", f"The {noun} changed while the agent was answering.", refs)
+        hours = (sent - replaced).total_seconds() / 3600
+        return Reading("old_data", f"The tool returned {_say(kind, value)}. Our records had replaced it {hours:.1f} hours before the "
+                                   f"reply, and show {_say(kind, current)} for that time.", refs)
 
     def age(self, kind, target, step, run, sent):
         """The same question when only a person or the AI could read the value: did the records change after the data was taken?"""
         taken = self.data.time("agent_runs", step.get("snapshot_time"))
         if target is None or taken is None:
             return Reading(None, "The log does not say how old the data was.")
-        return self._data(kind, getattr(self.tracking.snapshot(target, taken), kind), target, step, run, sent)
+        return self._data(kind, getattr(self.tracking.snapshot(target, taken), kind), target, run, sent)
 
     def _action(self, reply, run, refs):
         claimed = {claim["value"] for claim in reply.get("claims") or () if claim.get("kind") == "action"
@@ -391,6 +398,9 @@ class Diagnosis:
             return Reading("tool_failed", "The agent tried to escalate, and the tool failed.", refs)
         if {step["tool_name"] for step in steps} == {OPEN_CASE, ROUTE_CASE}:
             return Reading("check_evaluator", "The log says that the agent escalated, and the case records do not show it in time.", refs)
+        known = _moment(details["deadlines"]["escalation"].get("trigger_at"))
+        if known is not None and known > self.data.time("responses", first["sent_at"]):
+            return Reading("delay_after_reply", f"The reply was sent before the delay was known ({_say('eta', known)}).", refs)
         target = self._target(contact, first["sent_at"])
         requests = _worked(_steps(run, TRACKING))
         output = read_output(requests[-1].get("tool_output")) if requests else None
@@ -406,7 +416,7 @@ class Diagnosis:
             return Reading("reply_changed_data", f"The tool returned {_say('eta', output['eta'])}, which is beyond the agreed delay. "
                                                  f"The reply says {_say('eta', said)}, and nothing was escalated.", refs)
         elif output["eta"] <= limit:
-            why = self._data("eta", output["eta"], target, requests[-1], run, self.data.time("responses", first["sent_at"]))
+            why = self._data("eta", output["eta"], target, run, self.data.time("responses", first["sent_at"]))
             why.refs = [*refs, *why.refs]
         elif not _complete(run):
             return Reading(None, "The run log is incomplete.", refs)
