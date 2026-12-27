@@ -410,4 +410,4 @@ def test_the_run_and_the_prices_need_the_same_document(files, tmp_path, capsys):
 def test_a_value_is_not_written_into_the_code_folder(files, capsys):
     with pytest.raises(SystemExit):
         _run(files, "--output", str(PROJECT / "docs" / "value.json"))
-    assert "holds company prices" in capsys.readouterr().err
+    assert "holds company data" in capsys.readouterr().err

@@ -344,10 +344,10 @@ def approved_prices(sheet, criteria_path) -> dict[str, Price]:
 
 
 def private_path(path, what):
-    """The path for a file with company prices. Refused where it could be committed by mistake."""
+    """The path for a file with company data. Refused where it could be committed by mistake."""
     path, project = Path(path).resolve(), Path(__file__).resolve().parents[1]
     if path.is_relative_to(project) and not any(path.is_relative_to(project / name) for name in ("runs", "finance_packages")):
-        raise ValueError(f"{what} holds company prices. Write it to finance_packages/, runs/ or outside the code folder.")
+        raise ValueError(f"{what} holds company data. Write it to finance_packages/, runs/ or outside the code folder.")
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

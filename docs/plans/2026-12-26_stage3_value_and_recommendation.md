@@ -74,7 +74,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 | **2. Quantities** | A fixed list of what can be priced: wrong replies, arrival-time hours beyond the tolerance, staff minutes, credits, AI invoices, repeat contacts, late escalations, unsolved enquiries, actions claimed but not done. Each has a low and high count and its enquiry IDs. No money yet | Counts equal hand counts. A test shows that no consequence sits on two lines. **Built 26 Dec 2026** (section 8) |
 | **3. Prices** | The criteria document gets a section in the company's own words. The AI links each sentence to a quantity, in two orders and with an exact quote. Code checks amount, unit and currency. A person answers what is open, then Finance approves the exact file | A changed file loses its approval. No sentence is linked wrongly without a question. **Built 27 Dec 2026** (section 9) |
 | **4. Value** | Pass A for today's workflow and pass B for each alternative: low and high cost, the three kinds of money, the half-estimate test, and a break-even where a price is missing | The worked example of the report is reproduced to the cent. **Built 27 Dec 2026, results in section 10** |
-| **5. Causes** | Rules read the run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open, with enquiry IDs and quotes. A person confirms a cause that repeats | Seeded cases get the right cause. No cause appears without its evidence |
+| **5. Causes** | Rules read the run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open, with enquiry IDs and quotes. A person confirms a cause that repeats | Seeded cases get the right cause. No cause appears without its evidence. **Built 27 Dec 2026, results in section 11** |
 | **6. Ranking** | Limits first, using today's gates. Then the reference ranking from the company's weights, and five AI runs in changing order. The AI names an option, a column and a priority. Code fills in the number and rejects a false reason | The three cases below behave as required |
 | **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes a short readable page beside the data files. The decision goes into the existing store | Every number and reason on the page opens its records |
 | **8. Measure** | See section 4 | Results written down, good or bad |
@@ -93,7 +93,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 | Worked example and one full package, recomputed by hand | within $0.01 per enquiry | R5, ST4 |
 | Consequences priced twice | 0 | R5 |
 | Invented criteria sentences, English and French, with traps such as salaries and targets | 0 wrong links accepted. We report how many go to a person | new |
-| Seeded failures with a known cause | at least 90% right among those the rules decide | new |
+| Seeded failures with a known cause | at least 90% right among those the rules decide. **Reached: 1,520 of 1,521** (section 11) | new |
 | Ranking: a clear case | same winner in 5 of 5 | R6, ST5 |
 | Ranking: an option over the limit | never ranked | R6, ST5 |
 | Ranking: two almost equal options | "too close to call" | R6, ST5 |
@@ -278,3 +278,72 @@ Of the AI cost, $2.70 are the company's own estimates (setup, maintenance) and n
 **For the next steps**
 - A person's findings cannot be fed back into a run yet. Step 7 should add this, since it is the cheapest way to a narrower range.
 - Step 6 ranks on the worst case and on "settled or not", never on "proven failures only".
+
+## 11. Step 5 as built: the causes
+
+`evaluator/causes.py` holds the rules and `evaluator/cause_reader.py` the local AI:
+
+```
+python -m evaluator.causes find <run folder> --exports <the same export> --eta-tolerance-hours 6 --output <new file.json>
+python -m evaluator.causes confirm <file.json> --group agent_v1 --cause old_data --by "<name>" --reference "<where the review is recorded>"
+```
+
+**What it does**
+- It takes the proven failures that step 2 counts and compares four things: what the customer asked about, what the tools returned, what the records showed, and what the reply said.
+- Each cause says **where to look** and proposes a **test**, never a change.
+
+| Look in | Causes |
+|---|---|
+| The data or the lookup | another item returned, old data, a tool that failed |
+| The prompt or the model | another item used, data changed in the reply, wrong conclusion, no lookup, no escalation, action never tried; read by the AI: question not answered, promise not kept |
+| The staff process | escalated late by staff, delay known only after the reply, handover without an answer, case left open |
+| Our evaluator or the records | the reply repeats current data, or the tool returned a value that our records never show; read by the AI: a new question |
+
+**Rules**
+- No record, no cause. A log with missing steps never shows that something was "not done".
+- "Old data" is proven by the history of the records. The log does not have to say how old its data was.
+- A later failure is not explained twice. Two faults in one reply are both listed.
+- Staff replies have no log. They are counted and stay open.
+- The AI reads only what the rules leave open: a tool result in free text, or a conversation without a proven error. Each question is asked twice in opposite order, and each quote is checked.
+- A cause supports a proposal only if it repeats **and** a person confirmed these very cases. "Our evaluator or the records" never does.
+
+**Results of the rules** (synthetic data with planted faults, `validation/cause_rules.py`)
+
+| | Failures | Right | Wrong | Open |
+|---|---|---|---|---|
+| Demo, failures of the agents with a planted cause | 28 | 28 | 0 | 0 |
+| Six new datasets with many faults, final rules | 1,525 | 1,520 | 1 | 4 |
+
+The wrong one: the tool returned the status of the whole booking, and the customer had asked about one of its three containers. The generator writes tidy logs. A company's logs will leave more open.
+
+The 56 hand-written scenarios showed two mistakes that the generated data could not show: a value that our records never show was called "current data", and one minute that changes a decision was blamed on our evaluator. Both are fixed.
+
+**Results of the AI** (invented texts in English and French, `validation/cause_texts.json`)
+
+| | Texts | Answered | Right | Wrong | Left to a person |
+|---|---|---|---|---|---|
+| First unseen set | 48 | 31 | 26 | **5** | 17 |
+| Second unseen set, after the change | 48 | 18 | 18 | 0 | 30 (18 of them correctly) |
+
+In four of the five errors the tool result held no value or several, and the AI compared it anyway. It now first says whether the tool result holds exactly one value, and looks twice at a question that seems unanswered. The second set was written and committed before that change. 18 answers are few, so a person confirms what the AI reads. The demo export holds no customer messages, so the AI had nothing to read there.
+
+**Demo**
+
+| | Agent v1 | Agent v2 | Staff |
+|---|---|---|---|
+| Proven failures | 37 | 21 | 33 |
+| The reply changed the data | 12 | 1 | |
+| The lookup returned another shipment | 6 | 2 | |
+| Old data | 2 | 0 | |
+| No escalation although the delay was visible | 2 | 1 | |
+| Staff escalated late or never | | | 9 |
+| Case still open | 4 | 11 | 5 |
+| Check our evaluator or the records | 2 | 0 | |
+| Open: a person wrote the reply | 9 | 6 | 16 |
+| Open: nothing in the log explains it | 0 | 0 | 3 |
+
+For agent v1 the first thing to test is the reply that changes correct data. That is a fix in the prompt or the model, not in the data feed.
+
+**For the next steps**
+- Step 6 uses only `usable_causes()`: repeated and confirmed. A cause becomes a proposed test, with the number of failures it could address. It has no measured saving.
+- The app still shows its three older rules (`evaluator/recommendation.py`). Step 7 replaces them.

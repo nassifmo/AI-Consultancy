@@ -347,5 +347,5 @@ def test_from_draft_to_approval_on_the_command_line(tmp_path, monkeypatch, capsy
 
 def test_a_sheet_is_not_written_into_the_code_folder(tmp_path):
     _, sheet = _draft(tmp_path)
-    with pytest.raises(ValueError, match="holds company prices"):
+    with pytest.raises(ValueError, match="holds company data"):
         prices.write_sheet(PROJECT / "docs" / "prices.json", sheet)

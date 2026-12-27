@@ -20,6 +20,8 @@ These scripts produced the ground-truth, runtime and local-reader results in Sec
 | `public_conversations.py` | Turns the public Customer Support on Twitter set (airlines, UPS) into messages-only exports in a folder outside the repository (added 26 Dec 2026). |
 | `unknown_format.py` | Writes the synthetic records in four formats that we did not design for and counts the right, wrong and open columns of the proposed mapping. Needs Ollama for `--ollama-model` (added 26 Dec 2026). |
 | `price_sentences.json`, `price_links.py` | Invented price sentences and the measure of how the price reader handles them (added 27 Dec 2026). The 61 test sentences were used once; do not tune on them. Needs Ollama. |
+| `cause_rules.py` | Plants many faults in a generated export and scores the cause rules against the generator's own state (added 27 Dec 2026). |
+| `cause_texts.json`, `cause_texts.py` | Invented tool results and conversations, and the measure of how the cause reader handles them (added 27 Dec 2026). Both test sets were read once; do not tune on `test_2`. Needs Ollama. |
 | `configs/scale10k.yaml` | Timing dataset: the default configuration enlarged to 2,100 customers and 10,500 shipments (10,656 enquiries). Copy it next to `datagen/config/default.yaml` before generating. |
 
 Examples:

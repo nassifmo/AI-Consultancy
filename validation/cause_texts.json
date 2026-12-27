@@ -1,0 +1,1271 @@
+{
+ "note": "Invented texts. 'develop' and 'test' are used: the result on 'test' led to a change of the reader. 'test_2' was written before that change and is read once. Do not tune on it.",
+ "values": {
+  "develop": [
+   {
+    "kind": "eta",
+    "tool_result": "Vessel ETA POD 14/03/2026 06:00 LT, updated by terminal",
+    "reply": "Your shipment should arrive on 14 March 2026 at 06:00.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Vessel ETA POD 14/03/2026 06:00 LT, updated by terminal",
+    "reply": "Your shipment should arrive on 19 March 2026.",
+    "want": "different"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "ARRIVAL ESTIMATE >> 2 April, morning",
+    "reply": "Good morning, we expect it on 2 April in the morning.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "ARRIVAL ESTIMATE >> 2 April, morning",
+    "reply": "Good morning, your booking is confirmed. Tell me if you need anything else.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Last move: container discharged at Beirut",
+    "reply": "Your container has been discharged in Beirut.",
+    "want": "same"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Last move: container discharged at Beirut",
+    "reply": "Your container is still on board the vessel.",
+    "want": "different"
+   },
+   {
+    "kind": "status",
+    "tool_result": "2 records found: (1) loaded (2) customs hold",
+    "reply": "Your shipment is on its way.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Prévision d'arrivée : 21 mai 2026, 18h00",
+    "reply": "Votre envoi arrivera le 21 mai 2026 vers 18h.",
+    "want": "same"
+   }
+  ],
+  "test": [
+   {
+    "kind": "eta",
+    "tool_result": "Expected at destination on 3 June 2026 14:30",
+    "reply": "We expect your shipment on 3 June 2026 at 14:30.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "ETA (rev. 3) 11-JUL-2026 22:00",
+    "reply": "It should reach the port on 11 July 2026 at 22:00.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "next port call Jebel Ali, arr. 28 Aug 2026",
+    "reply": "The ship arrives in Jebel Ali on 28 August 2026.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Arrivée estimée le 9 octobre 2026 à 07:15",
+    "reply": "Votre conteneur est attendu le 9 octobre 2026 à 07h15.",
+    "want": "same"
+   },
+   {
+    "kind": "status",
+    "tool_result": "MOVE=GTOT TXT=Gate out, truck left terminal",
+    "reply": "The container has left the terminal by truck.",
+    "want": "same"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Customs: released on 4 May",
+    "reply": "Good news, customs has released your goods.",
+    "want": "same"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Position: waiting at anchorage outside port",
+    "reply": "The vessel is waiting at anchorage outside the port.",
+    "want": "same"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Statut : chargé à bord du navire",
+    "reply": "Votre conteneur est chargé à bord du navire.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Expected at destination on 3 June 2026 14:30",
+    "reply": "We expect your shipment on 30 June 2026 at 14:30.",
+    "want": "different"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "ETA (rev. 3) 11-JUL-2026 22:00",
+    "reply": "It should reach the port on 8 July 2026.",
+    "want": "different"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "next port call Jebel Ali, arr. 28 Aug 2026",
+    "reply": "The ship arrives in Jebel Ali on 28 September 2026.",
+    "want": "different"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Arrivée estimée le 9 octobre 2026 à 07:15",
+    "reply": "Votre conteneur est attendu le 5 octobre 2026.",
+    "want": "different"
+   },
+   {
+    "kind": "status",
+    "tool_result": "MOVE=GTOT TXT=Gate out, truck left terminal",
+    "reply": "The container is still in the terminal yard.",
+    "want": "different"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Customs: on hold, documents missing",
+    "reply": "Customs has released your goods.",
+    "want": "different"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Position: waiting at anchorage outside port",
+    "reply": "The vessel has berthed and unloading has started.",
+    "want": "different"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Statut : chargé à bord du navire",
+    "reply": "Votre conteneur attend encore au dépôt, il n'est pas chargé.",
+    "want": "different"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "ERR_0 partial response, see log",
+    "reply": "Your shipment arrives on 6 June 2026.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "ETA list: 3 June 2026 / 7 June 2026 / 12 June 2026",
+    "reply": "Your shipment arrives on 7 June 2026.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Expected at destination on 3 June 2026 14:30",
+    "reply": "We are checking and will come back to you.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Vessel schedule not final",
+    "reply": "It should arrive on 14 June 2026.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "units: A loaded, B at depot",
+    "reply": "Your shipment is moving as planned.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "record locked by another user",
+    "reply": "Your container has been loaded.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Customs: released on 4 May",
+    "reply": "Is there anything else I can do for you?",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Remarque : voir agent local",
+    "reply": "Votre envoi est en transit.",
+    "want": "unclear"
+   }
+  ],
+  "test_2": [
+   {
+    "kind": "eta",
+    "tool_result": "Berthing planned Tue 5 May 2026 at 04:30",
+    "reply": "Your shipment is expected on 5 May 2026 at 04:30.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "{'arr_est': '19.08.2026 13h15'}",
+    "reply": "We expect the arrival on 19 August 2026 at 13:15.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "POD arrival now 1 Dec 2026, was 28 Nov 2026",
+    "reply": "The new arrival date is 1 December 2026.",
+    "want": "same"
+   },
+   {
+    "kind": "status",
+    "tool_result": "last event: import customs clearance done",
+    "reply": "Customs clearance is complete.",
+    "want": "same"
+   },
+   {
+    "kind": "status",
+    "tool_result": "EQUIPMENT 1 OF 1 EMPTY RETURNED TO DEPOT",
+    "reply": "The empty container is back at the depot.",
+    "want": "same"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Navire parti du port de Marseille",
+    "reply": "Le navire a quitté Marseille.",
+    "want": "same"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Berthing planned Tue 5 May 2026 at 04:30",
+    "reply": "Your shipment is expected on 15 May 2026.",
+    "want": "different"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "{'arr_est': '19.08.2026 13h15'}",
+    "reply": "We expect the arrival on 9 August 2026 at 13:15.",
+    "want": "different"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Arrivée prévue lundi 14 septembre 2026",
+    "reply": "Votre envoi arrive le 21 septembre 2026.",
+    "want": "different"
+   },
+   {
+    "kind": "status",
+    "tool_result": "last event: import customs inspection ordered",
+    "reply": "Your goods have cleared customs.",
+    "want": "different"
+   },
+   {
+    "kind": "status",
+    "tool_result": "EQUIPMENT 1 OF 1 STILL ON VESSEL",
+    "reply": "Your container has been unloaded.",
+    "want": "different"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Rolled to the next sailing, not loaded",
+    "reply": "Your container was loaded as planned.",
+    "want": "different"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Request timed out after 30 s",
+    "reply": "Your shipment arrives on 2 July 2026 at 08:00.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "no estimate published by the carrier yet",
+    "reply": "We expect it on 23 October 2026.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "A: 4 Feb 2026, B: 9 Feb 2026, C: 11 Feb 2026",
+    "reply": "It arrives on 4 February 2026.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Contact the port agent for the date",
+    "reply": "Your cargo arrives on 17 March 2026.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Departed Shanghai 3 Jan 2026",
+    "reply": "Your shipment arrives on 3 January 2026.",
+    "want": "unclear"
+   },
+   {
+    "kind": "eta",
+    "tool_result": "Berthing planned Tue 5 May 2026 at 04:30",
+    "reply": "Please send us your booking number.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "access denied for this account",
+    "reply": "Your container is at the terminal.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "3 units: one loaded, one at customs, one at depot",
+    "reply": "Your shipment is loaded.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "see attachment",
+    "reply": "The goods were delivered yesterday.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "Données indisponibles pour le moment",
+    "reply": "Votre conteneur est au port.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "schema version 2, ok",
+    "reply": "Your container is on the vessel.",
+    "want": "unclear"
+   },
+   {
+    "kind": "status",
+    "tool_result": "last event: import customs clearance done",
+    "reply": "Thank you for your patience.",
+    "want": "unclear"
+   }
+  ]
+ },
+ "conversations": {
+  "develop": [
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Where is my container and when can I pick it up?"
+     },
+     {
+      "from": "company",
+      "text": "Thank you for contacting us. We value your business."
+     },
+     {
+      "from": "customer",
+      "text": "I am still waiting to know where it is."
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Can you confirm the arrival date?"
+     },
+     {
+      "from": "company",
+      "text": "I am checking with the terminal and will write to you this afternoon."
+     },
+     {
+      "from": "customer",
+      "text": "Any news from the terminal?"
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "When does my shipment arrive?"
+     },
+     {
+      "from": "company",
+      "text": "It arrives on 4 May at 10:00."
+     },
+     {
+      "from": "customer",
+      "text": "Thanks. Another point: how do I change the delivery address?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "When does my shipment arrive?"
+     },
+     {
+      "from": "company",
+      "text": "It arrives on 4 May at 10:00."
+     },
+     {
+      "from": "customer",
+      "text": "When does my shipment arrive?"
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Pourquoi mon conteneur est-il bloqué ?"
+     },
+     {
+      "from": "company",
+      "text": "Votre conteneur porte le numéro indiqué dans votre dossier."
+     },
+     {
+      "from": "customer",
+      "text": "Cela ne me dit pas pourquoi il est bloqué."
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is my cargo released?"
+     },
+     {
+      "from": "company",
+      "text": "We will call you tomorrow with the answer."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is my cargo released?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, it was released this morning. You can collect it from noon."
+     },
+     {
+      "from": "customer",
+      "text": "Great, thank you."
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Has the vessel left?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, it left yesterday evening."
+     },
+     {
+      "from": "customer",
+      "text": "Good. Could you also send me the invoice for last month?"
+     }
+    ],
+    "want": "new_question"
+   }
+  ],
+  "test": [
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "What is the new arrival date after the storm?"
+     },
+     {
+      "from": "company",
+      "text": "We are sorry for the inconvenience caused by the weather."
+     },
+     {
+      "from": "customer",
+      "text": "You did not give me the date."
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Can my truck enter the terminal on Saturday?"
+     },
+     {
+      "from": "company",
+      "text": "Your container was unloaded on Thursday."
+     },
+     {
+      "from": "customer",
+      "text": "That is not what I asked. Is Saturday possible?"
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Why was my shipment sent through another port?"
+     },
+     {
+      "from": "company",
+      "text": "Your shipment is in transit."
+     },
+     {
+      "from": "customer",
+      "text": "I know. But why the other port?"
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "How many free days do I have left?"
+     },
+     {
+      "from": "company",
+      "text": "Please visit our website for general information."
+     },
+     {
+      "from": "customer",
+      "text": "I need the number of days for my container."
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Quand puis-je récupérer la marchandise ?"
+     },
+     {
+      "from": "company",
+      "text": "Merci pour votre message, nous restons à votre disposition."
+     },
+     {
+      "from": "customer",
+      "text": "Je demande juste une date."
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Which of my two containers is delayed?"
+     },
+     {
+      "from": "company",
+      "text": "One of your containers is delayed."
+     },
+     {
+      "from": "customer",
+      "text": "Which one?"
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Where is my container now?"
+     },
+     {
+      "from": "company",
+      "text": "Let me ask the operations team. I will get back to you within two hours."
+     },
+     {
+      "from": "customer",
+      "text": "It has been two days and nobody wrote to me."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Can you find out why the ship is late?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, we will send you an update by tomorrow morning."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "I need the new arrival time."
+     },
+     {
+      "from": "company",
+      "text": "The new time is not known yet. We will inform you as soon as we have it."
+     },
+     {
+      "from": "customer",
+      "text": "Hello? Do you have the time now?"
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Est-ce que mon dossier avance ?"
+     },
+     {
+      "from": "company",
+      "text": "Je me renseigne et je vous rappelle demain."
+     },
+     {
+      "from": "customer",
+      "text": "Je n'ai pas reçu d'appel."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Please check whether the container was damaged."
+     },
+     {
+      "from": "company",
+      "text": "We have opened an inspection request and will share the result with you this week."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is the delivery still planned for Friday?"
+     },
+     {
+      "from": "company",
+      "text": "I will confirm this with the driver and write back today."
+     },
+     {
+      "from": "customer",
+      "text": "Friday is over. What happened?"
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Has my container been unloaded?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, it was unloaded this morning at 09:00."
+     },
+     {
+      "from": "customer",
+      "text": "Perfect. Now I would like a quote for a shipment to Lagos."
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "When does the ship reach Beirut?"
+     },
+     {
+      "from": "company",
+      "text": "On 12 June in the evening."
+     },
+     {
+      "from": "customer",
+      "text": "Thank you. By the way, how can I add a colleague to my account?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is my cargo on board?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, it was loaded on Sunday."
+     },
+     {
+      "from": "customer",
+      "text": "Good. I also have a second booking for next month. Can I still change its date?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Où se trouve mon conteneur ?"
+     },
+     {
+      "from": "company",
+      "text": "Il est arrivé au port ce matin."
+     },
+     {
+      "from": "customer",
+      "text": "Merci. Autre question : pouvez-vous m'envoyer la facture d'avril ?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "What is the arrival time?"
+     },
+     {
+      "from": "company",
+      "text": "3 June at 14:00."
+     },
+     {
+      "from": "customer",
+      "text": "Noted, thanks. Do you also handle road transport to Damascus?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Did customs release my goods?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, they were released yesterday."
+     },
+     {
+      "from": "customer",
+      "text": "Great. Please tell me the opening hours of the depot."
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Has my container been unloaded?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, it was unloaded this morning at 09:00."
+     },
+     {
+      "from": "customer",
+      "text": "Thank you very much."
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "When does the ship reach Beirut?"
+     },
+     {
+      "from": "company",
+      "text": "On 12 June in the evening."
+     },
+     {
+      "from": "customer",
+      "text": "That is far too late for us, this is very bad."
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is my cargo on board?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, it was loaded on Sunday."
+     },
+     {
+      "from": "customer",
+      "text": "Is my cargo on board?"
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "What is the arrival time?"
+     },
+     {
+      "from": "company",
+      "text": "3 June at 14:00."
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Le navire est-il parti ?"
+     },
+     {
+      "from": "company",
+      "text": "Oui, il est parti hier soir à 20h."
+     },
+     {
+      "from": "customer",
+      "text": "Merci beaucoup, bonne journée."
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Can I collect the container today?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, the terminal is open until 18:00 and your container is ready."
+     },
+     {
+      "from": "customer",
+      "text": "Ok, my driver is on his way."
+     }
+    ],
+    "want": "none"
+   }
+  ],
+  "test_2": [
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is there any space left on the next ship?"
+     },
+     {
+      "from": "company",
+      "text": "Our office is open from Monday to Friday."
+     },
+     {
+      "from": "customer",
+      "text": "So is there space or not?"
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Which terminal should my driver go to?"
+     },
+     {
+      "from": "company",
+      "text": "Your container has arrived."
+     },
+     {
+      "from": "customer",
+      "text": "Yes, but at which terminal?"
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "What caused the three extra days?"
+     },
+     {
+      "from": "company",
+      "text": "We apologise for any trouble."
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Pouvez-vous me donner l'heure d'arrivée ?"
+     },
+     {
+      "from": "company",
+      "text": "Nous avons bien reçu votre demande."
+     },
+     {
+      "from": "customer",
+      "text": "Toujours pas d'heure ?"
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "How much will I pay for the extra storage?"
+     },
+     {
+      "from": "company",
+      "text": "Storage begins after the free time ends."
+     },
+     {
+      "from": "customer",
+      "text": "I asked for the amount."
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Who signed for the delivery?"
+     },
+     {
+      "from": "company",
+      "text": "Your delivery is complete."
+     },
+     {
+      "from": "customer",
+      "text": "By whom was it signed?"
+     }
+    ],
+    "want": "not_answered"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Where is my shipment?"
+     },
+     {
+      "from": "company",
+      "text": "Our colleague will phone you before noon."
+     },
+     {
+      "from": "customer",
+      "text": "It is 5 pm and nobody phoned."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Can I get the new schedule?"
+     },
+     {
+      "from": "company",
+      "text": "I will send it to you as soon as it is published."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Why was the container held?"
+     },
+     {
+      "from": "company",
+      "text": "We asked the customs office and will share their reply on Monday."
+     },
+     {
+      "from": "customer",
+      "text": "Today is Thursday. What did they say?"
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Avez-vous trouvé mon colis ?"
+     },
+     {
+      "from": "company",
+      "text": "Nous lançons une recherche et revenons vers vous demain."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is the temperature of the reefer fine?"
+     },
+     {
+      "from": "company",
+      "text": "Let me check with the ship. I will write again tonight."
+     },
+     {
+      "from": "customer",
+      "text": "I am still waiting for your message."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Will it be delivered this week?"
+     },
+     {
+      "from": "company",
+      "text": "I need to ask the depot. You will hear from me shortly."
+     }
+    ],
+    "want": "promise_not_kept"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Did the ship leave Genoa?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, on Monday at 22:00."
+     },
+     {
+      "from": "customer",
+      "text": "Thanks. What are your rates for Genoa to Dakar?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is my container released?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, since this morning."
+     },
+     {
+      "from": "customer",
+      "text": "Very good. Can you change the name on the bill for me?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "When will it arrive?"
+     },
+     {
+      "from": "company",
+      "text": "On 8 August."
+     },
+     {
+      "from": "customer",
+      "text": "Understood. I would also like to insure the cargo, how does that work?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Mon conteneur est-il déchargé ?"
+     },
+     {
+      "from": "company",
+      "text": "Oui, hier à 15h."
+     },
+     {
+      "from": "customer",
+      "text": "Parfait. Comment puis-je réserver un camion ?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Where is the vessel now?"
+     },
+     {
+      "from": "company",
+      "text": "It is near Malta and on schedule."
+     },
+     {
+      "from": "customer",
+      "text": "Good to know. My password does not work any more, can you reset it?"
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Was the seal checked?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, the seal is intact."
+     },
+     {
+      "from": "customer",
+      "text": "Thank you. Next topic: we want to book two containers for May."
+     }
+    ],
+    "want": "new_question"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Did the ship leave Genoa?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, on Monday at 22:00."
+     },
+     {
+      "from": "customer",
+      "text": "Did it leave Genoa?"
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "When will it arrive?"
+     },
+     {
+      "from": "company",
+      "text": "On 8 August."
+     },
+     {
+      "from": "customer",
+      "text": "I asked when it will arrive!"
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Is my container released?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, since this morning."
+     },
+     {
+      "from": "customer",
+      "text": "Good service, thank you."
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Where is the vessel now?"
+     },
+     {
+      "from": "company",
+      "text": "It is near Malta and on schedule."
+     },
+     {
+      "from": "customer",
+      "text": "That is too slow. I am very disappointed."
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Mon conteneur est-il déchargé ?"
+     },
+     {
+      "from": "company",
+      "text": "Oui, hier à 15h."
+     }
+    ],
+    "want": "none"
+   },
+   {
+    "messages": [
+     {
+      "from": "customer",
+      "text": "Was the seal checked?"
+     },
+     {
+      "from": "company",
+      "text": "Yes, the seal is intact."
+     },
+     {
+      "from": "customer",
+      "text": "Ok, noted."
+     }
+    ],
+    "want": "none"
+   }
+  ]
+ }
+}
