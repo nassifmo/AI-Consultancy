@@ -1,8 +1,8 @@
 """Read the amount, unit and currency from one price sentence. Fixed rules only, English and French.
 
 The AI never supplies a number. When the words leave any doubt, the reading holds a question for a
-person instead of a value: two amounts, a total for a year, "up to", another currency, or a number
-that nothing explains.
+person instead of a value: two amounts, a total for a year, "up to", a condition, another currency, or a
+number that nothing explains.
 """
 
 from dataclasses import dataclass, field
@@ -25,7 +25,8 @@ _WORD = "|".join(sorted(_WORDS, key=len, reverse=True))
 _NUMBER = rf"(?:{_FIGURE}|\b(?:{_WORD})\b)"
 _DOLLAR_COUNTRIES = {"USD", "CAD", "AUD", "NZD", "SGD", "HKD"}
 _CODES = "USD|EUR|GBP|CHF|CAD|AUD|NZD|SGD|HKD|AED|SAR|QAR|KWD|EGP|LBP|TRY|MAD|TND|INR|CNY|JPY"
-_CURRENCY = (rf"(?:US ?\$|[$€£]|\b(?:{_CODES})\b|\b(?:US |american )?dollars?(?: américains?)?\b|\beuros?\b|\bpounds?\b)")
+# Codes in capitals only: "try" and "mad" are also words.
+_CURRENCY = (rf"(?:US ?\$|[$€£]|\b(?:(?-i:{_CODES})|usd|eur|gbp)\b|\b(?:US |american )?dollars?(?: américains?)?\b|\beuros?\b|\bpounds?\b)")
 _MONEY = re.compile(rf"(?P<before>{_CURRENCY})\s?(?P<a>{_NUMBER})|(?P<b>{_NUMBER})\s?(?P<after>{_CURRENCY})", re.I)
 _ANY_NUMBER = re.compile(rf"(?<![\w.,]){_FIGURE}(?!\w)|\b(?:{_WORD}|{_COMPOUND})\b|%", re.I)
 _BOUND = re.compile(
@@ -52,6 +53,7 @@ _ONE = re.compile(
     r"\b(?:per|each|every|whenever|when|if|one|any|chaque|par|quand|lorsqu\w*|si|toute?)\b|^(?:an?|une?)\b|\b(?:for|pour) (?:an?|une?)\b", re.I)
 _CANCELLED = re.compile(r"\bno longer\b|\bnot? (?:count|price|charge|value|cost)\w*|\b(?:do|does|did)(?:n['’]t| not) (?:count|price|charge|value|cost)|"
                         r"\bne (?:compt|coût|factur|valoris)\w*\s+(?:plus|pas)\b|\b(?:previously|formerly|used to|autrefois)\b", re.I)
+_CONDITION = re.compile(r"\b(?:only|except|unless|provided|excluding|sauf|seulement|uniquement|à condition|hormis)\b", re.I)
 _SALARY = re.compile(r"\bsalar(?:y|ies)\b|\bsalaires?\b|\bearns?\b|\bwages?\b|\bis paid\b|\bare paid\b|\bgagne\w*\b|\best payée?\b|\bpaie\b", re.I)
 BILL = re.compile(r"\binvoic\w*|\bbills?\b|\bbilled\b|\brefunds?\b|\bcredits?\b|\bcompensat\w*|\bfactur\w*|\bavoirs?\b|\brembours\w*|"
                   r"\bdédommag\w*|\bindemnis\w*", re.I)
@@ -104,7 +106,8 @@ def _currency(mark: str, own: str) -> str | None:
 
 
 def names_money(text: str) -> bool:
-    return bool(_MONEY.search(text))
+    """Whether the sentence speaks of an amount of money, also one that cannot be read."""
+    return bool(re.search(_CURRENCY, text, re.I))
 
 
 def _overlaps(match, spans):
@@ -132,6 +135,8 @@ def read_price(text: str, unit: str, own_currency: str) -> PriceText:
         ask["salary"] = "This looks like a person's pay. We never use it. What is the average cost of one staff hour?"
     if _CANCELLED.search(text):
         ask["cancelled"] = "The sentence may say that this price no longer counts. Does it count?"
+    if _CONDITION.search(text):
+        ask["condition"] = "The price seems to hold only in some cases. Which price counts for every case?"
     if unit == "currency":
         if money:
             ask["amount"] = "The amounts come from the bills and finance records, not from this sentence. Use those?"

@@ -34,5 +34,7 @@ service_limits:                   # shares from 0 to 1. Empty means not approved
   max_degradation:
   approval_ref:
 
-rates: []                         # e.g. {name: handling, amount: 20, currency: USD, per: hour, source: approval reference}
+currency:                         # of the cost records, for example USD
+prices: []                        # one sentence per price, in your own words, e.g. "Each wrong answer costs us about $50."
+rates: []                         # the same as a table, e.g. {name: support staff, amount: 20, currency: USD, per: hour, source: approval reference}
 priorities: []                    # in the company's words, most important first

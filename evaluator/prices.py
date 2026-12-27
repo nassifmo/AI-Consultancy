@@ -147,7 +147,7 @@ def settle(sentence, links, answer, currency, item="item"):
             questions.clear()
     elif "amount" in answer:  # the person states the whole price of one unit
         amount, per = Decimal(answer["amount"]), answer.get("per") or (per if quantity == "staff_minutes" else line.unit)
-        for name in ("amount", "currency", "number", "salary", "cancelled", *(["unit"] if per else [])):
+        for name in ("amount", "currency", "number", "salary", "cancelled", "condition", *(["unit"] if per else [])):
             questions.pop(name, None)
         tolerance = Decimal(answer["tolerance_hours"]) if "tolerance_hours" in answer else tolerance
         cap = Decimal(answer["cap_hours"]) if "cap_hours" in answer else cap
@@ -190,7 +190,7 @@ def sentences(criteria):
     for text in criteria.prices:
         yield {"text": text, "source": "prices"}
     for rate in criteria.rates:
-        yield {"text": f"{rate.name}: {format(Decimal(str(rate.amount)), 'f')} {rate.currency} per {rate.per}", "source": f"rates ({rate.source})"}
+        yield {"text": f"{rate.name}: {Decimal(str(rate.amount)).normalize():f} {rate.currency} per {rate.per}", "source": f"rates ({rate.source})"}
 
 
 def _fingerprint(path):
