@@ -73,7 +73,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 | **1. Container fix** | Finish `fix/container-matching` with its approved rules | The targets of its own plan are met: at most 130 unknown and 20 false failures in the demo. **Built 26 Dec 2026: 122 and 18** |
 | **2. Quantities** | A fixed list of what can be priced: wrong replies, arrival-time hours beyond the tolerance, staff minutes, credits, AI invoices, repeat contacts, late escalations, unsolved enquiries, actions claimed but not done. Each has a low and high count and its enquiry IDs. No money yet | Counts equal hand counts. A test shows that no consequence sits on two lines. **Built 26 Dec 2026** (section 8) |
 | **3. Prices** | The criteria document gets a section in the company's own words. The AI links each sentence to a quantity, in two orders and with an exact quote. Code checks amount, unit and currency. A person answers what is open, then Finance approves the exact file | A changed file loses its approval. No sentence is linked wrongly without a question. **Built 27 Dec 2026** (section 9) |
-| **4. Value** | Pass A for today's workflow and pass B for each alternative: low and high cost, the three kinds of money, the half-estimate test, and a break-even where a price is missing | The worked example of the report is reproduced to the cent |
+| **4. Value** | Pass A for today's workflow and pass B for each alternative: low and high cost, the three kinds of money, the half-estimate test, and a break-even where a price is missing | The worked example of the report is reproduced to the cent. **Built 27 Dec 2026, results in section 10** |
 | **5. Causes** | Rules read the run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open, with enquiry IDs and quotes. A person confirms a cause that repeats | Seeded cases get the right cause. No cause appears without its evidence |
 | **6. Ranking** | Limits first, using today's gates. Then the reference ranking from the company's weights, and five AI runs in changing order. The AI names an option, a column and a priority. Code fills in the number and rejects a false reason | The three cases below behave as required |
 | **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes a short readable page beside the data files. The decision goes into the existing store | Every number and reason on the page opens its records |
@@ -222,3 +222,59 @@ python -m evaluator.prices approve <sheet.json> --criteria <criteria.yaml> --app
 - `approved_prices(sheet, document)` gives the approved prices by quantity. Pass the arrival-time tolerance and cap to `count_quantities`.
 - Leave a quantity without a price out of the total, and show its break-even.
 - The staff price can differ from the labour rate inside the export ($20 in the demo, $30 in the report). Step 4 must ask Finance and never choose.
+
+## 10. Step 4 as built: the value
+
+`evaluator/value.py` puts the counts (step 2) and the approved prices (step 3) together:
+
+```
+python -m evaluator.value <run folder> --criteria <criteria.yaml> --prices <approved sheet.json> --today human_baseline --output <new file.json>
+```
+
+**What it gives**
+- **Pass A:** the cost of one enquiry in each workflow, with cash, staff time and estimated value apart.
+- **Pass B:** what each alternative saves against today's workflow, from the worst to the best case.
+- **Half-estimate test:** whether it still saves with half of the estimated value.
+- **Break-even:** what one unit of a quantity without a price would have to be worth.
+- **A list to check:** the enquiries with an open check, and how much each could add.
+
+**Rules**
+- Totals are built enquiry by enquiry, over every way the open checks can turn out.
+- An alternative gets a value only when the comparison is decision grade. Otherwise we show the costs and the reason.
+- "It saves" needs a saving in the worst case and in the whole 95% interval. Otherwise the result is "not settled", with the cause: open checks, chance, or both.
+- **The difference of two proven costs is not a proven saving.** A group can look cheaper because less could be checked. We show that number second, as "proven failures only".
+- A staff price that differs from the export's rate stops the run, until Finance's confirmation is named.
+- Missing invoices or credits are listed as unknown. An unapproved or changed price sheet, another criteria document or a mix of currencies is refused.
+
+**Checks**
+- The report's worked example comes out to the cent: $6.00 and $3.40, a saving of $2.60 ($0.20 cash, $0.50 staff time, $1.90 estimated value), and $1.65 with half of the estimate.
+- Cash and staff time in the demo equal the cost ledger.
+
+**Demo with the example prices** (illustrative: $50 per wrong reply, $5 per hour beyond 6 hours and at most 24, $20 per staff hour)
+
+| Per enquiry | Staff | Agent v1 | Agent v2 |
+|---|---|---|---|
+| Cash | $0.00 | $4.69 | $4.66 |
+| Staff time | $4.10 | $1.40 | $1.21 |
+| Estimated value of errors | $3.66 to $10.96 | $6.19 to $10.33 | $1.74 to $8.35 |
+| Total | $7.75 to $15.05 | $12.28 to $16.42 | $7.61 to $14.22 |
+| Saving against staff | | −$8.66 to +$2.77 | −$6.47 to +$7.45 |
+| Result | | not settled: open checks | not settled: open checks and chance |
+
+Of the AI cost, $2.70 are the company's own estimates (setup, maintenance) and not bills.
+
+**Against the generator's truth** (first answers only, since the truth has no later replies)
+
+| | Agent v1 | Agent v2 |
+|---|---|---|
+| True saving | −$4.89 | −$1.13 |
+| Inside our range | yes | yes |
+| Proven failures only | −$4.53 | **+$0.15, the wrong direction** |
+| If a person settled the open checks (simulated with the truth) | −$4.41, interval −7.78 to −1.15: **costs more** | −$0.39, interval −2.78 to 2.08: still open, by chance |
+
+- The true cost lies inside our range for 1,099 of 1,108 enquiries. The nine others are known: seven correct replies counted as wrong, one request that names another booking, and one enquiry where we also count a later reply.
+- Only 64 of 1,108 enquiries have an open check with a price. Reviewing them would settle agent v1. Agent v2 needs more enquiries, because even the true answers leave it open.
+
+**For the next steps**
+- A person's findings cannot be fed back into a run yet. Step 7 should add this, since it is the cheapest way to a narrower range.
+- Step 6 ranks on the worst case and on "settled or not", never on "proven failures only".

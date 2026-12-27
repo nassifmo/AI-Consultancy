@@ -93,8 +93,8 @@ def _ends(line):
 # ---------------------------------------------------------------- the worked example of the report
 
 
-def test_the_worked_example_of_the_report_gives_its_quantities():
-    """Report Table "Worked example of Passes A and B": 100 constructed enquiries, both columns."""
+def worked_example():
+    """Report Table "Worked example of Passes A and B": 100 constructed enquiries for each column, and the credits."""
     def workflow(group, wrong, eta_errors, credits, minutes, usage):
         rows = [_enquiry(f"{group}-W{n}", group=group, replies=[{"status": "unmet"}]) for n in range(wrong)]
         rows += [_enquiry(f"{group}-E{n}", group=group, replies=[{"eta": "measured", "eta_hours": hours}])
@@ -106,8 +106,12 @@ def test_the_worked_example_of_the_report_gives_its_quantities():
 
     today, today_credits = workflow("today", 5, (10, -8, 12), (50, 30), 400, 10)
     option, option_credits = workflow("option", 2, (10,), (40,), 300, 30)
-    result = count_quantities(_analysis(*today, *option), eta_tolerance_hours=6,
-                              finance_inputs=_finance([*today_credits, *option_credits]))
+    return _analysis(*today, *option), _finance([*today_credits, *option_credits])
+
+
+def test_the_worked_example_of_the_report_gives_its_quantities():
+    analysis, finance = worked_example()
+    result = count_quantities(analysis, eta_tolerance_hours=6, finance_inputs=finance)
     expected = {"ai_costs": ("10", "30"), "credits": ("80", "40"), "staff_minutes": ("400", "300"),
                 "wrong_replies": ("5", "2"), "eta_hours": ("12", "4"),
                 # The credits already hold the missed escalations, so they are not priced again.
@@ -296,7 +300,7 @@ def test_the_catalogue_only_refers_to_earlier_lines():
 # ---------------------------------------------------------------- from real export files
 
 
-def _scenario(tmp_path, name, reply_text=True):
+def _scenario(tmp_path, name, reply_text=True, policy=POLICY):
     """A reviewed scenario, with the contact order that the historical files do not record."""
     exports = _copy(tmp_path, name)
     if not reply_text:
@@ -313,7 +317,7 @@ def _scenario(tmp_path, name, reply_text=True):
     metadata = json.loads(path.read_text(encoding="utf-8"))
     metadata["study_period"] = ["2026-01-01T00:00:00+00:00", "2027-01-01T00:00:00+00:00"]
     path.write_text(json.dumps(metadata), encoding="utf-8")
-    return analyze_exports(reviewed_fixture(exports), POLICY)
+    return analyze_exports(reviewed_fixture(exports), policy)
 
 
 @pytest.mark.parametrize(("name", "expected"), [
