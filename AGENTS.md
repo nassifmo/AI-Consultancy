@@ -87,7 +87,7 @@ python -m streamlit run app.py --server.address 127.0.0.1
 
 ## 6. Key Fall results (synthetic data, report Section 5.4.4)
 
-- **Ground truth:** the verified gain was +8.9 points against a true +0.7, because evidence coverage differed (72.7% vs 82.2%). This is the reason for the I7 changes above.
+- **Ground truth:** the verified gain was +8.9 points against a true +0.7, because evidence coverage differed (72.7% vs 82.2%). This is the reason for the I7 changes above. *After Fall:* with the container fix of 26 Dec 2026, the same data gives +3.4 points (95% interval −1.3 to 8.0) with 9.6% and 5.2% unknown. The Fall figures stay as the Fall record.
 - **Seeded-defect recall:** 78.9%, against a 99% target.
 - **Local reader:** 48 labelled pairs, Wilson interval 81–98%, about 0.06 Wh of GPU energy per read.
 - **Scale:** a 10,656-enquiry dataset was analyzed on a laptop. Memory peaked at about 0.7 GiB during analysis and 1.7 GiB while writing the output.
@@ -97,7 +97,7 @@ python -m streamlit run app.py --server.address 127.0.0.1
 
 | Task | Weeks | Owner(s) | Output |
 |---|---|---|---|
-| T1 Finish and freeze the shipment core | to 26 Jan | Bahaa: container-matching fix, ST1. Mohamad: I7 changes, acceptance suite D2 | M1 |
+| T1 Finish and freeze the shipment core | to 26 Jan | Bahaa: container-matching fix (built 26 Dec), ST1. Mohamad: I7 changes, acceptance suite D2 | M1 |
 | T2 Pilot preparation and outreach | 13 Jan – 23 Feb | Bahaa: CMA CGM and other companies, data agreement, export spec, criteria document | M2 |
 | T3 Held-out benchmark against an analyst | 20 Jan – 16 Feb | Bahaa builds, seeds and labels 300 held-out cases (≥60 critical failures) by 26 Jan, **kept hidden from Mohamad**. Mohamad is the analyst and labels second only after the analyst findings are frozen | D3 |
 | T4 Pilot or synthetic fallback | 24 Feb – 6 Apr | Bahaa: intake. Mohamad: verification, adjudication | M3 |

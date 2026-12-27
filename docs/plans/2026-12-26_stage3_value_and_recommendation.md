@@ -70,7 +70,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 
 | Step | What we build | Done when |
 |---|---|---|
-| **1. Container fix** | Finish `fix/container-matching` with its approved rules | The targets of its own plan are met: at most 130 unknown and 20 false failures in the demo |
+| **1. Container fix** | Finish `fix/container-matching` with its approved rules | The targets of its own plan are met: at most 130 unknown and 20 false failures in the demo. **Built 26 Dec 2026: 122 and 18** |
 | **2. Quantities** | A fixed list of what can be priced: wrong replies, arrival-time hours beyond the tolerance, staff minutes, credits, AI invoices, repeat contacts, late escalations, unsolved enquiries, actions claimed but not done. Each has a low and high count and its enquiry IDs. No money yet | Counts equal hand counts. A test shows that no consequence sits on two lines |
 | **3. Prices** | The criteria document gets a section in the company's own words. The AI links each sentence to a quantity, in two orders and with an exact quote. Code checks amount, unit and currency. A person answers what is open, then Finance approves the exact file | A changed file loses its approval. No sentence is linked wrongly without a question |
 | **4. Value** | Pass A for today's workflow and pass B for each alternative: low and high cost, the three kinds of money, the half-estimate test, and a break-even where a price is missing | The worked example of the report is reproduced to the cent |

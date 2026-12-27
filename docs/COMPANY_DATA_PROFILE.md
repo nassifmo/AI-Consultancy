@@ -15,7 +15,7 @@ A missing optional file removes a result; it never blocks the others and is neve
 | Customer messages and sent replies | Yes, in the CRM or helpdesk | Medium | Names, contacts and shipment details inside free text; customer contracts | 30-50 consecutive enquiries first, de-identified by the company, kept on our machines, read only by a local model, deleted on an agreed date |
 | Case opened, closed, escalated, reassigned | Usually; field history may be off or expired | High | Little | Case list plus whatever history is switched on |
 | Booking and container references | Yes | Medium to high | Shows who ships what | Consistent codes in place of real references, applied to messages and tracking alike |
-| Tracking events with **event time and recorded time** | Event time yes; past revisions uncertain | High if kept | Export effort | Full event history for the sampled containers only |
+| Tracking events with **event time and recorded time** | Event time yes; past revisions uncertain | High if kept | Export effort | Full event history for every container of the sampled bookings, with the complete container list. Without the list, a question about a whole booking stays unknown |
 | Which replies the AI sent, and its version | Usually, in the AI platform | Medium | Exposes vendor performance | An AI/human flag and version label per reply; no prompts |
 | Which policy each enquiry was assigned to | Only if they ran a split | Medium | Effort | Release dates if there was no split; the result is then descriptive |
 | AI bill | Yes | Medium to low | Vendor contract terms | Monthly total for this workflow, or a cost per enquiry |

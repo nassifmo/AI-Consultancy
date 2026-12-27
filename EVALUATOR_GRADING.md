@@ -78,6 +78,11 @@ The live smoke test uses an authorized key and explicit billable opt-in. See the
   even when they are absent from the data (`verification.reference_patterns` in the policy adds carrier
   formats). Another shipment's reference contradicts the claim; an unknown one needs review. Structured reply
   fields and agent logs cannot override the reference in the sent text.
+- **Bookings with several containers follow two rules.** If the customer names a container and the reply names only
+  its booking, the reply counts as the right shipment (`match_level: booking`) and is still checked against the
+  records of **that container**. If the customer names the booking, its status counts only when every container has
+  it. If the containers differ, or the container list may miss one, the status is unknown, never contradicted. A
+  reply that names another container stays a critical failure.
 - **Action occurrence and actor are separate.** "I opened case CAS-V1" is checked for whether the case was
   opened and, separately, whether the sender opened it (`occurrence`, `actor_claim`, `actor_attribution`).
   Passive wording can verify occurrence without crediting anyone. A confirmed unique creator can disprove a

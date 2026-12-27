@@ -196,8 +196,19 @@ def _identity(tracking, target, reply: dict, run: dict | None, text_targets) -> 
         return True
     refs = parse_container_refs(target.shipment.get("container_refs"))
     if target.container and (len(refs.valid) > 1 or not refs.complete):
-        return None
+        # The customer named one unit and the reply names only its booking. That is no wrong unit. What the
+        # reply says is still checked against the records of the unit the customer asked about.
+        return True if sent_targets else None
     return True if sent_targets or tool_identities else None
+
+
+def _matched_by_booking(target, reply, text_targets, tracking) -> bool:
+    """Whether the reply names only the booking, although the customer asked about one of several units."""
+    refs = parse_container_refs(target.shipment.get("container_refs"))
+    if not target.container or (len(refs.valid) < 2 and refs.complete):
+        return False
+    named = [tracking.resolve(reply.get("container_reference")), tracking.resolve(reply.get("shipment_reference")), *text_targets]
+    return not any(match is not None and match.container for match in named)
 
 
 def _cutoff(data, enquiry: dict, at: datetime, port: str, settings: dict, setup) -> datetime | None:
@@ -288,6 +299,8 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
     ) if ref not in result.refs)
     identity = _identity(tracking, target, reply, run, text_targets)
     result.evidence["shipment_identity"] = {"passed": identity, "refs": result.refs.copy()}
+    if identity is True and _matched_by_booking(target, reply, text_targets, tracking):
+        result.evidence["shipment_identity"]["match_level"] = "booking"
     message = reply.get("message_text") or ""
     if identity is not True:
         if claim_reader is not None:

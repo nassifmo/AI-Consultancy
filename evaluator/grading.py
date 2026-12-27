@@ -52,7 +52,8 @@ def _binary(specification: dict, record: dict) -> dict:
     if not isinstance(passed, bool):
         return _unknown("No verified pass or failure is recorded.")
     severity = "none" if passed else ("critical" if specification.get("critical") else _impact(record))
-    return {"status": "met" if passed else "unmet", "severity": severity, "passed": passed}
+    level = {"match_level": record["match_level"]} if passed and record.get("match_level") else {}
+    return {"status": "met" if passed else "unmet", "severity": severity, "passed": passed, **level}
 
 
 def _distance(specification: dict, record: dict) -> dict:
