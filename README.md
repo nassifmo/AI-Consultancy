@@ -92,6 +92,12 @@ The same analysis runs from the command line. Use `--analysis-config` with an op
 
 The analysis writes JSON to standard output. An optional output directory saves an immutable run bundle with results, source hashes, versions, policy, configuration and download files. It publishes the bundle only after its files are complete. Set `--output-dir` to a directory beside the source export, such as `runs`.
 
+To count what a company can put a price on, use the saved run bundle. Each count has a low and a high end, and `--output` saves the enquiry IDs behind it. No price is applied. An unknown arrival time has no high end unless you also set `--eta-cap-hours`. The rules are in [section 8 of the stage 3 plan](docs/plans/2026-12-26_stage3_value_and_recommendation.md).
+
+```powershell
+.venv/Scripts/python.exe -m evaluator.quantities runs/<run-folder> --eta-tolerance-hours 6 --output quantities.json
+```
+
 To see what whole conversations show (`messages.csv`), with a local model:
 
 ```powershell
