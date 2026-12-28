@@ -35,7 +35,13 @@ comparator, candidate, experiment_id=None)` returns one record or `None`.
                      "interval": {"statistic": "...", "lower": 0.0, "upper": 0.0, "confidence": 0.95,
                                   "method": "customer_cluster_bootstrap", "seed": 0, "valid_resamples": 0}
                                  | null,
-                     "precision_status": "estimated | too_few_units | insufficient_variation"}}},
+                     "precision_status": "estimated | too_few_units | insufficient_variation"},
+      "coverage_gap": {"difference": 0.0, "limit": 0.05, "flagged": false},
+      "known_difference": {"point": 0.0, "interval": null, "assumption": "...",
+                           "tipping_point": {"arm": "agent_v2", "known_rate": 0.89, "unknown": 62, "rate_needed": 0.86,
+                                             "status": "can_disappear | cannot_disappear | nothing_unknown | no_difference"}},
+      "conclusion": "holds_in_every_case | estimated | needs_judgement | not_settled | null"}},
+  "coverage_warnings": [{"code": "coverage_gap | unknown_outcomes_above_limit", "detail": "..."}],
   "safety": {"confidence": 0.95, "sided": "one", "method": "exact_binomial_upper",
              "status": "assessed | gap",
              "arms": {"arm": {"critical_failures": 0, "unknown": 0, "n": 0, "upper_bound": 0.0,
@@ -43,6 +49,11 @@ comparator, candidate, experiment_id=None)` returns one record or `None`.
   "refs": ["experiment_manifest.json#EXP-1", "allocations.csv#A1"]
 }
 ```
+
+`known_difference` exists for rates only. `coverage_warnings` appear when the shares that could be checked lie more than
+`coverage_gap_limit` apart, or when more than `unknown_outcome_limit` of the outcomes of one arm are unknown (both are
+analysis settings). They keep the decision gate `evidence_coverage` open unless the conclusion for the selected outcome is
+`holds_in_every_case`.
 
 `decision_grade` requires: a manifest-declared concurrent fixed-probability enquiry-level
 randomization, assignment before the first treatment-relevant event, a reconciled roster with no

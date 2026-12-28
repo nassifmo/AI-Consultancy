@@ -69,7 +69,7 @@ The ranges vary unknown outcomes while holding reported costs and your entered v
 
 ### Validated comparison, financial assessment and decision review
 
-The **Comparison** view opens with the validated comparison for the selected policy pair (the pair is shared with **Costs and settings** and **Upgrade value**). It states whether the comparison is decision grade, descriptive or blocked, and shows design validity, evidence coverage and statistical precision separately. Expanders show planned, expected and observed allocations, exclusions and crossovers, actual handling configurations, and the one-sided exact binomial safety bounds. Unknown outcomes are shown as ranges.
+The **Comparison** view opens with the validated comparison for the selected policy pair (the pair is shared with **Costs and settings** and **Upgrade value**). It states whether the comparison is decision grade, descriptive or blocked, and shows design validity, evidence coverage and statistical precision separately. A warning appears when the two groups could not be checked equally well, or when too many outcomes are unknown. Each rate also shows the difference among known results and its tipping point. Expanders show planned, expected and observed allocations, exclusions and crossovers, actual handling configurations, and the one-sided exact binomial safety bounds. Unknown outcomes are shown as ranges.
 
 Under **Upgrade value**, **Financial assessment and decision** runs only on explicit actions:
 

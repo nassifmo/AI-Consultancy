@@ -10,6 +10,8 @@ from pathlib import Path
 from platform import python_version
 from tempfile import TemporaryDirectory
 
+from .coverage import tipping_text
+
 
 ARM_NAMES = {
     "human_baseline": "Human handling",
@@ -363,7 +365,9 @@ def _summary_html(result):
                             f"{coverage['labelled_enquiries']} of {coverage['in_scope_enquiries']}")]))
 
     comparison_rows = []
+    records = {record["comparison_id"]: record for record in result.get("comparison_records") or ()}
     for comparison in result.get("comparisons", []):
+        checked = (records.get(comparison.get("comparison_id")) or {}).get("metrics", {})
         name = f"{label(comparison['treatment'])} vs {label(comparison['comparator'])}"
         for metric, record in comparison.get("metrics", {}).items():
             if metric not in SUMMARY_METRICS:
@@ -382,7 +386,7 @@ def _summary_html(result):
                 record.get("reason") or comparison.get("reason"), record.get("interpretation_limit"),
             ) if value)
             comparison_rows.append((
-                name, label(metric), format_measure(estimate, unit), limits, coverage_bounds,
+                name, label(metric), format_measure(estimate, unit), limits, coverage_bounds, *_coverage_cells(checked.get(metric), comparison),
                 label(comparison.get("validated_status") or "not_validated"), interpretation, reason,
             ))
     ledger = result.get("cost_ledger", {})
@@ -408,9 +412,12 @@ def _summary_html(result):
     else:
         cash_text = format_measure(cash, ledger.get("currency"))
     confidence = config.get("confidence_level", 0.95)
+    notices = [(f"{label(record['candidate'])} vs {label(record['comparator'])}", _with_names(notice["detail"]))
+               for record in records.values() for notice in record.get("coverage_warnings") or ()]
+    coverage_html = "<ul>" + "".join(f"<li>{escape(name)}: {escape(detail)}</li>" for name, detail in notices) + "</ul>" if notices else ""
     comparison_headings = (
         "Comparison", "Measure", "Difference", f"{confidence:.0%} sampling interval",
-        "Bounds with unknown outcomes", "Validated record", "Interpretation", "Reason",
+        "Bounds with unknown outcomes", "Could be checked", "Known results only", "Validated record", "Interpretation", "Reason",
     )
     limitations = "".join(
         f"<li>{escape(str(item.get('message', item)) if isinstance(item, dict) else str(item))}</li>"
@@ -433,13 +440,33 @@ Grading policy {escape(str(provenance.get('policy_version') or 'unavailable'))}.
 {qa_html}
 <h2>Deployment comparisons</h2>
 <p>Differences are treatment minus comparator. Bounds show how missing outcomes can change the difference.</p>
+{coverage_html}
 <div class="table">{_html_table(comparison_headings, comparison_rows)}</div>
 <p>Realized cash savings {escape(cash_text)}.</p>
 {f'<h2>Limits of the evidence</h2><ul>{limitations}</ul>' if limitations else ''}""")
 
 
+def _with_names(text):
+    for key, name in ARM_NAMES.items():
+        text = text.replace(key, name)
+    return text
+
+
+def _coverage_cells(metric, comparison):
+    """The share of each group that could be checked, and the difference among known results."""
+    if not metric or "coverage_gap" not in metric:
+        return "", ""
+    shares = " vs ".join(format_measure(metric["coverage"][comparison[side]], "rate") for side in ("treatment", "comparator"))
+    known = metric.get("known_difference")
+    if known is None or known["point"] is None:
+        return shares, ""
+    tip = _with_names(tipping_text(known["tipping_point"]) or "")
+    return shares, f"{format_measure(known['point'] * 100, 'percentage points')}. {tip}".strip()
+
+
 COMPARISON_FIELDS = (
     "comparator", "treatment", "metric", "estimate", "unit", "interval_low", "interval_high",
+    "coverage_comparator", "coverage_treatment", "coverage_gap_flagged", "known_results_difference", "conclusion",
     "validated_status", "validated_reasons", "comparison_id", "causal_interpretation", "reason",
     "interpretation_limit",
 )
@@ -448,14 +475,22 @@ COMPARISON_FIELDS = (
 def comparison_rows(result):
     """One row per legacy comparison metric, with the validated comparison record's status."""
     rows = []
+    records = {record["comparison_id"]: record for record in result.get("comparison_records") or ()}
     for comparison in result.get("comparisons", []):
+        checked = (records.get(comparison.get("comparison_id")) or {}).get("metrics", {})
         reasons = ";".join(item.get("code", "") for item in comparison.get("validated_reasons") or ())
         for metric, record in comparison.get("metrics", {}).items():
             interval = record.get("interval") or (None, None)
+            evidence = checked.get(metric) or {}
+            shares = evidence.get("coverage") or {}
             rows.append({
                 "comparator": comparison["comparator"], "treatment": comparison["treatment"], "metric": metric,
                 "estimate": record.get("estimate"), "unit": record.get("unit"),
                 "interval_low": interval[0], "interval_high": interval[1],
+                "coverage_comparator": shares.get(comparison["comparator"]), "coverage_treatment": shares.get(comparison["treatment"]),
+                "coverage_gap_flagged": (evidence.get("coverage_gap") or {}).get("flagged"),
+                "known_results_difference": (evidence.get("known_difference") or {}).get("point"),
+                "conclusion": evidence.get("conclusion"),
                 "validated_status": comparison.get("validated_status") or "not_validated",
                 "validated_reasons": reasons, "comparison_id": comparison.get("comparison_id"),
                 "causal_interpretation": bool(record.get("causal_interpretation")),

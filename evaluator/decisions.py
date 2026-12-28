@@ -521,6 +521,9 @@ def assess_decision(analysis, comparison_record, finance_package, requirements=N
         coverage_problems.append("unresolved source conflicts")
     if record is not None and metric is None:
         coverage_problems.append(f"the comparison has no metric for {req['outcome']}")
+    if (metric or {}).get("conclusion") != "holds_in_every_case":
+        coverage_problems += [warning["detail"].rstrip(".") for warning in (record or {}).get("coverage_warnings") or ()
+                              if warning.get("metric") in (None, metric_key)]
     if coverage_problems:
         gates.append(_gate("evidence_coverage", "open", "collect_evidence",
                            "Coverage is unresolved: " + "; ".join(coverage_problems) + ".",

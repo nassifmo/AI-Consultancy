@@ -43,6 +43,7 @@ import math
 import numpy as np
 from scipy import stats
 
+from . import coverage
 from .comparisons import BOOTSTRAP_METHOD, interval_from_samples, resample_totals
 from .exports import reference
 
@@ -411,13 +412,38 @@ def pair_metrics(left, right, config, *, estimate_intervals, arms=("comparator",
     for metric in CONTINUOUS_METRICS:
         columns.append(_customer_totals((left, right), customers, lambda row, m=metric: _continuous_value(row, m)))
         specs.append(metric)
+    # The same rates among the enquiries whose result is known. An unknown one leaves both counts.
+    columns += [_customer_totals((left, right), customers, lambda row, m=metric: _binary_value(row, m)) for metric in BINARY_METRICS]
     samples = None
     if estimate_intervals and customers and min(clusters) >= minimum:
         samples = resample_totals(np.hstack(columns), config["bootstrap_resamples"], config["bootstrap_seed"])
 
+    def estimated(index, point, unknown_range, statistic):
+        """A difference with its interval, or the reason why it has none."""
+        interval, status, reason = None, "estimated", None
+        if point is None:
+            status, reason = "not_estimated", "missing_metric"
+        elif not estimate_intervals:
+            status, reason = "not_estimated", "design_not_decision_grade"
+        elif min(clusters) < minimum:
+            status, reason = "too_few_units", f"fewer than {minimum} independent customers in an arm"
+        else:
+            bounds, valid, problem = interval_from_samples(samples[:, 4 * index:4 * index + 4], config["confidence_level"])
+            if bounds is None:
+                status = "insufficient_variation" if problem == "degenerate_resamples" else "too_few_units"
+                reason = problem
+            else:
+                interval = {"statistic": statistic, "lower": bounds[0], "upper": bounds[1],
+                            "confidence": config["confidence_level"], "method": BOOTSTRAP_METHOD,
+                            "seed": config["bootstrap_seed"], "valid_resamples": valid,
+                            "requested_resamples": config["bootstrap_resamples"],
+                            "batch_cap_bytes": 64 * 1024**2, "shared_draws": True}
+        return {"point": point, "unknown_range": unknown_range, "interval": interval,
+                "precision_status": status, "precision_reason": reason, "statistic": statistic}
+
     output = {}
     for index, metric in enumerate(specs):
-        slice_ = samples[:, 4 * index:4 * index + 4] if samples is not None else None
+        known = None
         if metric in BINARY_METRICS:
             a, b = binary_summary(left, metric), binary_summary(right, metric)
             point, unknown_range = _difference(a, b)
@@ -433,38 +459,25 @@ def pair_metrics(left, right, config, *, estimate_intervals, arms=("comparator",
                                                if a["assessable_rate"] is not None and b["assessable_rate"] is not None
                                                else None)}
             statistic = "difference in verified rate over all eligible enquiries (candidate minus comparator)"
+            known = estimated(len(specs) + index, entry["assessable_difference"], None,
+                              "difference in rate among enquiries with a known result (candidate minus comparator)")
+            entry["known_difference"] = {**known, "assumption": coverage.ASSUMPTION,
+                                         "tipping_point": coverage.tipping_point(metric, arms, (a, b))}
         else:
             values = [[_continuous_value(row, metric) for row in rows] for rows in (left, right)]
-            known = [[v for v in vs if v is not None] for vs in values]
-            means = [sum(k) / len(k) if k else None for k in known]
+            measured = [[v for v in vs if v is not None] for vs in values]
+            means = [sum(vs) / len(vs) if vs else None for vs in measured]
             point = means[1] - means[0] if None not in means else None
             unknown_range = None
             first, second = arms
             entry = {"mean_among_assessable": {first: means[0], second: means[1]},
-                     "coverage": {first: len(known[0]) / len(left) if left else None,
-                                  second: len(known[1]) / len(right) if right else None},
+                     "coverage": {first: len(measured[0]) / len(left) if left else None,
+                                  second: len(measured[1]) / len(right) if right else None},
                      "unit": "minutes per enquiry" if metric == "human_minutes_per_request" else "currency per enquiry"}
             statistic = "difference in mean among enquiries with complete evidence (candidate minus comparator)"
-        interval, status, reason = None, "estimated", None
-        if point is None:
-            status, reason = "not_estimated", "missing_metric"
-        elif not estimate_intervals:
-            status, reason = "not_estimated", "design_not_decision_grade"
-        elif min(clusters) < minimum:
-            status, reason = "too_few_units", f"fewer than {minimum} independent customers in an arm"
-        else:
-            bounds, valid, problem = interval_from_samples(slice_, config["confidence_level"])
-            if bounds is None:
-                status = "insufficient_variation" if problem == "degenerate_resamples" else "too_few_units"
-                reason = problem
-            else:
-                interval = {"statistic": statistic, "lower": bounds[0], "upper": bounds[1],
-                            "confidence": config["confidence_level"], "method": BOOTSTRAP_METHOD,
-                            "seed": config["bootstrap_seed"], "valid_resamples": valid,
-                            "requested_resamples": config["bootstrap_resamples"],
-                            "batch_cap_bytes": 64 * 1024**2, "shared_draws": True}
-        entry["difference"] = {"point": point, "unknown_range": unknown_range, "interval": interval,
-                               "precision_status": status, "precision_reason": reason, "statistic": statistic}
+        entry["difference"] = estimated(index, point, unknown_range, statistic)
+        entry["coverage_gap"] = coverage.gap(entry["coverage"][first], entry["coverage"][second], config["coverage_gap_limit"])
+        entry["conclusion"] = coverage.conclusion(entry["difference"], known, entry["coverage_gap"]["flagged"])
         output[metric] = entry
     return output, clusters
 
@@ -630,7 +643,7 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
         # the window, and no whole period is missing. These block unless a reviewed explanation names them.
         explained_codes = {item.get("code") for item in experiment.get("explained_discrepancies") or ()
                            if isinstance(item, dict) and item.get("code") and item.get("review_ref")}
-        coverage = []
+        uncovered = []
         gap_text = ", ".join(f"{gap['first_day']} to {gap['last_day']}" for gap in period_gaps[:5])
         for code, detail in (
             ("missing_allocation", "Eligible enquiries received in the enrolment window have no allocation record."),
@@ -644,7 +657,7 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
                                             "so the comparison stays descriptive.")
             else:
                 reason(code, f"{detail} Count {problems[code]}; the roster does not cover the declared experiment.")
-                coverage.append(code)
+                uncovered.append(code)
         for code, detail in (
             ("conflicting_assignment", "An enquiry has allocation records naming different policies or blocks."),
             ("post_handling", "An assignment was recorded after the first treatment-relevant event."),
@@ -679,7 +692,7 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
                  "enrolment_window": experiment.get("enrolment_window"), "checkpoint_days": days, "unit": "enquiry"}
         refs.extend(ref for row in population for ref in row["allocation_refs"][:1])
         design_valid = not [r for r in reasons if r["code"] not in {"allocation_diagnostic_insufficient"}]
-        status = "blocked" if unexplained or coverage else "descriptive"
+        status = "blocked" if unexplained or uncovered else "descriptive"
 
     clusters = [len({row["customer_id"] for row in rows}) for rows in (left, right)]
     minimum = config["minimum_customers_per_arm_for_interval"]
@@ -718,6 +731,7 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
                     "assigned group). The comparison estimates the assigned policy package.",
         },
         "metrics": metrics,
+        "coverage_warnings": coverage.warnings(metrics, (comparator, candidate), config["unknown_outcome_limit"]),
         "safety": safety_assessment(left, right, safety_confidence, arms=(comparator, candidate)),
         "legacy_comparison_status": legacy_status,
         "refs": refs[:500],

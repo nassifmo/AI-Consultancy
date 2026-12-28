@@ -12,6 +12,7 @@ from .cohorts import ARMS, assemble_episodes, assemble_operational_roots
 from .attribution import DEFAULT_SAFETY_CONFIDENCE, build_comparison_records
 from .company_qa import compare_company_qa
 from .comparisons import apply_validated_status, compare, design_diagnostics
+from .coverage import GAP_LIMIT, UNKNOWN_LIMIT
 from .data_level import data_statement
 from .economics import build_cost_ledger, overlapping_work_ids
 from .exports import load_exports, reference
@@ -33,6 +34,8 @@ DEFAULT_CONFIG = {
     # reviewer must confirm. Changing chart confidence never changes the safety result.
     "safety_confidence": DEFAULT_SAFETY_CONFIDENCE,
     "minimum_customers_per_arm_for_interval": 50,
+    "coverage_gap_limit": GAP_LIMIT,
+    "unknown_outcome_limit": UNKNOWN_LIMIT,
     "shared_fixed_cost_allocation": "ai_root_request_count",
     "comparison_pairs": [
         ["human_baseline", "agent_v1"], ["human_baseline", "agent_v2"], ["agent_v1", "agent_v2"],
@@ -61,6 +64,9 @@ def validate_config(analysis_config=None):
     sla = config["first_reply_sla_minutes"]
     if sla is not None and (type(sla) not in (int, float) or not isfinite(sla) or not 0 < sla <= 10080):
         raise ValueError("first_reply_sla_minutes must be empty or a number of minutes from 0 to 10,080.")
+    for key in ("coverage_gap_limit", "unknown_outcome_limit"):
+        if type(config[key]) not in (float, int) or not isfinite(config[key]) or not 0 <= config[key] <= 1:
+            raise ValueError(f"{key} must be a share between zero and one.")
     value = config["confidence_level"]
     if type(value) not in (float, int) or not isfinite(value) or not 0 < value < 1:
         raise ValueError("confidence_level must be between zero and one.")
@@ -260,7 +266,7 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
                                       sla_minutes=config["first_reply_sla_minutes"])
     company_qa = compare_company_qa(data, latest.values())
     readiness = assess_readiness(data, policy, verified=latest.values(), episodes=episodes,
-                                 ledger=ledger, diagnostics=diagnostics)
+                                 ledger=ledger, diagnostics=diagnostics, unknown_limit=config["unknown_outcome_limit"])
     quality = assess_input_quality(data, latest.values(), overlaps, episodes)
     return {
         "schema_version": "1.0", "run_provenance": _provenance(data, policy, config, claim_extraction, intake_audit),

@@ -12,6 +12,8 @@ from html import escape
 from io import StringIO
 import json
 
+from .coverage import CONCLUSIONS, tipping_text
+
 
 def money(value, places=2):
     """Display an exact decimal string rounded for reading; the exact value stays in JSON."""
@@ -52,6 +54,12 @@ def metric_rows(record):
                 "interval": (f"{interval['confidence']:.0%} {interval['method'].replace('_', ' ')}: "
                              f"{fmt(interval['lower'])} to {fmt(interval['upper'])}") if interval else "Not estimated",
                 "precision": difference.get("precision_status", "not_reported"),
+                "could_be_checked": _rate((metric.get("coverage") or {}).get(arm)),
+                "coverage_gap": "Too large" if (metric.get("coverage_gap") or {}).get("flagged") else "Within the limit"
+                                if metric.get("coverage_gap") else "Not reported",
+                "known_results_difference": fmt((metric.get("known_difference") or {}).get("point")),
+                "tipping_point": tipping_text((metric.get("known_difference") or {}).get("tipping_point")) or "",
+                "conclusion": CONCLUSIONS.get(metric.get("conclusion"), "Not estimated"),
             })
     return rows
 
@@ -89,6 +97,7 @@ def summary(record, package=None, decision=None, review=None):
         "scope": record.get("scope"), "validation_status": validation.get("status"),
         "design_valid": validation.get("design_valid"),
         "blockers": [reason.get("code") for reason in validation.get("reasons", ())],
+        "coverage_warnings": [warning["detail"] for warning in record.get("coverage_warnings") or ()],
         "safety_status": (record.get("safety") or {}).get("status"),
         "schema_versions": {"comparison": record.get("schema_version"),
                             "finance": (package or {}).get("schema_version"),

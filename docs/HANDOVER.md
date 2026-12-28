@@ -45,7 +45,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | C2 Verification | `evaluator/verification.py`, `replies.py`, `tracking.py`, `claim_reader.py`, `claim_checks.py`, `eta_claims.py`, `casework.py`, `senders.py` | `python -m evaluator --exports <folder>/exports --analyze` |
 | C2 Whole conversations | `evaluator/conversations.py`, `conversation_reader.py`, `conversation_rules.py`, `conversation_results.py` | `--conversations --ollama-model qwen2.5:7b-instruct` |
 | C3 Metrics | `evaluator/metrics.py`, `cohorts.py` | part of `--analyze` |
-| C4 Comparison | `evaluator/comparisons.py`, `attribution.py`, `replay/` | part of `--analyze`; `docs/REPLAY_QUICKSTART.md` |
+| C4 Comparison | `evaluator/comparisons.py`, `attribution.py`, `coverage.py` (warnings when missing records can explain a difference), `replay/` | part of `--analyze`; `docs/REPLAY_QUICKSTART.md` |
 | C5 Value | `evaluator/economics.py` (cost ledger), `finance_package.py`, `quantities.py` (what is counted), `prices.py` and `price_text.py` (approved prices), `value.py` (cost of a workflow, value of an alternative) | `python -m evaluator.quantities <run folder>`; `python -m evaluator.prices --help`; `python -m evaluator.value --help` |
 | C6 Recommendation | `evaluator/decisions.py` (ten gates), `decision_store.py`, `causes.py` and `cause_reader.py` (why handling failed), `recommendation.py` (three older cause rules, still used by the app) | `python -m evaluator.causes --help`; `python -m evaluator.decisions --help` |
 | App | `app.py`, `intake_ui.py`, `ui_review.py` | `python -m streamlit run app.py --server.address 127.0.0.1` |
@@ -66,6 +66,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | 22 – 25 Dec | Shared context for agents; which data a company can realistically give; Salesforce-shaped data and converter |
 | 26 Dec | Order changed to **architecture first**: build C1 to C6 end to end, test, then improve the weakest part. Stage 1 and stage 2 built and merged; stage 3 planned; its steps 1 and 2 built |
 | 27 Dec | Stage 3, step 3 built: prices from the company's own sentences. Step 4 built: the cost of each workflow and the value of each alternative |
+| 28 Dec | The coverage warnings of C4 built (three of the five I7 changes), because the ranking needs them |
 
 Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
 
@@ -89,7 +90,7 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 | Step | Build | Notes for whoever builds it |
 |---|---|---|
-| **6. Ranking** | Today's gates first. Then the reference ranking from the company's weights, and five AI runs in changing order. Code fills in numbers and rejects false reasons | Only tested options are ranked. Use the worst case and the `finding` of `evaluator/value.py`, never "proven failures only" (section 7). In a trial only 28 of 39 reasons written by the AI were true, so each is checked before anyone reads it. Use only `usable_causes()` of `evaluator/causes.py`: repeated and confirmed by a person. Needs the coverage warnings of C4 (Mohamad, task T1). **Agree with Mohamad who builds it** |
+| **6. Ranking** | Today's gates first. Then the reference ranking from the company's weights, and five AI runs in changing order. Code fills in numbers and rejects false reasons | Only tested options are ranked. Use the worst case and the `finding` of `evaluator/value.py`, never "proven failures only" (section 7). In a trial only 28 of 39 reasons written by the AI were true, so each is checked before anyone reads it. Use only `usable_causes()` of `evaluator/causes.py`: repeated and confirmed by a person. The coverage warnings of C4 that it needs are built (`evaluator/coverage.py`). Decided on 28 Dec: Bahaa's side builds it |
 | **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes one readable page | The decision goes into the existing store. Also let a person's findings on open checks go back into the run: `value.py` lists them as `to_check`. Replace the three older cause rules in the app |
 | **8. Measure** | The measures in section 4 of the stage 3 plan | Write results down, good or bad |
 
@@ -137,6 +138,8 @@ These were decided with their reasons. Change one only with a new entry in the d
 **C3 and C4**
 - Every rate carries its numerator, denominator, unknown count, bounds and enquiry IDs.
 - A comparison counts as an estimate only with random assignment fixed before handling and matching group sizes. Before-and-after is descriptive.
+- Beside every estimate stands the share of each group that we could check. Above 5 points apart, or above 10% unknown outcomes in one group, a warning appears and the decision waits, unless the difference holds however the unknown enquiries turned out.
+- A second estimate uses only enquiries with a known result. Its **tipping point** says which rate the unknown ones would need for the difference to disappear. The company judges whether that rate is plausible; we set no threshold for it.
 
 **C5 Value**
 - Cost per enquiry = sum of (count × rate) / enquiries. A rate already expresses importance in money, so it is never multiplied by a weight.
@@ -159,7 +162,8 @@ These were decided with their reasons. Change one only with a new entry in the d
 
 | Finding | Numbers | Consequence |
 |---|---|---|
-| Uneven unknowns can create a false gain | Fall: +8.9 points measured, +0.7 true. After the container rules: +3.4, interval −1.3 to 8.0 | Show the coverage gap beside every estimate |
+| Uneven unknowns can create a false gain | Fall: +8.9 points measured, +0.7 true. After the container rules: +3.4, interval −1.3 to 8.0 | Built 28 Dec: the gap, a second estimate and its tipping point stand beside every estimate |
+| Two estimates of one difference can point in opposite directions | Demo: agent v1 verified +3.4 points, among known results −0.8. The gap is 4.4 points, just below the limit | A difference counts as supported only if both estimates agree |
 | Most failures in the demo were false | False failures fell from 112 to 18 and unknowns from 311 to 122 with the container rules | Failures must be right before they get a price |
 | Small questions work better than one big one | Exact quotes: 23 of 24 against 31 of 39 | One AI call answers one thing |
 | The local model misses or doubts complaints without a question | About a third of customer messages in longer talks went to review (target: 25%) | Tune on the 60 labelled conversations |
@@ -208,7 +212,7 @@ Listed by where we expect to fix them.
 
 **For the team**
 1. Bahaa and Mohamad label the conversations **separately**, first the 60 for improving, then the 140 for the final test. The pages hold real public messages, so they stay on our machines and outside this repository. Order of work: `docs/plans/2026-12-26_stage2_intake_and_verification.md`, section 15.
-2. Who builds step 6 of stage 3 (ranking), and when are the C4 coverage warnings ready? Step 5 was built on Bahaa's side.
+2. Tell Mohamad that steps 5 and 6 of stage 3 and the C4 coverage warnings are built on Bahaa's side. In the Spring plan they are Mohamad's. The two other I7 changes stay with Mohamad.
 3. Report Section 5.4 says that Agent v1 "picked the wrong container". The accurate wording is "answered about a different shipment" (`docs/plans/2026-12-26_container_matching.md`, section 7). Do we correct it?
 4. The demo data says $20 per staff hour and the report's example $30. Both are illustrative. Finance of a real company decides.
 
@@ -221,7 +225,7 @@ Listed by where we expect to fix them.
 5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
 6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
 7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
-8. **Tests.** The full suite has 1,261 tests (27 Dec 2026). Split over ten processes it takes about four minutes on our laptop; in one process it is much slower. While working, run the tests of the files you touch, and the full suite before a pull request.
+8. **Tests.** The full suite has 1,299 tests (28 Dec 2026). Split over ten processes it takes about four minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
 9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
 10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
 
