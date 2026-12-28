@@ -350,13 +350,13 @@ class OllamaClaimReader(BoundedClaimReader):
                 self._model_ready = False
         return self._model_ready
 
-    def _structured_chat(self, message, prompt, schema, *, num_predict):
+    def _structured_chat(self, message, prompt, schema, *, num_predict, options=None):
         payload = self._post("chat", {
             "model": self.model,
             "messages": [{"role": "system", "content": prompt},
                          {"role": "user", "content": message}],
             "format": schema,
-            "options": {"temperature": 0, "num_predict": num_predict},
+            "options": {"temperature": 0, "num_predict": num_predict, **(options or {})},
             "stream": False,
         })
         reply = payload.get("message")

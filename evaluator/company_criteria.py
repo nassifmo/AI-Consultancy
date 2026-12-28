@@ -6,8 +6,7 @@ One short YAML file per company, reviewed by a person. It replaces the example l
 
 Nothing is filled in for the company. An empty service limit stays unset, and the decision step
 then reports that it is not approved. ``evaluator.prices`` turns the price sentences and rates into
-prices that Finance approves. Priorities are recorded for the recommendation step, which does not
-read them yet.
+prices that Finance approves. ``evaluator.ranking`` uses the weights and the priorities.
 """
 
 from copy import deepcopy
@@ -24,6 +23,8 @@ from fields import AVAILABLE
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 Hours = Annotated[float, Field(ge=0, le=24 * 365, allow_inf_nan=False)]
 Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+Weight = Annotated[float, Field(ge=0, le=1000, allow_inf_nan=False)]
+MEASURES = ("value", "cost", "staff_time", "risk", "solved")  # what tested options are compared on
 MAX_BYTES = 256 * 1024
 
 
@@ -82,10 +83,12 @@ class CompanyCriteria(_Strict):
     critical_failures: list[Text]
     outcome: Literal["verified_resolution", "first_answer_accuracy"] = "verified_resolution"
     service_limits: ServiceLimits = ServiceLimits()
+    no_extra_staff_time: bool = False  # for example "no new hires this year"
     currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] | None = None  # of the cost records
     prices: Annotated[list[Text], Field(max_length=100)] = []  # one sentence per price, in the company's own words
     rates: Annotated[list[Rate], Field(max_length=100)] = []   # the same as a table
-    priorities: list[Text] = []
+    weights: dict[Literal[MEASURES], Weight] = {}  # importance of each measure; only their proportions count
+    priorities: Annotated[list[Text], Field(max_length=20)] = []  # in the company's own words, most important first
 
 
 class _UniqueKeys(yaml.SafeLoader):

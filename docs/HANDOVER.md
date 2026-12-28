@@ -47,7 +47,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | C3 Metrics | `evaluator/metrics.py`, `cohorts.py` | part of `--analyze` |
 | C4 Comparison | `evaluator/comparisons.py`, `attribution.py`, `coverage.py` (warnings when missing records can explain a difference), `replay/` | part of `--analyze`; `docs/REPLAY_QUICKSTART.md` |
 | C5 Value | `evaluator/economics.py` (cost ledger), `finance_package.py`, `quantities.py` (what is counted), `prices.py` and `price_text.py` (approved prices), `value.py` (cost of a workflow, value of an alternative) | `python -m evaluator.quantities <run folder>`; `python -m evaluator.prices --help`; `python -m evaluator.value --help` |
-| C6 Recommendation | `evaluator/decisions.py` (ten gates), `decision_store.py`, `causes.py` and `cause_reader.py` (why handling failed), `recommendation.py` (three older cause rules, still used by the app) | `python -m evaluator.causes --help`; `python -m evaluator.decisions --help` |
+| C6 Recommendation | `evaluator/decisions.py` (ten gates), `decision_store.py`, `causes.py` and `cause_reader.py` (why handling failed), `ranking.py` and `ranking_reader.py` (which option to choose), `recommendation.py` (three older cause rules, still used by the app) | `python -m evaluator.causes --help`; `python -m evaluator.ranking --help`; `python -m evaluator.decisions --help` |
 | App | `app.py`, `intake_ui.py`, `ui_review.py` | `python -m streamlit run app.py --server.address 127.0.0.1` |
 | Test data | `datagen/` (generator, 56 scenarios with 61 expected results, CRM-shaped export) | `python -m datagen.scenario_library --write` |
 
@@ -78,7 +78,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 |---|---|
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
-| **3. C5 and C6** | Steps 1 (container rules), 2 (quantities), 3 (prices), 4 (value) and 5 (causes) are built. C5 runs end to end. Step 6 (ranking) is next. Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
+| **3. C5 and C6** | Steps 1 (container rules), 2 (quantities), 3 (prices), 4 (value), 5 (causes) and 6 (ranking) are built. C5 and C6 run end to end, one command per part. Step 7 (one command for all) is next. Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
 | **4. Test the whole system** | Not started |
 | **5. Decide about data** | Not started |
 
@@ -154,6 +154,8 @@ These were decided with their reasons. Change one only with a new entry in the d
 - An option over a limit is never ranked, whatever it saves.
 - The AI proposes the ranking in five runs (temperature 0.7, seeds 1 to 5, changing order). If the winner changes, the result is "too close to call" and we propose a targeted retest.
 - The weighted reference ranking is only a check. Where the AI differs, it must name the stated priority behind it.
+- A difference counts for the order only if the trial shows it **and** the company gave that measure a weight or a priority. Other shown differences are listed beside it.
+- The first option may not go against the first stated priority that separates it from another option.
 
 **Privacy**
 - Company data is read only by a local model on our machines (Ollama, `qwen2.5:7b-instruct`). Hosted models see synthetic or public data only.
@@ -198,7 +200,7 @@ Listed by where we expect to fix them.
 | Price conditions in unusual words, such as "on Fridays" | Not noticed; Finance sees the sentence | Stage 4 |
 | A tool that gives the status of the whole booking when one container was asked about | Reported as "old data": 1 of 1,525 planted failures | Stage 4, if a company's logs show it |
 | The AI leaves many conversations open when it looks for a cause | 10 of 18 answerable ones in the second unseen set | Stage 4 |
-| App screens | No screen for conversation results, criteria document, quantities, prices, value or causes | After stage 3 |
+| App screens | No screen for conversation results, criteria document, quantities, prices, value, causes or ranking | After stage 3 |
 | The airline setup | Status and arrival only; not tested on real messages; no departure estimates | T6 |
 
 ## 9. Open questions

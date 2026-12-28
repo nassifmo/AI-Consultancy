@@ -404,7 +404,7 @@ def as_text(result):
     return "\n".join(rows)
 
 
-def _criteria_note(bundle, criteria):
+def criteria_note(bundle, criteria):
     """The run must have used the limits of the same document, or none."""
     used = (json.loads((Path(bundle) / "policy.json").read_text(encoding="utf-8")).get("company_criteria") or {}).get("sha256")
     if used is None:
@@ -430,7 +430,7 @@ def main(argv=None) -> int:
         analysis, bundle_sha256 = load_run_bundle(args.bundle)
         sheet, criteria = read_sheet(args.prices), load_criteria(args.criteria)
         prices = approved_prices(sheet, args.criteria)
-        note = _criteria_note(args.bundle, criteria)
+        note = criteria_note(args.bundle, criteria)
         inputs = json.loads(args.finance_inputs.read_bytes()) if args.finance_inputs else None
         result = value(analysis, prices, today=args.today, options=args.option, evidence=sheet["approval"]["evidence"],
                        finance_inputs=inputs, staff_price_confirmed=args.staff_price_confirmed)
