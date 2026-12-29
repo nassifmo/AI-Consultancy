@@ -13,6 +13,7 @@ from .casework import review_casework
 from .claim_checks import historical_benchmark, mentions_action, mentions_status
 from .eta_handoff import review_eta_handoff
 from .exports import MEASURED_WORK_METHODS, load_exports, reference
+from .findings import Findings
 from .grading import grade_enquiry
 from .replies import (
     coordination_request, explicit_eta_request, interpret_exchange, request_intent, review_reply,
@@ -172,8 +173,27 @@ def _work_time(data, rows, actor_ids, replies, runs, received, excluded_work_ids
     return result
 
 
+def _escalation_open(required, casework):
+    """Whether the records leave open if a delay had to be escalated, or if that happened in time."""
+    steps = (casework.evidence.get("initial_escalation") or {}).get("steps") or {}
+    first_handling = not steps or (None in steps.values() and False not in steps.values())
+    return required is not False and (required is None or first_handling or casework.deadlines["escalation"]["state"] == "unknown")
+
+
+def _settle_escalation(casework, found):
+    done = found.value == "in_time"
+    earlier = casework.evidence.get("initial_escalation") or {}
+    steps = earlier.get("steps") or dict.fromkeys(("opened_case", "routed_to_operations"))
+    casework.evidence["initial_escalation"] = {"steps": {name: done if known is None else known for name, known in steps.items()},
+                                               "refs": [*earlier.get("refs", ()), found.ref]}
+    deadline = casework.deadlines["escalation"]
+    if deadline["state"] not in {"on_time", "late"}:  # a recorded escalation has its own time
+        deadline = {**deadline, "state": "on_time" if done else "missed", "refs": [found.ref]}
+    casework.deadlines["escalation"] = {**deadline, "settled_by_person": True}
+
+
 class Verifier:
-    def __init__(self, data, policy, *, excluded_work_ids=(), claim_reader=None):
+    def __init__(self, data, policy, *, excluded_work_ids=(), claim_reader=None, findings=None):
         self.data = data
         self.policy = policy
         self.settings = _settings(policy)
@@ -183,6 +203,9 @@ class Verifier:
             raise ValueError(f"The AI reader is set up for {reader_setup.name}, but the export is for {self.setup.name}.")
         self.tracking = Tracking(data)
         self.tracking.set_reference_patterns(self.settings.get("reference_patterns", []))
+        self.findings = findings if findings is not None else Findings()  # what a person found out about open checks
+        self.tracking.given_items = {found.enquiry_id: found.value for found in self.findings
+                                     if found.check == "asked_item" and found.value is not None}
         self.enquiries = data.tables["enquiries"]
         self.responses = _index(data.tables["responses"], "enquiry_id")
         self.response_conflicts = _index(data.conflicts["responses"], "enquiry_id")
@@ -344,7 +367,7 @@ class Verifier:
                 and (len(first_candidates) == 1 or first_candidates[0][0] != first_candidates[1][0])) else None
         cases = self.cases[enquiry_id]
         histories = [change for case in cases for change in self.history[case["case_id"]]]
-        options = {"claim_reader": self.claim_reader, "cases": cases, "histories": histories}
+        options = {"claim_reader": self.claim_reader, "cases": cases, "histories": histories, "person": self.findings}
         reply_reviews = {}
 
         def review_sent(reply):
@@ -387,15 +410,28 @@ class Verifier:
         elif enquiry["enquiry_type"] == "delay" or required is True:
             profile = "shipment_delay"
 
-        casework = review_casework(
-            data, enquiry, cases, histories, responses, runs,
-            required=required, trigger_at=trigger,
-            initial_reply=first, escalation_hours=settings["escalation_hours"], followup_hours=settings["followup_hours"],
-            deadline_minor_seconds=settings["deadline_minor_seconds"],
-            responses_complete=response_order_known, review_sent=review_sent,
-        )
+        def review_cases(required, trigger):
+            return review_casework(
+                data, enquiry, cases, histories, responses, runs,
+                required=required, trigger_at=trigger,
+                initial_reply=first, escalation_hours=settings["escalation_hours"], followup_hours=settings["followup_hours"],
+                deadline_minor_seconds=settings["deadline_minor_seconds"],
+                responses_complete=response_order_known, review_sent=review_sent,
+            )
+
+        casework = review_cases(required, trigger)
+        if _escalation_open(required, casework) and (found := self.findings.take("escalation", enquiry_id)):
+            if found.value == "not_needed":
+                required, trigger, trigger_refs = False, None, [found.ref]
+                casework = review_cases(required, trigger)
+            else:
+                required = True
+                _settle_escalation(casework, found)
         repeat = self._recontact(enquiry, received)
         outcome = self._outcome(enquiry_ref, responses, last, casework, required, repeat, response_order_known)
+        solved_when = outcome is not None  # a person says whether it was solved, not at which moment
+        if outcome is None and (found := self.findings.take("solved", enquiry_id)):
+            outcome = {"state": "resolved" if found.value else "failed", "refs": [found.ref]}
         conditions = {
             "escalation_required": required,
             "follow_up_required": casework.follow_up_required,
@@ -415,12 +451,13 @@ class Verifier:
         work = [row for row in self.work[enquiry_id] if not row.get("case_id") or row["case_id"] in casework.case_ids]
         resolved = result["outcome"]["state"] == "resolved"
         resolved_at = None
-        if resolved:
+        if resolved and solved_when:
             delivered_at = data.time("responses", last.reply["sent_at"])
             resolved_at = max(delivered_at, casework.resolved_at or delivered_at).isoformat()
         recovered = None
         if result["outcome"]["state"] != "unknown" and result["initial_failure"] is not None:
-            recovered = resolved and result["initial_failure"] and written_by_human(last.reply["actor_type"])
+            recovered = resolved and result["initial_failure"] and (
+                written_by_human(last.reply["actor_type"]) if last is not None else None)
         replies, coverage = self._reply_findings(
             enquiry, profile, ordered, first, final, response_order_known, resolved, review_sent,
         )

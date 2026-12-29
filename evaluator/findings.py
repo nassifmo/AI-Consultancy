@@ -1,0 +1,302 @@
+"""What a person finds out about the checks that the records leave open, and how it goes back into a run.
+
+A run writes one row per open question into a sheet (``open_checks.csv``). A person fills in three cells:
+the answer, where they looked, and who they are. The next run reads the sheet.
+
+* **A fact, not a grade.** The person supplies what is missing, for example the item that the customer asked
+  about. Code then repeats every check. The sheet does not name the group of an enquiry.
+* **The records win.** An answer fills only what the records leave open. Otherwise it is listed as not used.
+* **An answer belongs to exact records.** The question ID is made from them. If they change, the answer is refused.
+* **No group is favoured.** The rows are ordered by their ID, which mixes the groups, so a half-filled sheet
+  is still a fair sample of the open checks.
+"""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+from io import StringIO
+import json
+from pathlib import Path
+
+from fields import setup_for
+
+from .exports import reference
+from .grading import NO_RECORDED_TIME, NONE
+from .quantities import _escalation, _groups
+from .reporting import _csv
+from .tracking import Tracking
+
+COLUMNS = ("question_id", "check", "enquiry_id", "reply_id", "question", "how_to_answer", "customer_message", "asked_about",
+           "reply", "received_at", "sent_at", "why_open", "records", "answer", "checked_in", "by")
+TO_FILL = ("answer", "checked_in", "by")
+MAX_BYTES = 20 * 1024 * 1024
+CANNOT_TELL = "cannot tell"
+YES_NO = {"yes": True, "no": False}
+ESCALATION = {"in time": "in_time", "late or never": "late_or_never", "not needed": "not_needed"}
+
+
+@dataclass(frozen=True)
+class Question:
+    text: str
+    how: str
+    about_reply: bool = True
+    may_be_none: bool = False
+
+
+_YES_NO, _TIME = "yes or no", "a time with its time zone, for example 2026-01-30 15:59 UTC"
+QUESTIONS = {
+    "asked_item": Question("Which {item} did the customer ask about?", "its reference as in the {item} records", False),
+    "other_item": Question("Does the reply describe another {item} than the one that the customer asked about?", _YES_NO),
+    "status": Question("Was the status in the reply right when it was sent?", f"{_YES_NO}. Write none if it gives no status", may_be_none=True),
+    "action": Question("Had the action that the reply claims really been done when it was sent?",
+                       f"{_YES_NO}. Write none if it claims no action", may_be_none=True),
+    "decision": Question("Was the reply right about the time limit that the customer named?", _YES_NO),
+    "stated_arrival": Question("Which arrival time does the reply give?", f"{_TIME}. Write none if it gives no time", may_be_none=True),
+    "recorded_arrival": Question("Which arrival time did the records show when the reply was sent?", _TIME),
+    "escalation": Question("Was this delay passed on to the operations team?",
+                           "in time, late or never, or not needed", False),
+    "asked_again": Question("Did the customer have to ask again about the same open request?", _YES_NO, False),
+    "solved": Question("Was the customer's request solved within {days} days?", _YES_NO, False),
+}
+REPLY_CHECKS = {"milestone_status": "status", "sent_action_claim": "action", "arrival_decision": "decision"}
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One answer of a person. ``value`` None: they looked and cannot tell."""
+
+    question_id: str
+    check: str
+    enquiry_id: str
+    reply_id: str | None
+    value: object
+    answer: str
+    checked_in: str
+    by: str
+
+    @property
+    def ref(self):
+        return f"findings#{self.question_id}"
+
+
+def question_id(check, enquiry, reply=None) -> str:
+    """The ID of a question about exactly these records."""
+    content = json.dumps([check, enquiry, reply], sort_keys=True, ensure_ascii=False, default=str)
+    return "Q-" + sha256(content.encode("utf-8")).hexdigest()[:12]
+
+
+class Findings:
+    """The answers of one sheet. ``take`` is asked only where the records leave a check open."""
+
+    def __init__(self, findings=(), fingerprint=None):
+        self.by_key = {(found.check, found.reply_id or found.enquiry_id): found for found in findings}
+        self.sha256 = fingerprint
+        self.used = set()
+
+    def __iter__(self):
+        return iter(self.by_key.values())
+
+    def take(self, check, record_id):
+        """The person's answer to this open check, or None."""
+        found = self.by_key.get((check, record_id))
+        if found is None or found.value is None:
+            return None
+        self.used.add(found.question_id)
+        return found
+
+    def asked_before(self, check, record_id):
+        return (check, record_id) in self.by_key
+
+    def report(self):
+        """What became of each answer."""
+        rows = []
+        for found in sorted(self, key=lambda found: found.question_id):
+            state = "cannot_tell" if found.value is None else "used" if found.question_id in self.used else "records_settle_it"
+            rows.append({"question_id": found.question_id, "check": found.check, "enquiry_id": found.enquiry_id,
+                         "reply_id": found.reply_id, "answer": found.answer, "checked_in": found.checked_in,
+                         "by": found.by, "state": state})
+        return {"sheet_sha256": self.sha256, "answers": rows}
+
+
+# ---------------------------------------------------------------- reading a filled sheet
+
+
+def _time(text):
+    text = text.strip()
+    if text.upper().endswith("UTC"):
+        text = text[:-3].strip() + "+00:00"
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"write {_TIME}") from None
+    if moment.utcoffset() is None:
+        raise ValueError("add the time zone, for example UTC or +02:00")
+    return moment.astimezone(timezone.utc)
+
+
+def _value(check, answer, enquiry, tracking):
+    text = " ".join(answer.casefold().split())
+    if text == CANNOT_TELL:
+        return None
+    if check == "asked_item":
+        if tracking.resolve(answer.strip(), enquiry.get("customer_id")) is None:
+            raise ValueError(f"the records of this customer hold no single {tracking.setup.item} {answer.strip()!r}")
+        return answer.strip()
+    if text == NONE and QUESTIONS[check].may_be_none:
+        return NONE
+    if check in {"stated_arrival", "recorded_arrival"}:
+        return _time(answer)
+    options = ESCALATION if check == "escalation" else YES_NO
+    if text not in options:
+        raise ValueError(f"write {', '.join(options)} or {CANNOT_TELL}")
+    return options[text]
+
+
+def _rows(contents):
+    try:
+        text = contents.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("Save the sheet of open checks as CSV UTF-8.") from None
+    header = text.partition("\n")[0]
+    reader = csv.DictReader(StringIO(text, newline=""), delimiter=";" if header.count(";") > header.count(",") else ",")
+    if missing := set(COLUMNS) - set(reader.fieldnames or ()):
+        raise ValueError(f"The sheet of open checks misses the columns {', '.join(sorted(missing))}.")
+    return list(reader)
+
+
+def read_findings(path, data) -> Findings:
+    """The filled rows of a sheet, each checked against the export it is about."""
+    contents = Path(path).read_bytes()
+    if len(contents) > MAX_BYTES:
+        raise ValueError("The sheet of open checks is too large.")
+    tracking = Tracking(data)
+    enquiries = {row["enquiry_id"]: row for row in data.tables["enquiries"]}
+    replies = {row["response_id"]: row for row in data.tables["responses"]}
+    found, problems, seen = [], [], set()
+    for number, row in enumerate(_rows(contents), 2):
+        cells = {name: (row.get(name) or "").strip() for name in COLUMNS}
+        if not cells["answer"]:
+            continue
+        check, enquiry = cells["check"], enquiries.get(cells["enquiry_id"])
+        reply = replies.get(cells["reply_id"]) if cells["reply_id"] else None
+        try:
+            if check not in QUESTIONS or QUESTIONS[check].about_reply is not bool(cells["reply_id"]):
+                raise ValueError("this is not a question of the evaluator")
+            if enquiry is None or question_id(check, enquiry, reply) != cells["question_id"]:
+                raise ValueError("its records are not in this export or have changed since the question was asked")
+            if cells["question_id"] in seen:
+                raise ValueError("this question is in the sheet twice")
+            if not cells["by"] or not cells["checked_in"]:
+                raise ValueError("name who answered and where they looked")
+            value = _value(check, cells["answer"], enquiry, tracking)
+        except ValueError as error:
+            problems.append(f"row {number}: {error}")
+            continue
+        seen.add(cells["question_id"])
+        found.append(Finding(cells["question_id"], check, cells["enquiry_id"], cells["reply_id"] or None, value,
+                             cells["answer"], cells["checked_in"], cells["by"]))
+    if problems:
+        more = f" and {len(problems) - 5} more" if len(problems) > 5 else ""
+        raise ValueError(f"The sheet of open checks cannot be used. {'; '.join(problems[:5])}{more}.")
+    return Findings(found, sha256(contents).hexdigest())
+
+
+# ---------------------------------------------------------------- writing the open questions
+
+
+def open_questions(analysis, verifier, *, priced=()) -> list[dict]:
+    """One row for each fact that would settle an open check in the compared enquiries.
+
+    Some questions come first: while it is not known which item the customer asked about, nothing else about
+    that contact can be checked. The next run asks what is then still open.
+    """
+    data, setup, asked = verifier.data, setup_for(verifier.data), verifier.findings
+    results = {row["enquiry_id"]: row.get("checkpoint_result") for row in analysis["enquiries"]}
+    replies = {row["response_id"]: row for row in data.tables["responses"]}
+    days = analysis["analysis_config"]["comparison_followup_days"]
+    rows = []
+
+    def ask(check, contact, reply_id=None, why="", refs=()):
+        if asked.asked_before(check, reply_id or contact):
+            return False
+        enquiry, reply = verifier.enquiries_by_id[contact], replies.get(reply_id)
+        question = QUESTIONS[check]
+        words = {"item": setup.item, "days": days}
+        rows.append({
+            "question_id": question_id(check, enquiry, reply), "check": check, "enquiry_id": contact, "reply_id": reply_id or "",
+            "question": question.text.format(**words), "how_to_answer": f"{question.how.format(**words)}, or {CANNOT_TELL}",
+            "customer_message": enquiry.get("customer_message") or "",
+            "asked_about": enquiry.get("confirmed_reference") or enquiry.get("stated_reference") or "",
+            "reply": (reply or {}).get("message_text") or "", "received_at": enquiry.get("received_at") or "",
+            "sent_at": (reply or {}).get("sent_at") or "", "why_open": why, "records": "; ".join(refs), **dict.fromkeys(TO_FILL, "")})
+        return True
+
+    for episodes in _groups(analysis)[0].values():
+        for episode in episodes:
+            root, before = episode["root_enquiry_id"], len(rows)
+            reviews = [(contact, results[contact]) for contact in episode["all_contacts"] if results.get(contact)]
+            for contact, review in reviews:
+                _ask_about_contact(ask, verifier, contact, review, replies, "late_escalations" in priced)
+            if episode["repeat_contact"] is None and "repeat_contacts" in priced:
+                ask("asked_again", root, why="The later contacts do not show whether it was the same request.",
+                    refs=episode["repeat_contact_detail"].get("refs") or ())
+            if len(rows) == before and episode["outcome"]["state"] == "unknown":
+                ask("solved", root, why="No single check is open, and the records still do not show the result.",
+                    refs=[reference("responses", replies[reply["response_id"]]) for _, review in reviews
+                          for reply in review["verification"]["replies"]])
+    return sorted(rows, key=lambda row: row["question_id"])
+
+
+def _ask_about_contact(ask, verifier, contact, review, replies, escalation_priced):
+    data, enquiry = verifier.data, verifier.enquiries_by_id[contact]
+    details = review["verification"]
+    for reply in details["replies"]:
+        checks, reply_id = reply["criteria"], reply["response_id"]
+        state = {name: check["status"] for name, check in checks.items()}
+        refs = {name: check.get("refs") or reply["refs"] for name, check in checks.items()}
+        if state.get("shipment_identity") == "unknown":
+            sent = data.time("responses", replies[reply_id]["sent_at"])
+            if verifier.tracking.for_request(enquiry, sent) is None:
+                ask("asked_item", contact, why=f"The reference of the customer matches no single {verifier.setup.item} of theirs.",
+                    refs=refs["shipment_identity"])
+                return  # one answer opens every other check of this contact
+            ask("other_item", contact, reply_id, reply.get("reason") or "", refs["shipment_identity"])
+            continue
+        if state.get("shipment_identity") == "unmet":
+            continue  # already a failure: nothing else can change it
+        for name, check in REPLY_CHECKS.items():
+            if state.get(name) == "unknown":
+                ask(check, contact, reply_id, checks[name].get("reason") or "", refs[name])
+        for name in ("eta_accuracy", "coordination_eta"):
+            if state.get(name) == "unknown":
+                why = checks[name].get("reason") or ""
+                ask("recorded_arrival" if why == NO_RECORDED_TIME else "stated_arrival", contact, reply_id, why, refs[name])
+    required = details["escalation"]["required"]
+    initial = (review["criteria"].get("initial_escalation") or {}).get("status")
+    late, _, refs = _escalation([(contact, review)]) if escalation_priced else (False, None, None)
+    if required is not False and (initial == "unknown" or late is None):
+        known = details["escalation"]["trigger_at"]
+        ask("escalation", contact, refs=refs or details["escalation"]["refs"],
+            why=f"The delay became known at {known}." if known else "The records do not show whether a delay had to be escalated.")
+
+
+def sheet(rows, findings: Findings, data) -> bytes:
+    """The open questions and every answer so far, so the newest sheet is always the complete one."""
+    replies = {row["response_id"]: row for row in data.tables["responses"]}
+    enquiries = {row["enquiry_id"]: row for row in data.tables["enquiries"]}
+    item, answered = setup_for(data).item, []
+    for found in findings:
+        enquiry, reply = enquiries[found.enquiry_id], replies.get(found.reply_id)
+        answered.append({
+            "question_id": found.question_id, "check": found.check, "enquiry_id": found.enquiry_id, "reply_id": found.reply_id or "",
+            "question": QUESTIONS[found.check].text.format(item=item, days="the agreed number of"), "how_to_answer": "answered",
+            "customer_message": enquiry.get("customer_message") or "",
+            "asked_about": enquiry.get("confirmed_reference") or enquiry.get("stated_reference") or "",
+            "reply": (reply or {}).get("message_text") or "", "received_at": enquiry.get("received_at") or "",
+            "sent_at": (reply or {}).get("sent_at") or "", "why_open": "", "records": "",
+            "answer": found.answer, "checked_in": found.checked_in, "by": found.by})
+    return _csv(sorted([*rows, *answered], key=lambda row: row["question_id"]), COLUMNS)
+

@@ -169,7 +169,7 @@ def _escalation(reviews):
         failed = deadline["state"] in {"late", "missed"}
         replied, known = (details.get("initial_reply") or {}).get("sent_at"), deadline.get("trigger_at")
         already_answered = bool(replied and known and datetime.fromisoformat(replied) < datetime.fromisoformat(known))
-        if failed and not already_answered:
+        if failed and (deadline.get("settled_by_person") or not already_answered):
             return True, f"{contact}:escalation", refs
         if (failed or deadline["state"] == "unknown") and unknown is None:
             finding = f"{contact}:escalation" + (":delay_known_after_first_reply" if failed else "")

@@ -1,6 +1,6 @@
 """Check what was sent against source records visible at that time."""
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import partial
 import re
@@ -13,6 +13,7 @@ from .claim_checks import (action_terms, historical_benchmark, mentions_action, 
 from .claim_reader import MAX_MESSAGE_CHARS, EtaReading, read_span_end
 from .eta_claims import conflicting_eta_passage, eta_disagreement, quoted_eta, requested_eta_response, sent_eta
 from .exports import reference
+from .grading import NONE
 from .sources import parse_container_refs
 
 
@@ -279,9 +280,17 @@ def _claim_check(findings, message, kind, terms):
 
 
 def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], settings: dict, *,
-                 claim_reader=None, cases=(), histories=()) -> ReplyReview:
+                 claim_reader=None, cases=(), histories=(), person=None) -> ReplyReview:
     setup = setup_for(data)
     result = ReplyReview(reply)
+
+    def ask_person(check, *refs, about=reply.get("response_id")):
+        """What a person found out about a check that the records leave open, with its reference in ``refs``."""
+        found = person.take(check, about) if person is not None else None
+        for listed in refs if found is not None else ():
+            listed.append(found.ref)
+        return None if found is None else found.value
+
     sent = data.time("responses", reply.get("sent_at"))
     if sent is None:
         result.reason = "The time of the sent reply is unverified."
@@ -293,11 +302,16 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         result.refs.append(reference("agent_runs", run))
     if target is not None:
         result.refs.append(reference("shipments", target.shipment))
+        if tracking.given_item(enquiry, sent):
+            ask_person("asked_item", result.refs, about=enquiry["enquiry_id"])
     text_targets = [tracking.resolve(identifier) for identifier in tracking.references_in_text(reply.get("message_text"))]
     result.refs.extend(ref for ref in dict.fromkeys(
         reference("shipments", match.shipment) for match in text_targets if match is not None
     ) if ref not in result.refs)
     identity = _identity(tracking, target, reply, run, text_targets)
+    if identity is None and target is not None:
+        other_item = ask_person("other_item", result.refs)
+        identity = None if other_item is None else not other_item
     result.evidence["shipment_identity"] = {"passed": identity, "refs": result.refs.copy()}
     if identity is True and _matched_by_booking(target, reply, text_targets, tracking):
         result.evidence["shipment_identity"]["match_level"] = "booking"
@@ -313,6 +327,11 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         if result.action_in_scope:
             result.refs.extend(ref for f in findings for ref in f["refs"] if ref not in result.refs)
             action_pass = _claim_check(findings, message, "action", action_terms)
+            if action_pass is None:
+                action_pass = ask_person("action", result.refs)
+            if action_pass == NONE:
+                action_pass, result.action_in_scope = None, False
+        if result.action_in_scope:
             result.evidence["sent_action_claim"] = {"passed": action_pass, "refs": result.refs.copy()}
         if identity is False:
             result.reason = f"The reply used the wrong {setup.wrong_item}."
@@ -362,6 +381,14 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         }
     if eta_basis == "no_eta_in_sent_message" and legacy and structured is not None and not non_answer:
         observed, eta_basis = structured, "legacy_structured_claim"
+    person_refs, no_time_given = [], False
+    if observed is None:
+        given = ask_person("stated_arrival", person_refs)
+        no_time_given = given == NONE
+        if given is not None and not no_time_given:
+            observed, precision, eta_basis = given, 60, "a_person"
+    if observed is not None and snapshot.eta is None:
+        snapshot = replace(snapshot, eta=ask_person("recorded_arrival", person_refs))
     status_text = bool(setup.status_request.search(question))
     result.status_in_scope = status_text or (bool(reply.get("claimed_status")) if legacy else mentions_status(message, setup))
     result.eta_in_scope = (eta_basis != "no_eta_in_sent_message" or eta_text
@@ -369,10 +396,29 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
 
     checks = []
     record_checks = []
+
+    def says_nothing(refs, *, expected):
+        """A person read the reply: it makes no such statement, so none can be wrong. Where the customer may have
+        asked for one, it stays open whether the reply was enough."""
+        result.refs.extend(ref for ref in refs if ref not in result.refs)
+        if expected:
+            checks.append(None)
+            record_checks.append(None)
+
+    if no_time_given and result.eta_in_scope:
+        result.eta_in_scope = False
+        says_nothing(person_refs, expected=eta_text or not question)
+    status_pass, status_refs = None, []
     if legacy and result.status_in_scope:
         status_pass = _status_check(target, enquiry, reply, snapshot, settings, setup)
+        if status_pass is None:
+            status_pass = ask_person("status", status_refs)
+        if status_pass == NONE:
+            result.status_in_scope = False
+            says_nothing(status_refs, expected=status_text or not question)
+    if legacy and result.status_in_scope:
         result.evidence["milestone_status"] = {
-            "passed": status_pass, "refs": result.refs + snapshot.status_refs + snapshot.eta_refs,
+            "passed": status_pass, "refs": result.refs + snapshot.status_refs + snapshot.eta_refs + status_refs,
         }
         checks.append(status_pass)
         record_checks.append(status_pass)
@@ -411,6 +457,12 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                         result.disagreements += differ
                         if differ and passed:
                             passed = None  # one side may not win alone
+                if passed is None:
+                    passed = ask_person(kind, refs)
+                if passed == NONE:
+                    setattr(result, f"{kind}_in_scope", False)
+                    says_nothing(refs, expected=kind == "status" and (status_text or not question))
+                    continue
                 result.evidence[criterion] = {"passed": passed, "refs": refs}
                 checks.append(passed)
                 record_checks.append(passed)
@@ -420,7 +472,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         eta_result = {
             "observed_at": observed.isoformat() if observed is not None else None,
             "reference_at": snapshot.eta.isoformat() if snapshot.eta is not None else None,
-            "refs": result.refs + snapshot.eta_refs,
+            "refs": result.refs + snapshot.eta_refs + person_refs,
             "eta_claim_basis": eta_basis,
             "eta_display_precision_seconds": precision,
             "structured_eta_disagrees": disagrees,
@@ -450,6 +502,8 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                     decision_pass = next(iter(decisions)) == correct_team
                 if observed is not None:
                     eta_match = (observed <= cutoff) == (snapshot.eta <= cutoff)
+            if decision_pass is None:
+                decision_pass = ask_person("decision", eta_result["refs"])
             result.evidence["arrival_decision"] = {
                 "passed": decision_pass, "context_impact": "material", "refs": eta_result["refs"],
             }
