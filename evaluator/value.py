@@ -27,7 +27,7 @@ from .company_criteria import criteria_sha256, load_criteria
 from .comparisons import interval_from_samples, resample_totals
 from .finance_package import load_run_bundle
 from .prices import approved_prices, private_path, read_sheet
-from .quantities import CATALOGUE, NO_LIMIT, ZERO, _text, outcomes, place, tally
+from .quantities import CATALOGUE, NO_LIMIT, ZERO, _text, _without_staff_limit, outcomes, place, tally
 
 SCHEMA_VERSION = "value-1.0"
 HALF = Decimal("0.5")
@@ -35,7 +35,7 @@ KINDS = {"cash": "Cash", "capacity": "Staff time", "estimate": "Estimated value"
 MEASURES = (*KINDS, "total", "half_estimate")  # half_estimate: the total with half of the estimated value
 BECAUSE = {"unknown_checks": "the unknown checks can turn it around", "chance": "the difference can be chance",
            "unknown_checks_and_chance": "unknown checks and chance together can turn it around",
-           "chance_not_measured": "chance could not be measured"}
+           "chance_not_measured": "chance could not be measured", "missing_records": "missing records leave a cost without a limit"}
 READINGS = {
     "pays_off_above": "pays off if one is worth more than this",
     "pays_off_below": "pays off only if one is worth less than this",
@@ -77,6 +77,7 @@ class Costs:
     costs: dict
     amounts: dict
     no_limit: dict[str, str]  # line -> why the high end of this group has no limit
+    margins: dict[str, tuple]  # line -> (how much lower, how much higher, why) for the group as a whole
 
 
 def _costs(found, name, counted, rates):
@@ -86,19 +87,25 @@ def _costs(found, name, counted, rates):
         ways, proven = list(outcomes(found.facts[root], counted)), place({key: found.facts[root][key].proven for key in counted})
         amounts[root] = _ends(proven, ways)
         costs[root] = _ends(_by_measure(proven, rates), [_by_measure(way, rates) for way in ways])
-    return Costs(costs, amounts, {key: reason for key, reason in found.open_ends[name].items() if key in counted and rates[key]})
+    return Costs(costs, amounts, {key: reason for key, reason in found.open_ends[name].items() if key in counted and rates[key]},
+                 {key: margin for key, margin in found.margins[name].items() if key in counted and rates[key]})
 
 
-def _means(per_enquiry, names, no_limit=()):
-    """Proven, low and high per enquiry. ``no_limit`` holds the names whose high end is open for the whole group."""
-    count = len(per_enquiry)
+def _means(per_enquiry, names, no_limit=(), margins=None):
+    """Proven, low and high per enquiry. ``no_limit`` and ``margins`` hold what is known about the whole group only."""
+    count, margins = len(per_enquiry), margins or {}
     means = {name: tuple(sum((row[name][end] for row in per_enquiry.values()), ZERO) / count for end in range(3)) for name in names}
-    return {name: (proven, low, NO_LIMIT if name in no_limit else high) for name, (proven, low, high) in means.items()}
+    return {name: (proven, low - margins.get(name, (ZERO,))[0] / count,
+                   NO_LIMIT if name in no_limit else high + margins.get(name, (ZERO, ZERO))[1] / count)
+            for name, (proven, low, high) in means.items()}
 
 
-def _measure_means(group):
-    kinds = {CATALOGUE[key].kind for key in group.no_limit}
-    return _means(group.costs, MEASURES, {*kinds, "total", "half_estimate"} if kinds else ())
+def _measure_means(group, *, as_if_limited=False):
+    """The means of every measure. ``as_if_limited``: as if nothing were missing where the records set no limit."""
+    kinds = {CATALOGUE[key].kind for key in group.no_limit} if not as_if_limited else ()
+    margin = group.margins.get("ai_costs")  # the only line with a margin: cash that is in every total
+    return _means(group.costs, MEASURES, {*kinds, "total", "half_estimate"} if kinds else (),
+                  dict.fromkeys(("cash", "total", "half_estimate"), margin) if margin else None)
 
 
 def _shown(ends):
@@ -111,7 +118,7 @@ def _shown(ends):
 def _workflow(found, name, group, counted, rates, prices, entries):
     rows = found.groups[name]
     roots = {row["root_enquiry_id"] for row in rows}
-    amounts = _means(group.amounts, counted, group.no_limit)
+    amounts = _means(group.amounts, counted, group.no_limit, group.margins)
     lines = {}
     for key in counted:
         proven, low, high = amounts[key]
@@ -120,7 +127,8 @@ def _workflow(found, name, group, counted, rates, prices, entries):
                       "price": prices[key].formula if key in prices else "the amounts in the bills and finance records",
                       "amount_per_enquiry": _shown(amounts[key]),
                       "cost_per_enquiry": _shown([value * rates[key] if rates[key] else ZERO for value in (proven, low, high)]),
-                      **({"no_high_end": group.no_limit[key]} if key in group.no_limit else {})}
+                      **({"no_high_end": group.no_limit[key]} if key in group.no_limit else {}),
+                      **({"group_limit": group.margins[key][2]} if key in group.margins else {})}
     if "ai_costs" in lines:
         modeled = sum((Decimal(entry["amount_exact"]) for entry in entries
                        if entry.get("estimated") and entry["category"] != "human_work" and entry["root_enquiry_id"] in roots), ZERO)
@@ -170,6 +178,7 @@ def _chance(found, names, groups, config):
                 at = place_of[str(row["customer_id"])]
                 totals[at, 4 * column + offset] += float(groups[name].costs[row["root_enquiry_id"]][measure][end])
                 totals[at, 4 * column + offset + 1] += 1
+    shifts = _shifts(groups[today], groups[option])
     limitless = ~np.isfinite(totals).all(axis=0)
     samples = resample_totals(np.where(np.isfinite(totals), totals, 0), config["bootstrap_resamples"], config["bootstrap_seed"])
     result = {}
@@ -179,16 +188,24 @@ def _chance(found, names, groups, config):
             if reason == "unstable_resamples":
                 return None, "Too few customers to measure chance."
             if reason is None:
-                result[measure, case] = interval
+                result[measure, case] = [end + shifts[case] for end in interval]
     return result, None
+
+
+def _shifts(today, option):
+    """What the margins of the two groups add to each saving."""
+    (today_down, today_up), (option_down, option_up) = (
+        [float(group.margins["ai_costs"][end]) / len(group.costs) if group.margins else 0.0 for end in (0, 1)] for group in (today, option))
+    return {"proven_only": 0.0, "worst": -today_down - option_up, "best": today_up + option_down}
 
 
 def _finding(difference, chance, measure):
     """Whether the sign of a saving holds in every case that is still possible."""
     _, worst, best = difference
     if chance is None:
-        open_checks = worst is None or best is None or worst <= 0 <= best
-        return "not_settled", ["unknown_checks"] * open_checks + ["chance_not_measured"]
+        missing = worst is None or best is None
+        open_checks = not missing and worst <= 0 <= best
+        return "not_settled", ["missing_records"] * missing + ["unknown_checks"] * open_checks + ["chance_not_measured"]
     low = chance[measure, "worst"][0] if worst is not None and (measure, "worst") in chance else worst
     high = chance[measure, "best"][1] if best is not None and (measure, "best") in chance else best
     if low is not None and low > 0:
@@ -196,12 +213,35 @@ def _finding(difference, chance, measure):
     if high is not None and high < 0:
         return "costs_more", []
     why = []
-    if worst is None or best is None or worst <= 0 <= best:
+    if worst is None or best is None:
+        why.append("missing_records")
+    elif worst <= 0 <= best:
         why.append("unknown_checks")
     interval = chance.get((measure, "proven_only"))
     if interval is not None and interval[0] <= 0 <= interval[1]:
         why.append("chance")
     return "not_settled", why or ["unknown_checks_and_chance"]
+
+
+def _holds_unless(found, names, groups, chance, rates):
+    """The finding if staff time without any record is not extreme, and from which average it would no longer hold.
+
+    Only for missing staff time. Another cost without a limit leaves the result open.
+    """
+    today, option = names
+    if chance is None or any(set(group.no_limit) - {"staff_minutes"} for group in groups.values()):
+        return None
+    ends = _difference(*(_measure_means(groups[name], as_if_limited=True)["total"] for name in names))
+    finding, _ = _finding(ends, chance, "total")
+    if finding == "not_settled":
+        return None
+    # Time that is missing for the alternative lowers its saving. Time that is missing today raises it.
+    group, spare = (option, chance["total", "worst"][0]) if finding == "saves" else (today, -chance["total", "best"][1])
+    missing = _without_staff_limit(found.groups[group])
+    if not missing:
+        return None
+    hours = Decimal(str(spare)) * len(found.groups[group]) / len(missing) / (rates["staff_minutes"] * 60)
+    return {"finding": finding, "group": group, "enquiry_ids": missing, "average_hours_each": _text(hours)}
 
 
 def _reading(saving, fewer):
@@ -220,7 +260,8 @@ def _break_even(found, names, key, counted, rates):
     groups = [_costs(found, name, counted, {**rates, key: ZERO}) for name in names]
     saving = _difference(*(_measure_means(group)["total"] for group in groups))
     no_limit = [{key} if key in found.open_ends[name] else set() for name in names]
-    fewer = _difference(*(_means(group.amounts, (key,), limit)[key] for group, limit in zip(groups, no_limit)))
+    margins = [{key: found.margins[name][key]} if key in found.margins[name] else {} for name in names]
+    fewer = _difference(*(_means(group.amounts, (key,), limit, margin)[key] for group, limit, margin in zip(groups, no_limit, margins)))
     unit, scale = ("hour", 60) if CATALOGUE[key].unit == "minute" else (CATALOGUE[key].unit, 1)
     reading = _reading(saving[0], fewer[0])
     ends = [(first, second) for first in saving[1:] for second in fewer[1:]]
@@ -259,6 +300,7 @@ def _alternative(analysis, found, names, groups, counted, unpriced, rates):
     chance, no_interval = _chance(found, names, groups, analysis["analysis_config"])
     finding, why = _finding(differences["total"], chance, "total")
     half, _ = _finding(differences["half_estimate"], chance, "half_estimate")
+    unless = _holds_unless(found, names, groups, chance, rates) if finding == "not_settled" and why[0] == "missing_records" else None
 
     def with_chance(name, end):
         # Records that are missing for a whole group leave this end open, whatever the single enquiries say.
@@ -268,6 +310,7 @@ def _alternative(analysis, found, names, groups, counted, unpriced, rates):
 
     return {
         "status": "valued", "comparison_id": record.get("comparison_id"), "finding": finding, "not_settled_because": why,
+        **({"holds_unless": unless} if unless else {}),
         "saving_per_enquiry": {name: {"worst": _text(ends[1]), "best": _text(ends[2]), "proven_only": _text(ends[0])}
                                for name, ends in differences.items()},
         "interval_proven_only": None if with_chance("proven_only", 0) is None else [with_chance("proven_only", end) for end in (0, 1)],
@@ -346,6 +389,12 @@ def _signed(value):
     return "no limit" if value is None else f"{Decimal(str(value)):+,.2f}"
 
 
+def unless_text(found):
+    result = "It saves" if found["finding"] == "saves" else "It costs more"
+    return (f"{result}, unless the {len(found['enquiry_ids']):,} enquiries of {found['group']} without a record of their staff time "
+            f"took more than {float(found['average_hours_each']):,.1f} hours each.")
+
+
 def as_text(result):
     kind = "Example prices, not a company's" if result["evidence"] == "illustrative" else "Prices approved by the company's Finance"
     rows = [f"Cost of one enquiry in {result['currency']}: proven, and at most if every unknown check turns out badly", f"{kind}.", ""]
@@ -371,6 +420,7 @@ def as_text(result):
     row("Enquiries with an open check", [f"{len(result['workflows'][name]['to_check']):,}" for name in names])
     limits = {line["name"]: line["no_high_end"] for name in names for line in result["workflows"][name]["lines"].values() if "no_high_end" in line}
     rows.extend(f"  No limit for {label.lower()}: {reason}" for label, reason in limits.items())
+    rows.extend(f"  {name}: {line['group_limit']}" for name in names for line in result["workflows"][name]["lines"].values() if "group_limit" in line)
     for name, option in result["alternatives"].items():
         rows += ["", f"{name} instead of {result['today']}, saving per enquiry (minus: it costs more)"]
         if option["status"] != "valued":
@@ -378,6 +428,8 @@ def as_text(result):
             continue
         rows.append("  Result: " + {"saves": "it saves, in every case that is still possible", "costs_more": "it costs more, in every case that is still possible"}
                     .get(option["finding"], "not settled, because " + " and ".join(BECAUSE[why] for why in option["not_settled_because"])))
+        if "holds_unless" in option:
+            rows.append(f"  {unless_text(option['holds_unless'])}")
         rows.append(f"  {'':<34}{'worst to best case':>24}{'proven failures only':>24}")
         for measure, label in {**KINDS, "total": "All three together", "half_estimate": "With half of the estimated value"}.items():
             ends = option["saving_per_enquiry"][measure]

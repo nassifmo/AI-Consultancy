@@ -106,10 +106,33 @@ def _settings(policy):
     return settings
 
 
+def _most_seconds(data, row, received):
+    """The most active time that a work row can hold inside the observed period. None: the row sets no limit."""
+    start, end = data.time("agent_work", row.get("accepted_at")), data.time("agent_work", row.get("closed_at"))
+    try:
+        reported = float(row.get("active_seconds") or "")
+    except (ValueError, TypeError):
+        reported = None
+    if reported is not None and (not isfinite(reported) or reported < 0 or row.get("measurement_method") not in MEASURED_WORK_METHODS):
+        reported = None
+    inside = None
+    if start is not None and end is not None and start <= end:
+        inside = max(0.0, (min(end, data.cutoff) - max(start, received)).total_seconds())
+        if reported is not None and reported > (end - start).total_seconds():
+            reported = None  # the row contradicts itself, so only its times count
+    limits = [limit for limit in (reported, inside) if limit is not None]
+    return min(limits) if limits else None
+
+
 def _work_time(data, rows, actor_ids, replies, runs, received, excluded_work_ids=()):
-    """Sum attributable active durations, with incomplete totals left unknown."""
-    unknown = not data.is_complete("agent_work") or received is None or data.cutoff is None
+    """Sum attributable active durations, with incomplete totals left unknown.
+
+    ``possible_seconds`` is then the most that the work rows can still hold, if every person has a row.
+    """
+    no_limit = not data.is_complete("agent_work") or received is None or data.cutoff is None
+    unknown = no_limit
     known = 0
+    open_rows, people_with_rows, began_later = [], set(), False
     refs = []
     unmeasured_refs = []
     intervals = defaultdict(list)
@@ -118,42 +141,44 @@ def _work_time(data, rows, actor_ids, replies, runs, received, excluded_work_ids
         start = data.time("agent_work", row.get("accepted_at"))
         end = data.time("agent_work", row.get("closed_at"))
         if start is not None and data.cutoff is not None and start > data.cutoff:
+            began_later = True
             continue
+        people_with_rows.add(row.get("agent_id"))
         if start is not None and received is not None and data.cutoff is not None and received <= start <= data.cutoff:
             observed_work = True
             if row.get("measurement_method") not in MEASURED_WORK_METHODS:
                 unmeasured_refs.append(reference("agent_work", row))
-                unknown = True
+                open_rows.append(row)
                 continue
         overlap_at = excluded_work_ids.get(row["work_id"]) if excluded_work_ids else None
         if overlap_at is not None and data.cutoff is not None and overlap_at <= data.cutoff:
-            unknown = True
+            open_rows.append(row)
             continue
         if start is None or end is None or received is None or data.cutoff is None or not received <= start <= end <= data.cutoff:
-            unknown = True
+            open_rows.append(row)
             continue
         try:
             duration = float(row.get("active_seconds") or "")
         except (ValueError, TypeError):
-            unknown = True
+            open_rows.append(row)
             continue
         if not isfinite(duration) or not 0 <= duration <= (end - start).total_seconds():
-            unknown = True
+            open_rows.append(row)
             continue
-        intervals[row["agent_id"]].append((start, end, duration, reference("agent_work", row)))
+        intervals[row["agent_id"]].append((start, end, duration, reference("agent_work", row), row))
 
     for entries in intervals.values():
         last_end = None
-        for start, end, duration, ref in sorted(entries):
+        for start, end, duration, ref, row in sorted(entries, key=lambda entry: entry[:4]):
             if last_end is not None and start < last_end:
-                unknown = True
+                open_rows.append(row)
                 last_end = max(last_end, end)
                 continue
             known += duration
             refs.append(ref)
             last_end = end
 
-    if actor_ids - intervals.keys():
+    if open_rows or actor_ids - intervals.keys():
         unknown = True
     human_reply = any(reply["actor_type"] == "human" for reply in replies)
     handoff = any(run.get("handoff_flag") is True for run in runs)
@@ -170,6 +195,10 @@ def _work_time(data, rows, actor_ids, replies, runs, received, excluded_work_ids
               "refs": refs, "ai_only_handling": only_ai}
     if unmeasured_refs:
         result["unmeasured_refs"] = sorted(unmeasured_refs)
+    if total is None and (open_rows or began_later) and not no_limit and not actor_ids - people_with_rows:
+        limits = [_most_seconds(data, row, received) for row in open_rows]
+        if None not in limits:
+            result["possible_seconds"] = known + sum(limits)
     return result
 
 

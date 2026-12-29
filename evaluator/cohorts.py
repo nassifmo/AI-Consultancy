@@ -291,6 +291,7 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
     scope_notes = []
     scoped_contacts, scoped_reviews = [row], reviews[:1]
     work_reviews = reviews[:1]
+    doubtful_work = []  # reviews of contacts that may be about another shipment
     unknown_work_scope = False
     for contact, review in zip(contacts[1:], reviews[1:]):
         contact_id = contact["enquiry_id"]
@@ -300,6 +301,7 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
             work_reviews.append(review)
         elif work_scope is None:
             unknown_work_scope = True
+            doubtful_work.append(review)
         if scope is True:
             scoped_contacts.append(contact)
             scoped_reviews.append(review)
@@ -337,6 +339,9 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
     records = [review.get("verification", {}).get("human_work", {}) for review in work_reviews]
     total = [record.get("active_seconds") for record in records]
     known = [record["recorded_seconds"] for record in records if record.get("recorded_seconds") is not None]
+    active = sum(total) if not (conflicting_link or unknown_work_scope) and all(value is not None for value in total) else None
+    most = [record.get("possible_seconds", record.get("active_seconds"))
+            for record in (*records, *(review.get("verification", {}).get("human_work", {}) for review in doubtful_work))]
     only_ai = [record.get("ai_only_handling") for record in records]
     resolved = data.time("responses", resolved_at)
     quality = answer_quality(root.get("criteria", {}), row, verifier.setup)
@@ -361,9 +366,10 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         "repeat_contact_detail": {key: repeat.get(key) for key in ("refs", "basis", "reason")},
         "continuation_review": notes + scope_notes,
         "verified_human_corrections": corrections,
-        "active_seconds": sum(total) if not (conflicting_link or unknown_work_scope)
-        and all(value is not None for value in total) else None,
+        "active_seconds": active,
         "recorded_seconds": sum(known) if known else None,
+        # Only for incomplete staff time: the most that the work records can still hold.
+        **({"possible_seconds": sum(most)} if active is None and None not in most and not conflicting_link else {}),
         "work_refs": list(dict.fromkeys(ref for record in records for ref in record.get("refs", []))),
         "ai_only_handling": (False if False in only_ai else True
                              if not unknown_work_scope and all(value is True for value in only_ai) else None),

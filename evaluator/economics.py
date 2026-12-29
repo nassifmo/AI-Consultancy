@@ -309,6 +309,7 @@ class _CostLedger:
         self.data = data
         self.episodes = {episode["root_enquiry_id"]: episode for episode in episodes}
         self.issues = []
+        self.not_billed = set()  # AI use for which the bill has no line
         self.entries = []
         self.reconciliation = []
         self.params = getattr(data, "cost_parameters", None) or {}
@@ -646,6 +647,8 @@ class _CostLedger:
                 if attributable:
                     self.reasons[root].add("invalid_ai_usage_invoice")
                 continue
+            if line is None and quantity != ZERO:
+                self.not_billed.add(f"{period}/{item}")
             if quantity is None or (line is None and quantity != ZERO):
                 if attributable:
                     self.reasons[root].add("missing_ai_meter_or_rate")
@@ -831,6 +834,7 @@ class _CostLedger:
             "arithmetic": "Money and durations are calculated as decimals; *_exact fields carry the unrounded "
                           "values and numeric fields are rounded for display.",
             "issues": self.issues,
+            **({"usage_without_bill": sorted(self.not_billed)} if self.not_billed else {}),
             "staffing": self.data.tables.get("staffing", []),
             "realized_cash_savings": None,
             "cash_savings_reason": "Comparable realized spending and the counterfactual spend are unavailable.",

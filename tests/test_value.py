@@ -16,7 +16,7 @@ from evaluator.quantities import CATALOGUE
 from evaluator.reporting import write_run_bundle
 from evaluator.value import as_text, value
 from test_prices import SENTENCES, ScriptedReader, _document
-from test_quantities import DEMO, POLICY, PROJECT, _analysis, _enquiry, _scenario, worked_example
+from test_quantities import DEMO, POLICY, PROJECT, _analysis, _enquiry, _scenario, with_bill, worked_example
 
 
 CONFIG = {"comparison_followup_days": 7, "minimum_customers_per_arm_for_interval": 50, "bootstrap_resamples": 400,
@@ -210,8 +210,53 @@ def test_incomplete_records_of_a_group_keep_the_result_open(group, worst_is_open
     ends = result["saving_per_enquiry"]["total"]
     assert (ends["worst"] is None, ends["best"] is None) == (worst_is_open, not worst_is_open)
     assert [end is None for end in result["range_with_unknowns_and_chance"]] == [worst_is_open, not worst_is_open]
-    assert result["finding"] == "not_settled" and result["not_settled_because"] == ["unknown_checks"]
+    assert result["finding"] == "not_settled" and result["not_settled_because"] == ["missing_records"]
     assert result["holds_at_half_the_estimate"]["in_every_case"] is False
+    # What the missing time would have to be, worked out by hand: the spare saving of 120 enquiries, at $30 per hour.
+    unless, spare = result["holds_unless"], -100 / 6 if group == "today" else 100 / 6
+    end = _value(*_groups(today, option))["alternatives"]["option"]["range_with_unknowns_and_chance"][0 if group == "option" else 1]
+    assert (end > 0) is (spare > 0) and unless["finding"] == ("saves" if group == "option" else "costs_more") and unless["group"] == group
+    assert float(unless["average_hours_each"]) == pytest.approx(abs(end) * 120 / 30, abs=0.01) and len(unless["enquiry_ids"]) == 1
+
+
+def test_missing_staff_time_does_not_rescue_a_result_that_is_open_anyway():
+    rows = _groups(20, 17)
+    rows[-1][1]["active_seconds"] = None
+    result = _value(*rows)
+    assert "holds_unless" not in result["alternatives"]["option"] and "unless the" not in as_text(result)
+    rows = _groups(60, 6)  # two costs without a limit: the staff time alone does not decide
+    rows[-1][1]["active_seconds"] = None
+    analysis = _compared(_analysis(*rows))
+    analysis["cost_ledger"]["per_episode"][rows[-1][0]["enquiry_id"]]["unknown_reasons"] = ["missing_platform_fee"]
+    assert "holds_unless" not in value(analysis, REPORT, today="today", evidence="illustrative")["alternatives"]["option"]
+
+
+def test_a_work_record_limits_its_own_missing_time():
+    """At most 40 minutes are possible and 10 are recorded, at $30 per hour: $5 to $20."""
+    row = _enquiry("A", minutes=10, staff_complete=False)
+    row[1]["possible_seconds"] = 40 * 60
+    result = _value(row, _enquiry("B"), compared=False)
+    assert _cost(result, "capacity") == ("2.5", "2.5", "10")  # the mean of two enquiries
+    line = result["workflows"]["today"]["lines"]["staff_minutes"]
+    assert "no_high_end" not in line and result["workflows"]["today"]["to_check"] == [{"enquiry_id": "A", "could_add": "15"}]
+
+
+def test_the_bill_limits_the_ai_cost_of_a_group_and_moves_every_end():
+    """Each group of 120 used $12 by its own log. The bill says $60, so a group used $0 to $60."""
+    rows = [*_groups(60, 6)]
+    for row in rows:
+        row[2].append({"category": "runs", "root_enquiry_id": row[0]["enquiry_id"], "amount_exact": "0.1", "period": "2026-03", "refs": []})
+    exact = _value(*rows)["alternatives"]["option"]
+    analysis = with_bill(_compared(_analysis(*rows)), 60, "ai_usage_invoice_mismatch")
+    result = value(analysis, REPORT, today="today", evidence="illustrative")
+    assert _cost(result, "cash") == ("0.1", "0", "0.5") and _cost(result, "cash", "option") == ("0.1", "0", "0.5")
+    option = result["alternatives"]["option"]
+    ends, before = (found["saving_per_enquiry"]["total"] for found in (option, exact))
+    assert float(ends["worst"]) == pytest.approx(float(before["worst"]) - 0.5) and float(ends["best"]) == pytest.approx(float(before["best"]) + 0.5)
+    assert ends["proven_only"] == before["proven_only"] and option["interval_proven_only"] == exact["interval_proven_only"]
+    for place, move in ((0, -0.5), (1, 0.5)):
+        assert option["range_with_unknowns_and_chance"][place] == pytest.approx(exact["range_with_unknowns_and_chance"][place] + move)
+    assert option["finding"] == "saves" and "at most the whole bill for AI use, 60.00 USD" in as_text(result)
 
 
 def test_too_few_customers_give_no_interval():
