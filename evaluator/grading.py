@@ -8,6 +8,8 @@ OUTCOME_STATES = {
     "failed", "unknown", "out_of_scope",
 }
 IMPACTS = ("minor", "material", "critical")
+NO_RECORDED_TIME = "The matching reference timestamp at reply time is unverified."
+NONE = "none"  # a person read the reply, and it says nothing of the kind
 SPECIFICATION_FIELDS = {
     "method", "applies_when", "default_applicability", "critical", "steps", "critical_steps",
     "zero_score_early_seconds", "zero_score_late_seconds", "zero_score_on_cutoff_crossing",
@@ -67,7 +69,7 @@ def _distance(specification: dict, record: dict) -> dict:
             "no_eta_in_sent_message": "The sent message does not supply an identifiable ETA.",
         }.get(record.get("eta_claim_basis"), "The quoted and reference times both need known UTC offsets.")
         if observed is not None:
-            reason = "The matching reference timestamp at reply time is unverified."
+            reason = NO_RECORDED_TIME
         return {**_unknown(reason), **claim}
     deviation = (observed - reference).total_seconds()
     cutoff = _instant(record.get("decision_cutoff_at"))

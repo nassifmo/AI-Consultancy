@@ -59,7 +59,7 @@ Use the [replay guide](docs/REPLAY_QUICKSTART.md) for the scripted rehearsal, lo
 
 ### Compare cost against your service priority
 
-The **Critical failures to review** panel lists verified critical failures at any reply, the affected enquiries and the replay tests proposed for identity and escalation failures. It suggests no action. The single suggested action comes from **Suggested action and review**, which uses only the enquiries of the validated comparison, the saved finance package of the same run, and the service, safety, downside and value evidence entered in its form. Reviewers confirm the cause, choose a fix and approve any change to the rollout.
+The **Critical failures to review** panel lists verified critical failures at any reply, the proven causes of all failures with a proposed test for each, and the affected enquiries. It suggests no action. The single suggested action comes from **Suggested action and review**, which uses only the enquiries of the validated comparison, the saved finance package of the same run, and the service, safety, downside and value evidence entered in its form. Reviewers confirm the cause, choose a fix and approve any change to the rollout.
 
 After running an evaluation, open **Upgrade value**. Choose a pair of handling policies and the outcome you want to value. You can use a verified correct first answer, a verified resolution, or a verified resolution within a time target you set. Each outcome uses all eligible requests as its denominator. The existing **Comparison** view also reports first-answer accuracy among assessable replies.
 
@@ -123,6 +123,14 @@ To order the tested ways of handling enquiries. The company's weights and priori
 ```powershell
 .venv/Scripts/python.exe -m evaluator.ranking runs/<run-folder> --criteria fields/shipping/criteria.example.yaml --prices finance_packages/prices.json --today human_baseline --causes runs/causes.json --ollama-model qwen2.5:7b-instruct --output finance_packages/ranking.json
 ```
+
+To run all of this with one command and get one page. It opens without a network, and each number leads to the enquiries and records behind it. Set `--output-dir` to a folder that Git ignores, such as `runs`. Prices come from `--prices`, or the local AI drafts them for Finance to approve. How to read the page: [section 13 of the stage 3 plan](docs/plans/2026-12-26_stage3_value_and_recommendation.md).
+
+```powershell
+.venv/Scripts/python.exe -m evaluator --exports datagen/datasets/release_1/demo/exports --criteria fields/shipping/criteria.example.yaml --recommend --today human_baseline --output-dir runs --ollama-model qwen2.5:7b-instruct
+```
+
+The folder `to_review` beside the page holds what people can still settle: open checks, causes and prices. Fill them in, then run the same command again with `--reviewed runs/<recommendation-folder>/to_review`. Record the decision of the company with `python -m evaluator.decisions choose`; the page shows the full command.
 
 To see what whole conversations show (`messages.csv`), with a local model:
 

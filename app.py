@@ -12,11 +12,12 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import streamlit as st
 
-from evaluator.analysis import DEFAULT_CONFIG, analyze_exports
+from evaluator.analysis import DEFAULT_CONFIG, analyze_loaded
+from evaluator.causes import CAUSES, WHERE, find_causes
 from evaluator.claim_reader import OllamaClaimReader
-from evaluator.exports import EXPORT_FILENAMES
+from evaluator.exports import EXPORT_FILENAMES, load_exports
 from evaluator.reporting import disagreement_rows, format_measure, label, make_downloads, metric_basis, metric_evidence, metric_id_rows, metric_rows, operational_rows, write_run_bundle
-from evaluator.recommendation import assess_recommendation, case_review_actions
+from evaluator.recommendation import assess_recommendation
 from evaluator.upgrade_value import assess_error_loss_scenario, assess_upgrade
 from evaluator.verification import _settings
 from evaluator.grading import grade_enquiry
@@ -565,6 +566,13 @@ def _upgrade_value(result):
                        file_name="upgrade_value.json", mime="application/json", on_click="ignore")
 
 
+def _evaluate(path, policy, config, reader, audit):
+    """The analysis, and the cause of every proven failure as far as the rules can prove one."""
+    data = load_exports(path, analysis=True, require_approval=True)
+    result = analyze_loaded(data, policy, config, claim_reader=reader, intake_audit=audit)
+    return result, find_causes(result, data, policy)
+
+
 def _render_decision(result, assessment, decision_scope, value_scope, *, additional_loss_per_1000=None):
     """Failure evidence only. The suggested action comes from the single decision engine further down."""
     st.subheader("Critical failures to review")
@@ -576,16 +584,17 @@ def _render_decision(result, assessment, decision_scope, value_scope, *, additio
     )
     st.caption("This panel lists evidence only. The suggested action, its limits and its review are in "
                "**Suggested action and review** below, which uses only the enquiries of the validated comparison.")
-    failure_reviews = decision["failure_reviews"]
-    if failure_reviews:
-        st.markdown(f"**What failed under {label(assessment['treatment'])}**")
-        for review in failure_reviews:
-            count = len(review["cases"])
-            st.write(f"**{review['finding']} · {count:,} {'enquiry' if count == 1 else 'enquiries'}**")
-            st.write(review["action"])
-            st.caption(review["retest"])
-    if decision["unclassified_failure_episode_ids"]:
-        st.caption("Some verified critical failures still need a case-level review to identify what to retest.")
+    found = st.session_state.get("shipment_causes") or {"causes": [], "failures": []}
+    causes = [cause for cause in found["causes"] if cause["group"] == assessment["treatment"]]
+    failures = [failure for failure in found["failures"] if failure["group"] == assessment["treatment"]]
+    if causes:
+        st.markdown(f"**Why handling failed under {label(assessment['treatment'])}**")
+        for cause in causes:
+            st.write(f"**{cause['name']} · {cause['failures']:,} {'failure' if cause['failures'] == 1 else 'failures'}**")
+            st.caption(f"Look in {WHERE[cause['fix_in']]}. Test: {cause['proposed_test']}")
+        st.caption("These causes cover every proven failure, critical or not. A person confirms a cause before it supports a proposal.")
+    if still_open := sum(failure["cause"] is None for failure in failures):
+        st.caption(f"{still_open:,} proven {'failure has' if still_open == 1 else 'failures have'} no proven cause yet.")
     critical = decision["critical_check"]
     if critical["bounds"]:
         lower, upper = (format_measure(value, "rate") for value in critical["bounds"])
@@ -598,15 +607,13 @@ def _render_decision(result, assessment, decision_scope, value_scope, *, additio
             st.caption("Find an ID in Enquiry evidence. The download includes the full list.")
         if critical["unknown_episode_ids"]:
             st.write("**Enquiry IDs with unknown critical checks**  " + ", ".join(critical["unknown_episode_ids"][:8]))
-        if failure_reviews:
-            st.dataframe([
-                {"Finding": review["finding"], "Enquiry": case["enquiry_id"], "Source records": ", ".join(case["refs"])}
-                for review in failure_reviews for case in review["cases"][:5]
-            ], hide_index=True)
+        if failures:
+            st.dataframe([{"Enquiry": failure["enquiry_id"], "Failure": label(failure["kind"]),
+                           "Cause": CAUSES[failure["cause"]].name if failure["cause"] else "Not proven", "Why": failure["why"],
+                           "Source records": ", ".join(failure["refs"])} for failure in failures], hide_index=True)
         evidence = {"comparator": assessment["comparator"], "candidate": assessment["treatment"],
                     "critical_check": {key: value for key, value in critical.items() if key not in ("limit", "status")},
-                    "failure_reviews": failure_reviews,
-                    "unclassified_failure_episode_ids": decision["unclassified_failure_episode_ids"],
+                    "causes": causes, "failures": failures,
                     "note": "Evidence only. The suggested action is in decision.json from Suggested action and review."}
         st.download_button("Download failure evidence", json.dumps(evidence, indent=2, allow_nan=False),
                            file_name="critical_failure_evidence.json", mime="application/json", on_click="ignore")
@@ -782,13 +789,16 @@ def _enquiry_evidence(result):
         if any(check["ETA penalty (/100)"] is not None for check in checks):
             st.caption("ETA penalty runs from 0 for an exact match to 100 for full timing failure. "
                        "The built-in limits are illustrative benchmark settings.")
-    actions = case_review_actions(assessment)
-    if actions:
-        st.subheader("What to review and retest")
-        for action in actions:
-            st.write(action["action"])
-            st.caption(action["retest"])
-            st.caption("Source records · " + ", ".join(action["refs"]))
+    failures = [failure for failure in (st.session_state.get("shipment_causes") or {}).get("failures", ())
+                if failure["enquiry_id"] == selected]
+    if failures:
+        st.subheader("Why it failed")
+        for failure in failures:
+            cause = CAUSES.get(failure["cause"])
+            st.write(f"**{cause.name if cause else 'No proven cause yet'}**  {failure['why']}")
+            if cause:
+                st.caption(f"Look in {WHERE[cause.where]}. Test: {cause.proposal}")
+            st.caption("Source records · " + ", ".join(failure["refs"]))
     work = verification.get("human_work", {})
     if work:
         st.write(f"**Active human work**  {format_measure(work.get('active_seconds'), 'seconds')}")
@@ -1002,8 +1012,8 @@ def main():
                        "Each call is checked against the records like a local read. No retries are made.")
         submitted = st.form_submit_button("Run evaluation", type="primary")
     if submitted:
-        st.session_state.pop("shipment_analysis", None)
-        st.session_state.pop("shipment_downloads", None)
+        for name in ("shipment_analysis", "shipment_causes", "shipment_downloads"):
+            st.session_state.pop(name, None)
         config = {**DEFAULT_CONFIG, "comparison_followup_days": int(days), "bootstrap_resamples": int(samples)}
         try:
             if policy_upload is not None and policy_upload.size > 2 * 1024**2:
@@ -1033,11 +1043,12 @@ def main():
                         raise ValueError("Choose an approved exports ZIP before running the evaluation.")
                     with unpack_exports(upload.getvalue()) as path:
                         audit = audit_for_evaluation(path, required=True)
-                        result = analyze_exports(path, policy, config, claim_reader=reader, intake_audit=audit)
+                        result, causes = _evaluate(path, policy, config, reader, audit)
                 else:
                     path = demos[dataset]
                     audit = audit_for_evaluation(path, required=True) if dataset == "Approved company files" else None
-                    result = analyze_exports(path, policy, config, claim_reader=reader, intake_audit=audit)
+                    result, causes = _evaluate(path, policy, config, reader, audit)
+            st.session_state["shipment_causes"] = causes
             st.session_state["shipment_analysis"] = (result, dataset, policy)
             st.session_state["shipment_settings"] = config
         except (OSError, ValueError, TypeError, OverflowError) as error:

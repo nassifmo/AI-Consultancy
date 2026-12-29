@@ -28,6 +28,7 @@ import re
 
 from .exports import load_exports, reference
 from .finance_package import load_run_bundle
+from .findings import read_findings
 from .prices import private_path
 from .quantities import ETA_CHECKS, UNSOLVED, WRONG_REPLY_CHECKS, _escalation, _groups
 from .replies import _sent_run
@@ -182,9 +183,9 @@ def _say(kind, value):
 class Diagnosis:
     """The rules over one export. It reads the same records, items and times as the evaluator."""
 
-    def __init__(self, data, policy, *, eta_tolerance_hours=None):
+    def __init__(self, data, policy, *, eta_tolerance_hours=None, findings=None):
         self.data = data
-        self.verifier = Verifier(data, policy)
+        self.verifier = Verifier(data, policy, findings=findings)
         self.tracking = self.verifier.tracking
         self.item = self.verifier.setup.item
         self.tolerance = None if eta_tolerance_hours is None else Decimal(str(eta_tolerance_hours)) * 3600
@@ -452,12 +453,14 @@ class Diagnosis:
 # ---------------------------------------------------------------- everything together
 
 
-def find_causes(analysis, data, policy, *, eta_tolerance_hours=None, reader=None) -> dict:
+def find_causes(analysis, data, policy, *, eta_tolerance_hours=None, reader=None, findings=None) -> dict:
     """The cause of every proven failure in a finished analysis of the same export."""
     used = {name: entry["sha256"] for name, entry in analysis["run_provenance"]["input_files"].items()}
     if used != {name: entry["sha256"] for name, entry in data.files.items()}:
         raise ValueError("The export is not the one that this analysis used.")
-    diagnosis = Diagnosis(data, policy, eta_tolerance_hours=eta_tolerance_hours)
+    if (analysis.get("person_findings") or {}).get("sheet_sha256") != (findings.sha256 if findings else None):
+        raise ValueError("The analysis used another sheet of open checks. Name that sheet.")
+    diagnosis = Diagnosis(data, policy, eta_tolerance_hours=eta_tolerance_hours, findings=findings)
     results = {row["enquiry_id"]: row.get("checkpoint_result") for row in analysis["enquiries"]}
     failures = []
     for group, rows in _groups(analysis)[0].items():
@@ -512,6 +515,13 @@ def confirm(report, *, group, cause, by, reference, decision="confirmed"):
     return {**report, "confirmations": [*kept, entry]}
 
 
+def carry_confirmations(report, earlier):
+    """The confirmations of an earlier report whose cases are exactly the same here, and how many are not."""
+    kept = [row for row in earlier["confirmations"] if any((row["group"], row["cause"]) == (new["group"], new["cause"]) for new in report["causes"])
+            and row["cases_sha256"] == _cases_sha256(report, row["group"], row["cause"])]
+    return {**report, "confirmations": kept}, len(earlier["confirmations"]) - len(kept)
+
+
 def _cases_sha256(report, group, cause):
     cases = [row for row in report["failures"] if row["group"] == group and cause in (row["cause"], *row["also"])]
     return sha256(json.dumps(cases, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -558,6 +568,7 @@ def main(argv=None) -> int:
     find.add_argument("bundle", type=Path, help="Published run bundle directory (run-<id>).")
     find.add_argument("--exports", type=Path, required=True, help="The export that this run used.")
     find.add_argument("--eta-tolerance-hours", type=Decimal, help="The tolerance used for the prices. Default: the grading limits.")
+    find.add_argument("--findings", type=Path, help="The sheet of open checks that this run used, if it used one.")
     find.add_argument("--ollama-model", help="Let this local model read what the rules leave open.")
     find.add_argument("--max-reads", type=int, default=400)
     find.add_argument("--output", type=Path, help="Write the full report to this new JSON file.")
@@ -582,7 +593,8 @@ def main(argv=None) -> int:
                 reader = CauseReader(args.ollama_model, setup=setup_for(data), max_reads=args.max_reads)
                 if problem := reader.check_ready():
                     raise ValueError(problem)
-            report = find_causes(analysis, data, policy, eta_tolerance_hours=args.eta_tolerance_hours, reader=reader)
+            findings = read_findings(args.findings, data) if args.findings else None
+            report = find_causes(analysis, data, policy, eta_tolerance_hours=args.eta_tolerance_hours, reader=reader, findings=findings)
             report["bundle_sha256"] = bundle_sha256
             if args.output:
                 _write(args.output, report)

@@ -137,7 +137,7 @@ def _claim_provenance(reader, latest, checkpoints):
     }
 
 
-def _provenance(data, policy, config, claim_extraction=None, intake_audit=None):
+def _provenance(data, policy, config, claim_extraction=None, intake_audit=None, findings=None):
     package = Path(__file__).parent
     sources = hashlib.sha256()
     setups = package.parent / "fields"
@@ -171,6 +171,8 @@ def _provenance(data, policy, config, claim_extraction=None, intake_audit=None):
         snapshot["intake_audit"] = intake_audit
     if claim_extraction is not None:
         snapshot["claim_extraction"] = claim_extraction
+    if findings is not None:
+        snapshot["findings"] = {"sheet_sha256": findings.sha256, "used": len(findings.used)}
     # Include the findings used for AI-assisted runs in the run identity.
     snapshot["run_id"] = hashlib.sha256(json.dumps(snapshot, sort_keys=True, allow_nan=False).encode()).hexdigest()[:24]
     return snapshot
@@ -200,14 +202,19 @@ def _intake_provenance(data, intake_audit):
 
 def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=None, intake_audit=None):
     """Return an exports-only analysis, with optional evidence from the launcher’s separate intake audit."""
-    config = validate_config(analysis_config)
     data = load_exports(exports_path, analysis=True, require_approval=True)
+    return analyze_loaded(data, policy, analysis_config, claim_reader=claim_reader, intake_audit=intake_audit)
+
+
+def analyze_loaded(data, policy, analysis_config=None, *, claim_reader=None, intake_audit=None, findings=None):
+    """The same for an approved export that is already loaded, with the answers of a person to open checks."""
+    config = validate_config(analysis_config)
     if not data.tables["enquiries"] and data.tables.get("messages"):
         raise ValueError("This export holds conversations without enquiries. Run python -m evaluator --exports <exports> "
                          "--conversations --ollama-model <model> --output-dir <folder>.")
     intake_audit = _intake_provenance(data, intake_audit)
     overlaps = overlapping_work_ids(data)
-    verifier = Verifier(data, policy, excluded_work_ids=overlaps, claim_reader=claim_reader)
+    verifier = Verifier(data, policy, excluded_work_ids=overlaps, claim_reader=claim_reader, findings=findings)
     enquiries = sorted(verifier.enquiries, key=lambda row: row["enquiry_id"])
     latest = {row["enquiry_id"]: verifier.evaluate(row) for row in enquiries}
     episodes, checkpoints, exclusions, unlinked = assemble_episodes(
@@ -252,6 +259,10 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
         if disputed:
             limitations.append(f"The fixed rules and the AI read {disputed:,} replies differently. A person needs to decide "
                                "these; they are listed in reading_disagreements.csv.")
+    if findings is not None and findings.used:
+        checks = "1 check" if len(findings.used) == 1 else f"{len(findings.used):,} checks"
+        limitations.append(f"A person answered {checks} that the records leave open. Each answer names who gave it "
+                           "and where they looked.")
     if data.metadata.get("dataset_origin") == "synthetic":
         limitations.append("Synthetic results represent the simulated workflow.")
     if data.metadata.get("rule_version") and data.metadata["rule_version"] != policy["version"]:
@@ -269,7 +280,7 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
                                  ledger=ledger, diagnostics=diagnostics, unknown_limit=config["unknown_outcome_limit"])
     quality = assess_input_quality(data, latest.values(), overlaps, episodes)
     return {
-        "schema_version": "1.0", "run_provenance": _provenance(data, policy, config, claim_extraction, intake_audit),
+        "schema_version": "1.0", "run_provenance": _provenance(data, policy, config, claim_extraction, intake_audit, findings),
         "analysis_config": config,
         "data_statement": data_statement(data),
         "data_readiness": {
@@ -288,4 +299,5 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
         "operational_metrics": operations, "company_qa": company_qa,
         "cost_ledger": ledger, "comparisons": comparisons, "comparison_records": comparison_records,
         "limitations": limitations,
+        **({"person_findings": findings.report()} if findings is not None else {}),
     }

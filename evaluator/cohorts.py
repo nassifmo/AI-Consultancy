@@ -325,7 +325,10 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         repeat = dict(details.get("repeat_contact") or {"same_unresolved_request": None, "refs": []}, basis="legacy_link")
     if conflicting_link:
         repeat = {**repeat, "same_unresolved_request": None, "reason": "ambiguous_contact_link"}
-    elif (outcome["state"] == "resolved" and not credited and repeat.get("same_unresolved_request") is True
+    if repeat.get("same_unresolved_request") is None and (found := verifier.findings.take("asked_again", enquiry_id)):
+        repeat = {**repeat, "same_unresolved_request": found.value, "refs": [*(repeat.get("refs") or ()), found.ref],
+                  "reason": "explicit_follow_up" if found.value else None}
+    if not conflicting_link and (outcome["state"] == "resolved" and not credited and repeat.get("same_unresolved_request") is True
           and repeat.get("reason") == "explicit_follow_up"):
         # A confirmed recurrence of the same need changes a previously verified resolution.
         outcome = {"state": "failed", "refs": list(dict.fromkeys(outcome["refs"] + repeat.get("refs", []))),
@@ -354,7 +357,7 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         "first_answer_relevant": quality["relevant"],
         "first_answer_success": quality["success"],
         "criteria": root.get("criteria", {}),
-        "repeat_contact": repeat.get("same_unresolved_request") if not conflicting_link else None,
+        "repeat_contact": repeat.get("same_unresolved_request"),
         "repeat_contact_detail": {key: repeat.get(key) for key in ("refs", "basis", "reason")},
         "continuation_review": notes + scope_notes,
         "verified_human_corrections": corrections,

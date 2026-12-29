@@ -25,7 +25,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .decisions import REVIEW_SCOPES, _real_reference, verify_bundle
+from .decisions import ACTIONS, REVIEW_SCOPES, _real_reference, verify_bundle
 from .reporting import _json
 
 
@@ -159,6 +159,11 @@ class DecisionStore:
                     or bundle["artifacts"] != decision.get("bundle_artifacts")):
                 raise ValueError("The analysis run bundle no longer matches this decision.")
             bundle_check = "verified"
+            if decision.get("recommendation"):
+                from .recommend import verify_recommendation
+
+                if verify_recommendation(decision["recommendation"]["path"]) != decision["recommendation"]["sha256"]:
+                    raise ValueError("The recommendation no longer matches this proposal.")
         elif decision.get("bundle_path") is None:
             bundle_check = "not_bound"
         approval = self._approval(decision, events)
@@ -179,7 +184,18 @@ class DecisionStore:
                 found.append((created[0]["at"] if created else "", path.name))
         return [identifier for _, identifier in sorted(found)]
 
+    def _choice(self, decision, events):
+        """The state of a proposal of the ranking: a draft until the company records what it decided."""
+        lineage = self.history(decision["lineage_key"])
+        newer = lineage[lineage.index(decision["decision_id"]) + 1:] if decision["decision_id"] in lineage else []
+        choices = [event for event in events if event["kind"] == "company_choice"]
+        return {"state": "superseded" if newer else "decided" if choices else "draft", "choice": choices[-1] if choices else None,
+                "suggested_action": decision["suggested_action"], "superseded_by": newer[-1] if newer else None, "label": ATTESTATION,
+                "evidence_label": decision.get("evidence_label"), "authorizes_expansion": False, "authorizes_deployment_change": False}
+
     def _approval(self, decision, events):
+        if decision.get("kind") == "ranking":
+            return self._choice(decision, events)
         action = decision["suggested_action"]
         reviews = [event for event in events if event["kind"] == "review"]
         approvals = {event["scope"] for event in reviews if event["disposition"] == "approve"}
@@ -231,6 +247,8 @@ class DecisionStore:
                service_owner_terms=None):
         """Append a reviewer attestation for the exact decision version reviewed."""
         current = self._current(decision_id, fingerprint)
+        if current.get("kind") == "ranking":
+            raise ValueError("This is a proposal of the ranking. Record what the company decides with choose.")
         if scope not in REVIEW_SCOPES:
             raise ValueError("Choose a review scope: " + ", ".join(REVIEW_SCOPES) + ".")
         if disposition not in {"approve", "reject"}:
@@ -255,6 +273,26 @@ class DecisionStore:
             "evidence_refs": refs, "service_owner_terms": terms,
             "decision_fingerprint": current["decision_fingerprint"],
         })
+        return self.open(decision_id)
+
+    def choose(self, decision_id, *, option, step, chosen_by, role, reason, reference, fingerprint):
+        """Append what the company decided on a proposal of the ranking, whether it follows the proposal or not."""
+        current = self._current(decision_id, fingerprint)
+        if current.get("kind") != "ranking":
+            raise ValueError("This decision needs reviews, not a choice between the ranked options.")
+        if option not in current["options"]:
+            raise ValueError(f"Choose one of the compared options: {', '.join(current['options'])}.")
+        if step not in ACTIONS:
+            raise ValueError(f"Choose a next step: {', '.join(ACTIONS)}.")
+        if not _real_reference(reference):
+            raise ValueError("Name where this decision is recorded, not a placeholder.")
+        self._append(decision_id, {
+            "kind": "company_choice", "at": _now(), "option": option, "next_step": step,
+            "follows_proposal": (step == current["suggested_action"] and option in current["proposed_options"]
+                                 if current["suggested_action"] and current["proposed_options"] else None),
+            "over_a_limit": option in current["over_a_limit"], "chosen_by": _text(chosen_by, "who decided", limit=120),
+            "role": _text(role, "the role", limit=120), "reason": _text(reason, "the reason"), "reference": reference.strip(),
+            "decision_fingerprint": current["decision_fingerprint"]})
         return self.open(decision_id)
 
     def record_company_approval(self, decision_id, *, reference, recorded_by, fingerprint):

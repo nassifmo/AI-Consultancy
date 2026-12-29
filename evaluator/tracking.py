@@ -82,6 +82,7 @@ class Tracking:
         self.creation_is_visibility = creation_time_is_visibility(
             data.metadata, reviewed_synthetic=bool(data.reviewed_synthetic_fixture))
         self.reference_patterns = []
+        self.given_items = {}  # enquiry ID -> the item that a person found the customer asked about
         for shipment in data.tables.get("shipments", ()):
             self._index_shipment(shipment)
         for shipment in data.conflicts.get("shipments", ()):
@@ -185,7 +186,18 @@ class Tracking:
         cutoff = self.data.cutoff
         return min(as_of, cutoff) if cutoff is not None else as_of
 
+    def given_item(self, enquiry, as_of):
+        """The item that a person found, unless the records name one themselves."""
+        given = self.given_items.get(enquiry.get("enquiry_id"))
+        if given is None or self.resolve(self._recorded_reference(enquiry, as_of), enquiry.get("customer_id")) is not None:
+            return None
+        at, received = self._through_cutoff(as_of), self.data.time("enquiries", enquiry.get("received_at"))
+        return given if at is not None and received is not None and received <= at else None
+
     def _request_reference(self, enquiry, as_of):
+        return self.given_item(enquiry, as_of) or self._recorded_reference(enquiry, as_of)
+
+    def _recorded_reference(self, enquiry, as_of):
         as_of = self._through_cutoff(as_of)
         account = enquiry.get("customer_id")
         if as_of is None or not isinstance(account, str) or not account.strip():

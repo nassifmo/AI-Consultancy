@@ -357,7 +357,7 @@ def test_every_reason_carries_its_evidence_and_its_numbers(monkeypatch):
 
 def _causes(confirmed=True):
     from evaluator.causes import _cases_sha256
-    row = {"group": "cheap", "cause": "reply_changed_data", "name": "The reply differs", "fix_in": "agent", "proposal": "Send only values that the tool returned.",
+    row = {"group": "cheap", "cause": "reply_changed_data", "name": "The reply differs", "fix_in": "agent", "proposed_test": "Send only values that the tool returned.",
            "failures": 3, "repeats": True, "read_by_ai": 0, "enquiry_ids": ["E1", "E2", "E3"]}
     report = {"causes": [row], "failures": [{"group": "cheap", "cause": "reply_changed_data", "also": [], "enquiry_id": f"E{n}", "check": "x", "response_id": None, "refs": []} for n in (1, 2, 3)],
               "confirmations": []}

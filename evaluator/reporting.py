@@ -107,16 +107,6 @@ def render_decision_brief(decision):
         for key, heading in (("suggested_reviewer", "Suggested reviewers"),
                              ("reconsider_when", "What would change the recommendation")) if decision.get(key)
     )
-    failure_reviews = []
-    for finding in decision.get("failure_reviews", []):
-        cases = finding["cases"]
-        examples = ", ".join(case["enquiry_id"] for case in cases[:5])
-        case_count = f"{len(cases):,} {'enquiry' if len(cases) == 1 else 'enquiries'}"
-        failure_reviews.append(f"<li><strong>{escape(finding['finding'])} ({case_count})</strong> "
-                               f"{escape(finding['action'])} {escape(finding['retest'])} "
-                               f"Example enquiries {escape(examples)}.</li>")
-    failure_summary = ("<h2>Critical findings and proposed retests</h2><ul>" + "".join(failure_reviews) + "</ul>"
-                       if failure_reviews else "")
     origin = decision["dataset_origin"]
     notice = "Synthetic demonstration. The example does not measure company performance." if origin == "synthetic" else f"Dataset origin declared as {origin}."
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
@@ -129,7 +119,7 @@ th {{width: 43%}} small {{display: block; margin-top: 1.1rem}}
 @page {{margin: 17mm}} @media print {{body {{max-width: none; margin: 0; padding: 0; font-size: 10pt}}}}
 </style><body><header><h1>Shipment AI evaluation decision</h1><p>{escape(notice)}</p></header>
 <main><h2>{escape(decision['title'])}</h2><p>{escape(decision['reason'])}</p><p>{escape(decision['next_step'])}</p>
-{action_details}{failure_summary}<table>{table}</table><small>Analysis run {escape(str(decision['source_run_id'] or 'unavailable'))}. The value range uses the supplied value and existing cost scope. The critical failure check applies to this sample. A service owner reviews the recommendation.</small>
+{action_details}<table>{table}</table><small>Analysis run {escape(str(decision['source_run_id'] or 'unavailable'))}. The value range uses the supplied value and existing cost scope. The critical failure check applies to this sample. A service owner reviews the recommendation.</small>
 </main></body></html>""".encode("utf-8")
 
 

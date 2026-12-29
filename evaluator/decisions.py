@@ -751,6 +751,15 @@ def main(argv=None):
     review.add_argument("--fingerprint", required=True, help="The decision fingerprint you reviewed.")
     review.add_argument("--service-owner-terms", type=Path, help="JSON with operating_limits, monitored_scope, "
                                                                  "next_review and stop_rollback.")
+    choose = commands.add_parser("choose", help="Record what the company decided on a proposal of the ranking.")
+    choose.add_argument("decision_id")
+    choose.add_argument("--option", required=True, help="The way of handling enquiries that it is about.")
+    choose.add_argument("--step", required=True, choices=list(ACTIONS), help="What the company does next.")
+    choose.add_argument("--by", required=True)
+    choose.add_argument("--role", required=True)
+    choose.add_argument("--reason", required=True)
+    choose.add_argument("--reference", required=True, help="Where this decision is recorded.")
+    choose.add_argument("--fingerprint", required=True, help="The decision fingerprint that show prints.")
     company = commands.add_parser("company-approval", help="Record a formal company approval reference.")
     company.add_argument("decision_id")
     company.add_argument("--reference", required=True)
@@ -771,6 +780,9 @@ def main(argv=None):
             result = store.open(options.decision_id)
         elif options.command == "submit":
             result = store.submit(options.decision_id, submitted_by=options.by)
+        elif options.command == "choose":
+            result = store.choose(options.decision_id, option=options.option, step=options.step, chosen_by=options.by, role=options.role,
+                                  reason=options.reason, reference=options.reference, fingerprint=options.fingerprint)
         elif options.command == "review":
             result = store.review(options.decision_id, reviewer=options.reviewer, role=options.role,
                                   scope=options.scope, disposition=options.disposition, notes=options.notes,

@@ -35,6 +35,19 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path, help="Parent directory for the immutable analysis bundle.")
     parser.add_argument("--ollama-model", metavar="MODEL", help="Use an installed local model to read questions and replies.")
     parser.add_argument("--max-claim-reads", type=int, help="Limit interpretation and extraction calls (default: 25).")
+    advice = parser.add_argument_group("recommendation (--recommend, needs --exports, --criteria, --today and --output-dir)")
+    advice.add_argument("--recommend", action="store_true",
+                        help="Run every step to a ranked proposal on one page. With --ollama-model the AI reads prices, causes and "
+                             "priorities, and with --max-claim-reads the replies too.")
+    advice.add_argument("--today", help="The group that shows today's workflow.")
+    advice.add_argument("--option", action="append", help="A tested alternative. Default: every other group.")
+    advice.add_argument("--reviewed", type=Path, metavar="FOLDER",
+                        help="The to_review folder of an earlier run, with the answers, confirmations and prices of people.")
+    advice.add_argument("--prices", type=Path, help="A price sheet that Finance approved, instead of the one in the reviewed folder.")
+    advice.add_argument("--staff-price-confirmed", metavar="WHO, WHERE",
+                        help="Finance's confirmation, when the export holds another staff rate than the approved price.")
+    advice.add_argument("--finance-inputs", type=Path, help="Finance inputs JSON with posted credits, refunds and claims.")
+    advice.add_argument("--store", type=Path, default=Path("decisions"), help="The store of decisions (default: decisions).")
     hosted = parser.add_argument_group("hosted reply reader (synthetic benchmarks only, billable)")
     hosted.add_argument("--claim-provider", choices=["openai", "anthropic"],
                         help="Read questions and replies with a hosted model. Keys come from OPENAI_API_KEY or ANTHROPIC_API_KEY.")
@@ -50,7 +63,15 @@ def main() -> int:
         parser.error("Supply either a normalized enquiry or --exports.")
     if options.analyze and options.exports is None:
         parser.error("--analyze requires --exports.")
-    if options.conversations:
+    for name in ("today", "option", "reviewed", "prices", "staff_price_confirmed", "finance_inputs"):
+        if getattr(options, name) is not None and not options.recommend:
+            parser.error(f"--{name.replace('_', '-')} requires --recommend.")
+    if options.recommend:
+        if None in (options.exports, options.criteria, options.today, options.output_dir):
+            parser.error("--recommend requires --exports, --criteria, --today and --output-dir.")
+        if options.analyze or options.conversations or options.claim_provider:
+            parser.error("--recommend runs alone, with a local model only.")
+    elif options.conversations:
         if options.exports is None or options.ollama_model is None or options.output_dir is None:
             parser.error("--conversations requires --exports, --ollama-model and --output-dir.")
         if options.analyze or options.criteria or options.analysis_config or options.claim_provider:
@@ -71,6 +92,21 @@ def main() -> int:
     if options.max_claim_reads is not None and options.ollama_model is None and options.claim_provider is None:
         parser.error("--max-claim-reads requires --ollama-model or --claim-provider.")
     try:
+        if options.recommend:
+            from .decision_store import DecisionStore
+            from .ranking import as_text as ranking_text
+            from .recommend import as_text, progress, recommend
+
+            def read(path):
+                return json.loads(path.read_text(encoding="utf-8-sig")) if path else None
+
+            folder, saved, ranking = recommend(
+                options.exports, options.criteria, today=options.today, output_dir=options.output_dir, base_policy=read(options.policy),
+                options=options.option, prices_path=options.prices, staff_price_confirmed=options.staff_price_confirmed,
+                finance_inputs=read(options.finance_inputs), reviewed=options.reviewed, model=options.ollama_model,
+                reply_reads=options.max_claim_reads, config=read(options.analysis_config), store=DecisionStore(options.store), say=progress)
+            print(as_text(folder, saved, ranking, ranking_text(ranking)))
+            return 0
         if options.conversations:
             from .conversation_results import run_conversations
 

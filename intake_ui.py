@@ -376,7 +376,7 @@ def _select_approved(exports):
     st.session_state["shipment_source"] = "Approved company files"
     st.session_state["company_import_saved"] = True
     for name in ("company_review", "company_mapping_trial", "company_ai_suggestions",
-                 "shipment_analysis", "shipment_downloads"):
+                 "shipment_analysis", "shipment_causes", "shipment_downloads"):
         st.session_state.pop(name, None)
     st.rerun()
 
