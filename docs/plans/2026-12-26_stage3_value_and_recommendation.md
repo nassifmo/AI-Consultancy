@@ -481,6 +481,7 @@ python -m validation.whole_system --out <new folder> --seeds 20 --first-seed 700
 - From the records alone, the evaluator drew **no wrong conclusion** in 120 trials of the six companies that it can value.
 - It was too careful: one missing staff record could keep a clear result open. This is fixed.
 - Its largest open point is the same as before: many replies cannot be checked, so small differences stay "not settled" until people answer.
+- **These trials read every reply perfectly**, because our test data has a column that says what each reply stated. A company has none, and the local AI must read the status there. So the results show that the calculation is right, not how well replies are read. Stage 4 starts with this (`2026-12-29_stage4_whole_system.md`).
 
 ### The costs, calculated a second time
 

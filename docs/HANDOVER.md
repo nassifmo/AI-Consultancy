@@ -82,7 +82,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
 | **3. C5 and C6** | **Done, 8 steps.** C1 to C6 run end to end with one command, and the result is measured against known answers (section 14 of the plan). Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
-| **4. Test the whole system** | Next. It needs a short plan and approval first. Stage 3, step 8 already gives part of it |
+| **4. Test the whole system** | Plan proposed, waiting for approval: `docs/plans/2026-12-29_stage4_whole_system.md`. Six steps, first a test on files like a company's |
 | **5. Decide about data** | Not started |
 
 Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026, and 20 to 22 (coverage warnings, ranking, one command) on 29 Dec 2026. Run `gh pr list` for the current state.
@@ -91,9 +91,9 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 ### Stage 4: test the whole system, then fix the largest weakness first
 
-Write the plan first. Use `validation/whole_system.py` for every change: it says whether conclusions got better or worse. Use new seeds for the final figures (5000 to 5011, 7000 to 7019, 9001 to 9003 and 17000 to 17039 are used).
+The plan is `docs/plans/2026-12-29_stage4_whole_system.md`. Its first finding changes how to read our earlier results: the trials of stage 3 used our own column with the content of each reply. Use `validation/whole_system.py` for every change: it says whether conclusions got better or worse. Use new seeds for the final figures (5000 to 5011, 7000 to 7019, 9001 to 9003 and 17000 to 17039 are used).
 
-- The largest known weakness: many replies cannot be checked. In our demo company this takes about half of the range of the result; chance takes the other half.
+- The largest known weakness: many replies cannot be checked. In our demo company this takes about half of the range of the result; chance takes the other half. Two causes make 97% of the first half: mistyped booking numbers, and bookings whose containers are in different states.
 - Run it at each data level (messages only, minimum, comparison, value) and compare with the known truth.
 - Compare the local model with a stronger hosted model, on synthetic or public data only, with a spending cap.
 - Known candidates to fix: section 8 below.
@@ -198,6 +198,8 @@ Listed by where we expect to fix them.
 | Repeat contacts are not proven | 0 of 78 real ones proven in the demo, 48 marked possible. First messages have no text there | Stage 4: customer messages in the test data |
 | Wide ranges in counts and value | Example: agent v2 has 5 to 33 wrong replies, and saves between −$6.47 and +$7.45 per enquiry | Stage 4, by reducing unknowns |
 | We do not know how often real people answer the open checks wrongly, and the range does not contain their mistakes | Simulated, two companies: 11% wrong gave no wrong conclusion in 80 results; 25% gave 1 | Stage 4: a second person on a sample |
+| "Solved" is too optimistic | 89 of about 1,290 per trial truly failed; in 71 the customer asked again | Stage 4, step 5 |
+| Replies with varied wordings are hardly tested | 20 enquiries: 11 right, 1 wrong, 8 unknown | Stage 4, step 1 |
 | Several measures are tested at once | 3 of 20 trials of identical agents show one false difference | Stage 4, with the advisor |
 | The invented companies come from one generator | Tidy logs, simple customers | Stage 5, a pilot |
 | Customer gives another booking number than the one they meant | 15 of the 18 false failures that remain | Stage 4; the records cannot show it |
