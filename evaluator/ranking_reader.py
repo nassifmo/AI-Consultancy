@@ -115,7 +115,7 @@ class RankingReader(OllamaClaimReader):
                 marks.append(f"weight {weights.get(fact.measure, 0) / total:.0%}")
             lines.setdefault(pair, []).append(f"{number}. [{', '.join(marks)}] {fact.sentence(letters)}")
         text = "\n".join([
-            "Priorities of the company:", *([f"{place}. {priority['sentence']}" for place, priority in enumerate(priorities, 1)] or ["none stated"]),
+            "Priorities of the company:", *([f"{place}. {priority['sentence']}" for place, priority in enumerate(priorities, 1)] or ["None stated. Only the weights count: the larger weight matters more."]),
             *(line for pair in sorted(lines) for line in ("", f"Facts about {pair}:", *lines[pair]))])
 
         def read(answer):

@@ -473,6 +473,12 @@ def test_the_model_gets_each_fact_with_its_weight_and_priority(monkeypatch):
     assert len(result["runs"]) == RUNS and reader.failures["malformed_schema"] == 0 and result["rejected_priorities"] == 0
 
 
+def test_without_a_priority_the_model_is_told_that_the_weights_decide(monkeypatch):
+    reader = Careful()
+    run(monkeypatch, model=reader)
+    assert "Only the weights count" in reader.sent[0]["message"] and "priority 1" not in reader.sent[0]["message"]
+
+
 def test_the_model_sees_letters_and_no_names(monkeypatch):
     reader = Careful()
     run(monkeypatch, model=reader, priorities=RISK_FIRST)
