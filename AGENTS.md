@@ -22,6 +22,7 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 | **Full handover** (state, next steps, designs, lessons, open questions) | `docs/HANDOVER.md` |
 | Code | repository root (`evaluator/` common core, `fields/` one setup per field, `datagen/`, `pilot/`, `replay/`, `app.py`, `tests/`) |
 | **Current work plan** (architecture first, five stages) | `docs/plans/2026-12-26_architecture_first.md` |
+| Plan of stage 4, the whole system on files like a company's (proposed) | `docs/plans/2026-12-29_stage4_whole_system.md` |
 | Plans with results: stage 2 (C1, C2), stage 3 (C5, C6), container rules | `docs/plans/2026-12-26_stage2_intake_and_verification.md`, `..._stage3_value_and_recommendation.md`, `..._container_matching.md` |
 | Fall final report (PDF, 108 pp.) — **the authoritative design** | `docs/reports/2026-12-08_FYP78_Final_Report_Fall_2026.pdf` |
 | Report LaTeX source, figures, meeting minutes (9 records) | `docs/reports/2026-12_final_report_latex/` |
@@ -57,7 +58,7 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 - Add cross-file content-defect checks.
 - Stream results to disk, so writing the output stays under 1 GiB.
 
-**Stage 3 is complete (29 Dec 2026).** C1 to C6 run end to end and were measured on 140 invented datasets with a known answer (`validation/whole_system.py`): no wrong conclusion from the records alone. Differences of $14 to $16 per enquiry were found in 57 of 60 trials; differences near $6 mostly need people's answers to the open checks first. Next is stage 4, plan first (`docs/HANDOVER.md`, section 5).
+**Stage 3 is complete (29 Dec 2026).** C1 to C6 run end to end and were measured on 140 invented datasets with a known answer (`validation/whole_system.py`): no wrong conclusion from the records alone. These trials used our own column with the content of each reply, so they test the calculation, not the reading. Differences of $14 to $16 per enquiry were found in 57 of 60 trials; differences near $6 mostly need people's answers to the open checks first. Next is stage 4: files like a company's, read by the local AI (`docs/plans/2026-12-29_stage4_whole_system.md`, proposed).
 
 **Realistic data work (added 24 Dec, owner Bahaa, before the C2 work):** a first version is built (`datagen/crm_export.py`, `pilot/salesforce.py`; status in `docs/CRM_DATA_MODEL.md`, section 5). The full scope is to derive `enquiry_type` and reply `purpose` from the messages, make the synthetic messages realistic, add a test set per data level, and make intake ask what tracking times mean. See `docs/COMPANY_DATA_PROFILE.md`, section 5, and `docs/CRM_DATA_MODEL.md`, section 5. Never commit rows from public support datasets.
 
