@@ -83,7 +83,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 | **4. Test the whole system** | Not started |
 | **5. Decide about data** | Not started |
 
-Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026. Run `gh pr list` for the current state.
+Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026, and 20 and 21 (coverage warnings, ranking) on 29 Dec 2026. Run `gh pr list` for the current state.
 
 ## 5. What comes next
 
