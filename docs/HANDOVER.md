@@ -67,6 +67,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | 26 Dec | Order changed to **architecture first**: build C1 to C6 end to end, test, then improve the weakest part. Stage 1 and stage 2 built and merged; stage 3 planned; its steps 1 and 2 built |
 | 27 Dec | Stage 3, step 3 built: prices from the company's own sentences. Step 4 built: the cost of each workflow and the value of each alternative |
 | 28 Dec | The coverage warnings of C4 built (three of the five I7 changes), because the ranking needs them |
+| 29 Dec | The ranking of C6 built: limits, reference ranking, five checked AI runs |
 
 Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
 
@@ -90,7 +91,6 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 | Step | Build | Notes for whoever builds it |
 |---|---|---|
-| **6. Ranking** | Today's gates first. Then the reference ranking from the company's weights, and five AI runs in changing order. Code fills in numbers and rejects false reasons | Only tested options are ranked. Use the worst case and the `finding` of `evaluator/value.py`, never "proven failures only" (section 7). In a trial only 28 of 39 reasons written by the AI were true, so each is checked before anyone reads it. Use only `usable_causes()` of `evaluator/causes.py`: repeated and confirmed by a person. The coverage warnings of C4 that it needs are built (`evaluator/coverage.py`). Decided on 28 Dec: Bahaa's side builds it |
 | **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes one readable page | The decision goes into the existing store. Also let a person's findings on open checks go back into the run: `value.py` lists them as `to_check`. Replace the three older cause rules in the app |
 | **8. Measure** | The measures in section 4 of the stage 3 plan | Write results down, good or bad |
 
@@ -152,7 +152,7 @@ These were decided with their reasons. Change one only with a new entry in the d
 - Order: evidence, causes, limits, ranking, stability, decision by the company.
 - Rules find the known causes and separate a data problem from a model problem. The AI reads the rest and must cite enquiry IDs. A person confirms a cause that repeats.
 - An option over a limit is never ranked, whatever it saves.
-- The AI proposes the ranking in five runs (temperature 0.7, seeds 1 to 5, changing order). If the winner changes, the result is "too close to call" and we propose a targeted retest.
+- The AI proposes the ranking in five runs (temperature 0.7, seeds 1 to 5, changing order). For each pair it picks the fact that matters most to the company, and code derives the order. If the winner changes, the result is "too close to call" and we propose a targeted retest.
 - The weighted reference ranking is only a check. Where the AI differs, it must name the stated priority behind it.
 - A difference counts for the order only if the trial shows it **and** the company gave that measure a weight or a priority. Other shown differences are listed beside it.
 - The first option may not go against the first stated priority that separates it from another option.
@@ -164,6 +164,7 @@ These were decided with their reasons. Change one only with a new entry in the d
 
 | Finding | Numbers | Consequence |
 |---|---|---|
+| The AI judges well what matters, but makes mechanical mistakes | Ranking, while the AI wrote the order itself: often the right facts, but the wrong letter or a reversed order; 5 of 8 cases right. Now: 15 of 16 unseen cases right, no wrong winner | Ask the AI only for the judgement. Code derives the rest |
 | Uneven unknowns can create a false gain | Fall: +8.9 points measured, +0.7 true. After the container rules: +3.4, interval −1.3 to 8.0 | Built 28 Dec: the gap, a second estimate and its tipping point stand beside every estimate |
 | Two estimates of one difference can point in opposite directions | Demo: agent v1 verified +3.4 points, among known results −0.8. The gap is 4.4 points, just below the limit | A difference counts as supported only if both estimates agree |
 | Most failures in the demo were false | False failures fell from 112 to 18 and unknowns from 311 to 122 with the container rules | Failures must be right before they get a price |
@@ -227,7 +228,7 @@ Listed by where we expect to fix them.
 5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
 6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
 7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
-8. **Tests.** The full suite has 1,299 tests (28 Dec 2026). Split over ten processes it takes about four minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
+8. **Tests.** The full suite has 1,355 tests (29 Dec 2026). Split over ten processes it takes about four minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
 9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
 10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
 

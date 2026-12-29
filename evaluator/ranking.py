@@ -300,6 +300,17 @@ def _between(first, second, shown):
     return [pair for pair in shown if {pair.better, pair.worse} == {first, second}]
 
 
+def _places(order, shown):
+    """The order with shared places: options that the trial cannot tell apart stand together."""
+    places = []
+    for name in order:
+        if places and not any(_between(name, other, shown) for other in places[-1]):
+            places[-1].append(name)
+        else:
+            places.append([name])
+    return places
+
+
 def _differences(order, shown, reference, reasons):
     """Where the order of the model differs from the reference ranking, and the priority that explains it.
 
@@ -322,7 +333,7 @@ def _decide(names, all_shown, priorities, weights, reference, reader):
     counts = {measure for measure, weight in weights.items() if weight} | {priority["measure"] for priority in priorities}
     shown = [pair for pair in all_shown if pair.measure in counts]
     empty = {"runs": [], "order": None, "agreement": None, "reasons": [], "rejected_priorities": 0, "differences": [],
-             "against_priorities": [], "against_first": [], "no_order_between": []}
+             "against_priorities": [], "against_first": [], "places": []}
     if len(names) < 2:
         return "nothing_to_rank", ["Fewer than two options may be ranked."], empty
     if not priorities and not any(weights.values()):
@@ -356,16 +367,15 @@ def _decide(names, all_shown, priorities, weights, reference, reader):
                     sorted(reasons.items(), key=lambda item: (order.index(item[0][0].better), -item[1], MEASURES.index(item[0][0].measure)))],
         "differences": _differences(order, shown, reference, reasons), "against_priorities": _against(order, shown, priorities),
         "against_first": [pair.sentence() for pair in all_shown if pair.worse == order[0]],
-        "no_order_between": [list(pair) for pair in combinations(order, 2) if not _between(*pair, shown)]}
+        "places": _places(order, shown)}
     if len(usable) < RUNS:
         return "for_a_person", [f"The model gave no usable answer in {RUNS - len(usable)} of {RUNS} runs."], details
     if len(firsts) > 1:
         return "too_close", ["Another option came first in at least one of the five runs."], details
-    why = []
     for rival in order[1:]:
         if not _between(order[0], rival, shown):
             return "too_close", [f"The trial shows no difference between {order[0]} and {rival}."], details
-    why += [f"Priority {item['priority']} speaks for {item['rival']}: {item['fact']}" for item in details["against_priorities"]]
+    why = [f"Priority {item['priority']} speaks for {item['rival']}: {item['fact']}" for item in details["against_priorities"]]
     why += [f"It places {item['above']} above {item['below']}, unlike the reference ranking, and names no priority for it."
             for item in details["differences"] if item["priority"] is None]
     return ("for_a_person", why, details) if why else ("ranked", [], details)
@@ -396,7 +406,8 @@ def _retest(status, details, names, tests, values, today):
     """For options that are too close: the change to test, and the enquiries to look at again."""
     if status != "too_close":
         return None
-    close = sorted(details.get("first_places") or names, key=names.index)
+    first = details["places"][0] if details["places"] else []
+    close = sorted({*first, *details.get("first_places", ())}, key=names.index)
     if len(close) < 2:
         close = names
     open_checks = {}
@@ -506,10 +517,9 @@ def as_text(result):
     rows += [f"Result: {STATUS[result['status']]}.", *(f"  {why}" for why in result["why"])]
     if result["order"]:
         label = "Order" if result["status"] == "ranked" else "Order that the AI proposes"
-        rows.append(f"  {label}: {', '.join(f'{place}. {name}' for place, name in enumerate(result['order'], 1))}"
-                    f" (first in {max(result['first_places'].values())} of {RUNS} runs)")
-        rows += [f"  The trial shows no difference between {first} and {second}, so their order means nothing."
-                 for first, second in result["no_order_between"] if first != result["order"][0]]
+        places = [f"{place}. {' or '.join(names)}{' (no difference shown)' if len(names) > 1 else ''}" for place, names in enumerate(result["places"], 1)]
+        times = "" if len(result["places"][0]) > 1 else f"; {result['order'][0]} came first in {max(result['first_places'].values())} of {RUNS} runs"
+        rows.append(f"  {label}: {', '.join(places)}{times}")
     if result["reference"]:
         scores = result["reference"]["scores"]
         rows.append("  Reference ranking from the weights: " + ", ".join(f"{name} {scores[name]:.2f}" for name in result["reference"]["order"]))
@@ -520,7 +530,7 @@ def as_text(result):
             rows.append(f"  {reason['sentence']}{because} (in {reason['runs']} of {RUNS} runs)")
     if result["facts"] and not result["reasons"]:
         rows += ["", "What the trial shows", *(f"  {fact['sentence']}" for fact in result["facts"])]
-    if result["against_first"]:
+    if result["against_first"] and len(result["places"][0]) == 1:
         rows += ["", f"What speaks against {result['order'][0]}", *(f"  {sentence}" for sentence in result["against_first"])]
     if result["to_judge"]:
         rows += ["", "For a person to judge, because missing records could explain it"]

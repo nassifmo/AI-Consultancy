@@ -92,7 +92,7 @@ def test_another_winner_in_one_run_is_too_close_to_call(monkeypatch):
     result = run(monkeypatch, model=Model(ORDER, ORDER, ("cheap", "safe", "today"), ORDER, ORDER), priorities=RISK_FIRST)
     assert (result["status"], result["first"], result["agreement"]) == ("too_close", None, 0.8)
     assert result["next_step"] == "targeted_retest" and result["retest"]["options"] == ["cheap", "safe"]
-    assert result["order"][0] == "safe" and "first in 4 of 5 runs" in as_text(result)
+    assert result["order"][0] == "safe" and "safe came first in 4 of 5 runs" in as_text(result)
 
 
 # ---------------------------------------------------------------- what counts as a fact
@@ -319,6 +319,9 @@ def test_two_options_that_the_trial_cannot_tell_apart(monkeypatch):
     shown = ("value:safe>today", "value:twin>today", "risk:safe>today", "risk:twin>today")
     result = run(monkeypatch, {"today": TODAY, "safe": SAFE, "twin": twin}, shown, model=Model(("safe", "twin", "today")), priorities=RISK_FIRST)
     assert result["status"] == "too_close" and "no difference between safe and twin" in result["why"][0]
+    assert result["places"] == [["safe", "twin"], ["today"]] and result["retest"]["options"] == ["safe", "twin"]
+    page = as_text(result)
+    assert "1. safe or twin (no difference shown), 2. today" in page and "came first" not in page and "speaks against" not in page
 
 
 def test_second_and_third_place_may_stay_open(monkeypatch):
@@ -326,8 +329,8 @@ def test_second_and_third_place_may_stay_open(monkeypatch):
     shown = ("value:safe>today", "value:safe>cheap", "risk:safe>today", "risk:safe>cheap")
     result = run(monkeypatch, options, shown, model=Model(("safe", "cheap", "today")), priorities=RISK_FIRST)
     assert result["reference"]["order"] == ["safe", "cheap", "today"] and result["order"] == ["safe", "today", "cheap"]  # another order of two options that nobody can tell apart
-    assert result["status"] == "ranked" and not result["differences"] and result["no_order_between"] == [["today", "cheap"]]
-    assert "no difference between today and cheap, so their order means nothing" in as_text(result)
+    assert result["status"] == "ranked" and not result["differences"] and result["places"] == [["safe"], ["today", "cheap"]]
+    assert "1. safe, 2. today or cheap (no difference shown); safe came first in 5 of 5 runs" in as_text(result)
 
 
 def test_what_speaks_against_the_first_option_is_shown(monkeypatch):

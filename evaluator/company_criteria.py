@@ -90,6 +90,12 @@ class CompanyCriteria(_Strict):
     weights: dict[Literal[MEASURES], Weight] = {}  # importance of each measure; only their proportions count
     priorities: Annotated[list[Text], Field(max_length=20)] = []  # in the company's own words, most important first
 
+    @field_validator("places", "reference_formats", "prices", "rates", "weights", "priorities", mode="before")
+    @classmethod
+    def empty_means_none_stated(cls, entry, info):
+        """``weights:`` with nothing behind it is an empty entry, not a mistake."""
+        return ({} if info.field_name in {"places", "weights"} else []) if entry is None else entry
+
 
 class _UniqueKeys(yaml.SafeLoader):
     """YAML that refuses a repeated entry instead of keeping the last one silently."""
