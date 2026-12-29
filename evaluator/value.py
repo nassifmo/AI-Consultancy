@@ -33,6 +33,9 @@ SCHEMA_VERSION = "value-1.0"
 HALF = Decimal("0.5")
 KINDS = {"cash": "Cash", "capacity": "Staff time", "estimate": "Estimated value"}
 MEASURES = (*KINDS, "total", "half_estimate")  # half_estimate: the total with half of the estimated value
+BECAUSE = {"unknown_checks": "the unknown checks can turn it around", "chance": "the difference can be chance",
+           "unknown_checks_and_chance": "unknown checks and chance together can turn it around",
+           "chance_not_measured": "chance could not be measured"}
 READINGS = {
     "pays_off_above": "pays off if one is worth more than this",
     "pays_off_below": "pays off only if one is worth less than this",
@@ -368,16 +371,13 @@ def as_text(result):
     row("Enquiries with an open check", [f"{len(result['workflows'][name]['to_check']):,}" for name in names])
     limits = {line["name"]: line["no_high_end"] for name in names for line in result["workflows"][name]["lines"].values() if "no_high_end" in line}
     rows.extend(f"  No limit for {label.lower()}: {reason}" for label, reason in limits.items())
-    because = {"unknown_checks": "the unknown checks can turn it around", "chance": "the difference can be chance",
-               "unknown_checks_and_chance": "unknown checks and chance together can turn it around",
-               "chance_not_measured": "chance could not be measured"}
     for name, option in result["alternatives"].items():
         rows += ["", f"{name} instead of {result['today']}, saving per enquiry (minus: it costs more)"]
         if option["status"] != "valued":
             rows.append(f"  No value: {option['reason']}")
             continue
         rows.append("  Result: " + {"saves": "it saves, in every case that is still possible", "costs_more": "it costs more, in every case that is still possible"}
-                    .get(option["finding"], "not settled, because " + " and ".join(because[why] for why in option["not_settled_because"])))
+                    .get(option["finding"], "not settled, because " + " and ".join(BECAUSE[why] for why in option["not_settled_because"])))
         rows.append(f"  {'':<34}{'worst to best case':>24}{'proven failures only':>24}")
         for measure, label in {**KINDS, "total": "All three together", "half_estimate": "With half of the estimated value"}.items():
             ends = option["saving_per_enquiry"][measure]

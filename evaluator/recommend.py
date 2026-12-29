@@ -1,0 +1,218 @@
+"""One command from an approved export and a criteria document to a proposal (components 1 to 6).
+
+It checks every reply, compares the groups, values each alternative, finds the causes of the failures, ranks
+the options, and writes a folder:
+
+* ``index.html``: one short page. Each number opens the enquiries behind it, and each enquiry its records.
+* ``value.json``, ``causes.json``, ``ranking.json``: the full results. Their fingerprints are in ``manifest.json``.
+* ``to_review/``: what people can still settle. They edit these files and give the folder to the next run.
+
+A part that cannot run says why on the page. Nothing is guessed to fill it. The proposal goes to the store of
+decisions as a draft, and the company records there what it decides.
+"""
+
+from __future__ import annotations
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import sys
+from tempfile import TemporaryDirectory
+
+from fields import get_field
+from pilot.approval import audit_for_evaluation
+
+from .analysis import analyze_loaded
+from .cause_reader import CauseReader
+from .causes import SCHEMA_VERSION as CAUSES_VERSION, carry_confirmations, find_causes
+from .claim_reader import OllamaClaimReader
+from .company_criteria import criteria_sha256, load_criteria, policy_for
+from .decision_store import DecisionStore
+from .decisions import canonical_hash, verify_bundle
+from .exports import load_exports
+from .finance_package import load_run_bundle
+from .findings import Findings, open_questions, read_findings, sheet
+from .prices import PriceReader, approved_prices, check, draft, private_path, read_sheet
+from .ranking import STATUS, STEPS, rank
+from .ranking_reader import RankingReader
+from .recommend_page import Pages
+from .reporting import write_run_bundle
+from .value import value
+from .verification import Verifier
+
+SCHEMA_VERSION = "recommendation-1.0"
+TO_REVIEW = "to_review"
+
+
+def _json(content) -> bytes:
+    return (json.dumps(content, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+
+
+def _ready(reader):
+    if problem := reader.check_ready():
+        raise ValueError(f"The local AI cannot run. {problem}")
+    return reader
+
+
+def _price_sheet(criteria, criteria_path, given, reviewed, model, notes):
+    """The approved prices, the sheet for Finance, and why there is no value yet."""
+    path = given or (reviewed / "prices.json" if reviewed and (reviewed / "prices.json").is_file() else None)
+    if path:
+        found = read_sheet(path)
+        if found["approval"] or given:
+            return approved_prices(found, criteria_path), found, None
+        check(found, criteria_path)
+    elif not criteria.prices and not criteria.rates:
+        return None, None, "The criteria document states no prices, so there is no value in money."
+    elif model is None:
+        return None, None, "The price sentences need the local AI (--ollama-model) or an approved price sheet (--prices)."
+    else:
+        found = draft(criteria_path, _ready(PriceReader(model, setup=get_field(criteria.field))))
+        notes.append("The local AI read the price sentences. Finance has not approved them yet.")
+    return None, found, "Finance has not approved the prices yet, so there is no value in money."
+
+
+def recommend(exports, criteria_path, *, today, output_dir, base_policy, options=None, prices_path=None, staff_price_confirmed=None,
+              finance_inputs=None, reviewed=None, model=None, reply_reads=None, config=None, store=None, say=lambda text: None):
+    """Run components 1 to 6. Returns (the folder, the stored proposal, the ranking)."""
+    output_dir, reviewed = private_path(Path(output_dir) / "x", "A recommendation").parent, Path(reviewed) if reviewed else None
+    if reviewed and not reviewed.is_dir():
+        raise ValueError(f"There is no folder {reviewed} with reviewed files.")
+    criteria, notes = load_criteria(criteria_path), []
+    policy = policy_for(criteria, base_policy)
+
+    say("1 of 5: checking the files and every reply")
+    audit = audit_for_evaluation(exports)
+    data = load_exports(exports, analysis=True, require_approval=True)
+    field = data.metadata.get("field") or get_field().name
+    if criteria.field != field:
+        raise ValueError(f"The criteria document is for {criteria.field}, but the export is for {field}.")
+    answers = reviewed / "open_checks.csv" if reviewed else None
+    findings = read_findings(answers, data) if answers and answers.is_file() else None
+    if findings is not None and not findings.by_key:
+        findings = None  # nobody has answered yet: the same run as without the sheet
+    prices, price_sheet, no_value = _price_sheet(criteria, criteria_path, prices_path, reviewed, model, notes)
+    reply_reader = (_ready(OllamaClaimReader(model, max_reads=reply_reads, setup=get_field(field))) if model and reply_reads else None)
+    result = analyze_loaded(data, policy, config, claim_reader=reply_reader, intake_audit=audit, findings=findings)
+    if reply_reader is None:
+        notes.append("Fixed rules checked the replies. The local AI did not read them (--max-claim-reads).")
+    bundle = write_run_bundle(output_dir, result, policy)
+    analysis, _ = load_run_bundle(bundle)  # from here on, exactly what was published
+
+    say("2 of 5: the value of each option")
+    settings = {"evidence": price_sheet["approval"]["evidence"], "staff_price_confirmed": staff_price_confirmed,
+                "finance_inputs": finance_inputs} if prices else {}
+    worth = value(analysis, prices, today=today, options=options, **settings) if prices else None
+
+    say("3 of 5: why handling failed")
+    tolerance = prices["eta_hours"].tolerance_hours if prices and "eta_hours" in prices else None
+    cause_reader = _ready(CauseReader(model, setup=get_field(field))) if model else None
+    causes = find_causes(analysis, data, policy, eta_tolerance_hours=tolerance, reader=cause_reader, findings=findings)
+    earlier = reviewed / "causes.json" if reviewed else None
+    if earlier and earlier.is_file():
+        confirmed = json.loads(earlier.read_text(encoding="utf-8"))
+        if confirmed.get("schema_version") != CAUSES_VERSION:
+            raise ValueError(f"{earlier} is not a report of causes.")
+        causes, dropped = carry_confirmations(causes, confirmed)
+        if dropped:
+            notes.append(f"{dropped} confirmed causes have other cases now. A person must confirm them again.")
+
+    say("4 of 5: ranking the options")
+    ranker = _ready(RankingReader(model, setup=get_field(field))) if model else None
+    ranking = rank(analysis, criteria, today=today, options=options, prices=prices, causes=causes, reader=ranker, **settings)
+
+    say("5 of 5: writing the page")
+    questions = open_questions(analysis, Verifier(data, policy, findings=findings), priced=prices or ())
+    files = {"causes.json": _json(causes), "ranking.json": _json(ranking), **({"value.json": _json(worth)} if worth else {})}
+    proposal = _proposal(analysis, criteria, ranking, verify_bundle(bundle), files)
+    pages = Pages(analysis, data, criteria, ranking, worth, causes, questions, state={
+        "no_value": no_value, "price_sheet": price_sheet, "notes": notes, "folder": TO_REVIEW, "bundle": bundle.name,
+        "criteria_sha256": criteria_sha256(criteria), "proposal": proposal["decision_id"]})
+    to_review = {"open_checks.csv": sheet(questions, findings or Findings(), data), "causes.json": files["causes.json"],
+                 **({"prices.json": _json(price_sheet)} if price_sheet else {})}
+    folder = _publish(output_dir, files, pages, to_review, {
+        "bundle": bundle.name, "run_id": ranking["run_id"], "criteria_sha256": criteria_sha256(criteria), "today": today,
+        "findings_sha256": findings.sha256 if findings else None,
+        "price_sheet_sha256": sha256(_json(price_sheet)).hexdigest() if prices else None})
+    proposal["recommendation"] = {"path": str(folder.resolve()), "sha256": sha256((folder / "manifest.json").read_bytes()).hexdigest()}
+    return folder, (store or DecisionStore()).save(proposal), ranking
+
+
+# ---------------------------------------------------------------- the folder
+
+
+def _publish(output_dir, files, pages, to_review, facts):
+    """Write the folder in one step. An existing one is kept, with the edits of people in it."""
+    with TemporaryDirectory(dir=output_dir, prefix=".staging-") as temporary:
+        staged, artifacts = Path(temporary) / "recommendation", {}
+        (staged / "records").mkdir(parents=True)
+        (staged / TO_REVIEW).mkdir()
+
+        def write(name, content):
+            (staged / name).write_bytes(content)
+            artifacts[name] = sha256(content).hexdigest()
+
+        for name, content in files.items():
+            write(name, content)
+        write("index.html", pages.index())
+        write("enquiries.html", pages.enquiries())
+        for name, content in pages.records():
+            write(name, content)
+        for name, content in to_review.items():
+            (staged / TO_REVIEW / name).write_bytes(content)
+        manifest = _json({"schema_version": SCHEMA_VERSION, **facts, "artifacts": dict(sorted(artifacts.items()))})
+        (staged / "manifest.json").write_bytes(manifest)
+        folder = Path(output_dir) / f"recommendation-{sha256(manifest).hexdigest()[:24]}"
+        if folder.exists():
+            verify_recommendation(folder)
+        else:
+            shutil.move(staged, folder)
+    return folder
+
+
+def verify_recommendation(path) -> str:
+    """The fingerprint of a folder whose results are unchanged. The files in ``to_review`` may change."""
+    root = Path(path)
+    manifest = (root / "manifest.json").read_bytes()
+    artifacts = json.loads(manifest)["artifacts"]
+    found = {file.relative_to(root).as_posix() for file in root.rglob("*") if file.is_file()}
+    if {name for name in found if not name.startswith(f"{TO_REVIEW}/")} != {*artifacts, "manifest.json"}:
+        raise ValueError(f"The files of {root.name} differ from its manifest.")
+    for name, expected in artifacts.items():
+        if sha256((root / name).read_bytes()).hexdigest() != expected:
+            raise ValueError(f"{root.name}/{name} was changed after it was written.")
+    return sha256(manifest).hexdigest()
+
+
+# ---------------------------------------------------------------- the proposal in the store of decisions
+
+
+def _proposal(analysis, criteria, ranking, bundle, files):
+    """The draft that the company decides on, bound to exactly these results."""
+    names = list(ranking["table"]) or [ranking["today"]]
+    bindings = {"kind": "ranking", "bundle": {"run_id": bundle["run_id"], "bundle_sha256": bundle["bundle_sha256"]},
+                "today": ranking["today"], "options": names, "criteria_sha256": criteria_sha256(criteria),
+                "results": {name: sha256(content).hexdigest() for name, content in files.items()}}
+    inputs = {name: entry["sha256"] for name, entry in analysis["run_provenance"]["input_files"].items()}
+    return {
+        "schema_version": SCHEMA_VERSION, "kind": "ranking", "decision_id": canonical_hash(bindings), "bindings": bindings,
+        "lineage_key": canonical_hash({"kind": "ranking", "company": criteria.company, "today": ranking["today"], "options": names, "inputs": inputs}),
+        "suggested_action": ranking["next_step"], "title": STEPS.get(ranking["next_step"], "A person decides"),
+        "reason": " ".join([STATUS[ranking["status"]] + ".", *ranking["why"]]), "first": ranking["first"], "options": names,
+        "proposed_options": [ranking["first"]] if ranking["first"] else (ranking["retest"] or {}).get("options", []),
+        "over_a_limit": sorted(ranking["over_a_limit"]), "evidence_label": "illustrative" if ranking["dataset_origin"] == "synthetic"
+        or ranking["prices"] == "illustrative" else "company",
+        "bundle_path": bundle["path"], "bundle_artifacts": bundle["artifacts"], "authorizes_deployment_change": False,
+    }
+
+
+def as_text(folder, saved, ranking, summary):
+    """What the command prints."""
+    return "\n".join([summary, "", f"Page: {folder / 'index.html'}", f"Still to settle by people: {folder / TO_REVIEW}",
+                      f"Proposal {saved['decision_id']} is in the store of decisions ({saved['approval_state'].replace('_', ' ')}). "
+                      "Record the decision with: python -m evaluator.decisions choose"])
+
+
+def progress(text):
+    print(text, file=sys.stderr, flush=True)

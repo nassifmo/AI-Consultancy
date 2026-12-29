@@ -120,7 +120,7 @@ def _by_value(result, today, option):
     low, high = ("no limit" if amount is None else f"{float(amount):.2f}" for amount in amounts)
     better, worse = (option, today) if saves else (today, option)
     return Pair("value", better, worse, "not_shown" if alternative["finding"] == "not_settled" else "shown",
-                f"between {low} and {high} {result['currency']} less per enquiry",
+                f"{low if low == high else f'between {low} and {high}'} {result['currency']} less per enquiry",
                 {"comparison_id": alternative["comparison_id"], "metric": "value"})
 
 
@@ -398,7 +398,7 @@ def _missing(name, today, limits, pairs, records, evidence):
 
 def _tests(causes, names):
     """A confirmed, repeated cause as a proposed test. It has no measured saving."""
-    return [{"option": row["group"], "change": row["proposal"], "because": row["name"], "failures": row["failures"],
+    return [{"option": row["group"], "change": row["proposed_test"], "because": row["name"], "failures": row["failures"],
              "enquiry_ids": row["enquiry_ids"], "confirmed_by": row["confirmed_by"]} for row in causes if row["group"] in names]
 
 
@@ -499,6 +499,20 @@ STATUS = {
 }
 
 
+def order_lines(result):
+    """The order that the AI proposes, and the reference ranking from the company's weights as an extra check."""
+    lines = []
+    if result["order"]:
+        label = "Order" if result["status"] == "ranked" else "Order that the AI proposes"
+        places = [f"{place}. {' or '.join(names)}{' (no difference shown)' if len(names) > 1 else ''}" for place, names in enumerate(result["places"], 1)]
+        times = "" if len(result["places"][0]) > 1 else f"; {result['order'][0]} came first in {max(result['first_places'].values())} of {RUNS} runs"
+        lines.append(f"{label}: {', '.join(places)}{times}")
+    if result["reference"]:
+        scores = result["reference"]["scores"]
+        lines.append("Reference ranking from the weights: " + ", ".join(f"{name} {scores[name]:.2f}" for name in result["reference"]["order"]))
+    return lines
+
+
 def as_text(result):
     rows = ["Which way of handling enquiries to choose", ""]
     names = list(result["table"])
@@ -515,14 +529,7 @@ def as_text(result):
         rows += [f"  {broken['detail']}" for broken in item["broken"]]
     rows += [f"{name} is not ranked. {why}" for name, why in result["not_ranked"].items()]
     rows += [f"Result: {STATUS[result['status']]}.", *(f"  {why}" for why in result["why"])]
-    if result["order"]:
-        label = "Order" if result["status"] == "ranked" else "Order that the AI proposes"
-        places = [f"{place}. {' or '.join(names)}{' (no difference shown)' if len(names) > 1 else ''}" for place, names in enumerate(result["places"], 1)]
-        times = "" if len(result["places"][0]) > 1 else f"; {result['order'][0]} came first in {max(result['first_places'].values())} of {RUNS} runs"
-        rows.append(f"  {label}: {', '.join(places)}{times}")
-    if result["reference"]:
-        scores = result["reference"]["scores"]
-        rows.append("  Reference ranking from the weights: " + ", ".join(f"{name} {scores[name]:.2f}" for name in result["reference"]["order"]))
+    rows += [f"  {line}" for line in order_lines(result)]
     if result["reasons"]:
         rows += ["", "Reasons, each checked against the results"]
         for reason in result["reasons"]:
@@ -567,7 +574,8 @@ def _cell(measure, item):
     if item is None:
         return "not available"
     if measure in {"risk", "solved"}:
-        return f"{item['value']:.1%} ({item['range'][0]:.1%} to {item['range'][1]:.1%})"
+        value, low, high = (f"{number:.1%}" for number in (item["value"], *item["range"]))
+        return value if value == low == high else f"{value} ({low} to {high})"
     return f"{item['value']:+.2f}" if measure == "value" else f"{item['value']:.2f}" if measure == "cost" else f"{item['value']:.1f} min"
 
 
