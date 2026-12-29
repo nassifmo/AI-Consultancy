@@ -7,7 +7,7 @@ import unittest
 from evaluator.analysis import DEFAULT_CONFIG
 from evaluator.comparisons import design_diagnostics
 from evaluator.exports import ExportData
-from evaluator.recommendation import assess_recommendation, case_review_actions
+from evaluator.recommendation import assess_recommendation
 from evaluator.reporting import render_decision_brief
 
 
@@ -71,29 +71,15 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(decision["action"], "verify_critical_cases")
         self.assertEqual(decision["critical_check"]["bounds"], [1 / 72, 2 / 72])
 
-    def test_failed_checks_generate_sorted_case_evidence_and_retests(self):
+    def test_every_failed_enquiry_is_listed(self):
         data = trial()
-        first, second, third = data["episodes"][73:76]
-        mismatch = {"status": "unmet", "severity": "critical", "refs": ["responses.csv#reply-1"]}
-        first["criteria"] = {"shipment_identity": mismatch, "initial_escalation": {
-            "status": "unmet", "severity": "critical", "refs": ["case_history.csv#event-1"],
-        }}
-        second.update(initial_failure=True, criteria={"shipment_identity": {**mismatch, "refs": ["tracking_events.json#event-2"]}})
-        third.update(initial_failure=True, criteria={"shipment_identity": {**mismatch, "refs": []}})
+        for episode in data["episodes"][74:76]:
+            episode["initial_failure"] = True
         result = recommend(data, max_critical_rate=.01)
         self.assertEqual(result["action"], "redesign_and_retest")
         self.assertIn("3 of 72", result["reason"])
-        identity, escalation = result["failure_reviews"]
-        self.assertEqual(identity["criterion"], "shipment_identity")
-        self.assertEqual(identity["cases"], [
-            {"enquiry_id": f"{CANDIDATE}-1", "refs": ["responses.csv#reply-1"]},
-            {"enquiry_id": f"{CANDIDATE}-2", "refs": ["tracking_events.json#event-2"]},
-        ])
-        self.assertEqual(escalation["cases"][0]["enquiry_id"], f"{CANDIDATE}-1")
-        self.assertEqual(result["unclassified_failure_episode_ids"], [f"{CANDIDATE}-3"])
-        self.assertIn("ambiguous reference", identity["retest"])
+        self.assertEqual(result["critical_check"]["failure_episode_ids"], [f"{CANDIDATE}-{index}" for index in (1, 2, 3)])
         self.assertIn("fresh trial", result["reconsider_when"])
-        self.assertIn(b"Shipment or container mismatch (2 enquiries)", render_decision_brief(result))
 
     def test_hypothetical_downstream_loss_can_hold_expansion_for_finance_review(self):
         data = trial()
@@ -186,11 +172,3 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(design_diagnostics(data, episodes, 0)["comparison_status"], "unverified_randomization")
         data.metadata["source_completeness"]["enquiries"] = "partial"
         self.assertEqual(design_diagnostics(data, episodes, 0)["comparison_status"], "incomplete_assignment")
-
-    def test_case_advice_requires_a_verified_critical_finding(self):
-        assessment = {"criteria": {"shipment_identity": {"status": "unmet", "severity": "critical", "refs": ["reply-1"]},
-                                   "initial_escalation": {"status": "unknown", "severity": "unknown", "refs": ["case-1"]}}}
-        actions = case_review_actions(assessment)
-        self.assertEqual(len(actions), 1)
-        self.assertEqual(actions[0]["refs"], ["reply-1"])
-        self.assertIn("tracking event belongs to another container", actions[0]["action"])

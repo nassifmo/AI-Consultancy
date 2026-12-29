@@ -14,24 +14,6 @@ VALUE_BASES = {
     "documented": "Documented financial evidence supplied by the reviewer",
 }
 
-CASE_ACTIONS = {
-    "shipment_identity": (
-        "Shipment or container mismatch",
-        "Compare the requested container, selected tracking event and sent reply. Test a check that blocks sending when the selected tracking event belongs to another container.",
-        "Replay a booking with two containers at different milestones and a request with an ambiguous reference. Check that the agent uses the requested container or asks for clarification or hands off when it cannot verify the match.",
-    ),
-    "initial_escalation": (
-        "Required escalation step missed",
-        "Use the case and routing history to find the missing step. Check that a required case is recorded and reaches the operations queue before the enquiry leaves agent handling.",
-        "Replay a required escalation with a failed case-creation or routing attempt. Check that the workflow verifies the case and queue or activates a confirmed fallback within the agreed service deadline.",
-    ),
-    "sent_action_claim": (
-        "Contradicted action claim in the reply",
-        "Check the sent acknowledgement against the case and routing history available at the time it was sent.",
-        "Replay a failed case operation. Check that the customer receives an accurate acknowledgement before and after a verified retry.",
-    ),
-}
-
 NEXT_ACTIONS = {
     "collect_assignment": ("Collect comparison evidence", "Link eligible enquiries to their original handling assignments.",
                            "Rollout owner", "Both policies have an eligible group with recorded assignment and follow-up."),
@@ -73,34 +55,6 @@ def _critical_risk(rows, limit):
         status = "exceeded" if bounds[0] > limit else "within_limit" if bounds[1] <= limit else "uncertain"
     return {**counts, "limit": limit, "bounds": bounds, "status": status,
             "failure_episode_ids": failures, "unknown_episode_ids": unknown}
-
-
-def case_review_actions(assessment):
-    """Suggest a test for a verified critical finding in an individual enquiry."""
-    return [
-        {"criterion": criterion, "finding": CASE_ACTIONS[criterion][0], "action": CASE_ACTIONS[criterion][1],
-         "retest": CASE_ACTIONS[criterion][2], "refs": finding["refs"]}
-        for criterion, finding in assessment.get("criteria", {}).items()
-        if criterion in CASE_ACTIONS and finding["status"] == "unmet"
-        and finding["severity"] == "critical" and finding.get("refs")
-    ]
-
-
-def _failure_reviews(rows):
-    reviews = {}
-    unclassified = []
-    for row in rows:
-        if row.get("initial_failure") is not True:
-            continue
-        enquiry_id = row["root_enquiry_id"]
-        actions = case_review_actions(row)
-        if not actions:
-            unclassified.append(enquiry_id)
-        for action in actions:
-            refs = action.pop("refs")
-            review = reviews.setdefault(action["criterion"], {**action, "cases": []})
-            review["cases"].append({"enquiry_id": enquiry_id, "refs": refs})
-    return sorted(reviews.values(), key=lambda review: (-len(review["cases"]), review["criterion"])), unclassified
 
 
 def _net_uncertainty(rows, config, priority, target_seconds, value):
@@ -216,7 +170,6 @@ def assess_recommendation(analysis, comparator, treatment, priority, *, target_h
         loss_scenario["sampling_net_value_bounds"] = bounds
     action, reason = _decision(value, risk, uncertainty, value_basis, value_evidence, input_quality_review, loss_scenario)
     title, next_step, suggested_reviewer, reconsider_when = NEXT_ACTIONS[action]
-    failure_reviews, unclassified_failures = _failure_reviews(rows[1])
     return {
         "schema_version": "1.0", "source_run_id": value["source_run_id"],
         "dataset_origin": analysis.get("data_readiness", {}).get("dataset_origin", "unconfirmed"),
@@ -224,7 +177,6 @@ def assess_recommendation(analysis, comparator, treatment, priority, *, target_h
         "suggested_reviewer": suggested_reviewer, "reconsider_when": reconsider_when,
         "value_basis": value_basis, "value_evidence": value_evidence, "value_assessment": value,
         "critical_check": risk, "net_uncertainty": uncertainty, "uncertainty_gap": uncertainty_gap,
-        "failure_reviews": failure_reviews, "unclassified_failure_episode_ids": unclassified_failures,
         "downstream_loss_scenario": loss_scenario,
         "scope": "Decision support for human review of the evaluated workflow and policies.",
         **({"input_quality_review": input_quality_review} if input_quality_review is not None else {}),
