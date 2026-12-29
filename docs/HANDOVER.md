@@ -69,6 +69,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | 27 Dec | Stage 3, step 3 built: prices from the company's own sentences. Step 4 built: the cost of each workflow and the value of each alternative |
 | 28 Dec | The coverage warnings of C4 built (three of the five I7 changes), because the ranking needs them |
 | 29 Dec | The ranking of C6 built: limits, reference ranking, five checked AI runs. Then one command for C1 to C6, with a page, a way back for people's answers, and the stored decision |
+| 29 Dec | Stage 3 finished with its measures: a second calculation of every cost, 140 datasets of seven invented companies with a known answer, and people who answer wrongly. One weakness found and fixed: missing amounts now get a limit from the records |
 
 Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
 
@@ -80,22 +81,19 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 |---|---|
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
-| **3. C5 and C6** | Steps 1 (container rules), 2 (quantities), 3 (prices), 4 (value), 5 (causes), 6 (ranking) and 7 (one command for all) are built. C1 to C6 run end to end. Step 8 (measure) is next. Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
-| **4. Test the whole system** | Not started |
+| **3. C5 and C6** | **Done, 8 steps.** C1 to C6 run end to end with one command, and the result is measured against known answers (section 14 of the plan). Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
+| **4. Test the whole system** | Next. It needs a short plan and approval first. Stage 3, step 8 already gives part of it |
 | **5. Decide about data** | Not started |
 
-Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026, and 20 and 21 (coverage warnings, ranking) on 29 Dec 2026. Run `gh pr list` for the current state.
+Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026, and 20 to 22 (coverage warnings, ranking, one command) on 29 Dec 2026. Run `gh pr list` for the current state.
 
 ## 5. What comes next
 
-### Stage 3, remaining steps (one pull request each)
-
-| Step | Build | Notes for whoever builds it |
-|---|---|---|
-| **8. Measure** | The measures in section 4 of the stage 3 plan | Write results down, good or bad. Include a test in which the person's answers hold mistakes: so far the truth played the person (section 13 of the plan) |
-
 ### Stage 4: test the whole system, then fix the largest weakness first
 
+Write the plan first. Use `validation/whole_system.py` for every change: it says whether conclusions got better or worse. Use new seeds for the final figures (5000 to 5011, 7000 to 7019, 9001 to 9003 and 17000 to 17039 are used).
+
+- The largest known weakness: many replies cannot be checked. In our demo company this takes about half of the range of the result; chance takes the other half.
 - Run it at each data level (messages only, minimum, comparison, value) and compare with the known truth.
 - Compare the local model with a stronger hosted model, on synthetic or public data only, with a spending cap.
 - Known candidates to fix: section 8 below.
@@ -148,6 +146,8 @@ These were decided with their reasons. Change one only with a new entry in the d
 - Three kinds of money stay apart: **cash**, **freed staff time**, **estimated value**. An option is robust if it still wins with half of the estimated value.
 - No price for something? Then we show the break-even: how much it must be worth for the option to pay off.
 
+- A missing amount is never guessed, but the records can limit it: a staff record by its times, AI use by the whole bill. Without any limit the high end stays open, and the page says how large the missing staff time would have to be to change the result.
+
 **C6 Recommendation**
 - Order: evidence, causes, limits, ranking, stability, decision by the company.
 - Rules find the known causes and separate a data problem from a model problem. The AI reads the rest and must cite enquiry IDs. A person confirms a cause that repeats.
@@ -181,6 +181,9 @@ These were decided with their reasons. Change one only with a new entry in the d
 | Only a test of the whole chain finds errors between its parts | The merged ranking failed on the first real confirmed cause; its own tests had used invented rows | Test each step on the real output of the step before |
 | The run log explains most failures of an agent | Planted faults: 1,520 of 1,525 causes right, 1 wrong, 4 open. The generator's logs are tidy | Rules find the cause; the AI reads only the rest |
 | The AI compares even when there is nothing to compare | First unseen texts: 5 of 31 answers wrong. After a smaller first question: 0 of 18 on a second unseen set, 12 more left open than needed | Ask first whether the text holds exactly one value |
+| One missing record could keep a clear result open | 7 companies, 20 trials each: a clearly better agent was recognised in 14 of 20 trials, a clearly worse one in 9. With limits from the records: 20 and 20. No wrong conclusion before or after | Limit what is missing instead of giving up, and test on many datasets, not one |
+| People's answers help even with mistakes | Demo company, 20 trials: a real difference of $6 found in 2 trials without answers, in 20 with 11% or 25% wrong answers. For a small difference, 25% wrong answers gave 1 wrong conclusion in 20 | A second person answers a sample |
+| Several measures at once find false differences | One measure alone: about 5% at most, as a 95% interval promises. Two identical agents: 3 of 20 trials showed one | A ranking from one trial only proposes to go on testing |
 | Hand-written cases find what generated data cannot | They showed two wrong cause rules after 217 of 221 generated failures were right | Test on both |
 | Unknown file formats can be mapped | A German format kept aside: 61 of 65 columns right, 0 wrong, 4 left open | Questions to a person instead of guesses |
 
@@ -194,7 +197,9 @@ Listed by where we expect to fix them.
 |---|---|---|
 | Repeat contacts are not proven | 0 of 78 real ones proven in the demo, 48 marked possible. First messages have no text there | Stage 4: customer messages in the test data |
 | Wide ranges in counts and value | Example: agent v2 has 5 to 33 wrong replies, and saves between −$6.47 and +$7.45 per enquiry | Stage 4, by reducing unknowns |
-| We do not know how often people answer the open checks wrongly | Tested only with perfect answers | Stage 3, step 8 |
+| We do not know how often real people answer the open checks wrongly, and the range does not contain their mistakes | Simulated, two companies: 11% wrong gave no wrong conclusion in 80 results; 25% gave 1 | Stage 4: a second person on a sample |
+| Several measures are tested at once | 3 of 20 trials of identical agents show one false difference | Stage 4, with the advisor |
+| The invented companies come from one generator | Tidy logs, simple customers | Stage 5, a pilot |
 | Customer gives another booking number than the one they meant | 15 of the 18 false failures that remain | Stage 4; the records cannot show it |
 | "Not solved" is the least reliable line | Of 19 proven, 7 really failed; 9 were solved after the 7 days | Read with care; stage 4 |
 | "Gives an answer" rests on the AI alone | No wording rule can confirm it | Stage 2 labels |
@@ -232,7 +237,7 @@ Listed by where we expect to fix them.
 5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
 6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
 7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
-8. **Tests.** The full suite has 1,423 tests (29 Dec 2026). Split over ten processes it takes two to four minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
+8. **Tests.** The full suite has 1,447 tests (29 Dec 2026). Split over ten processes it takes two to six minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
 9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
 10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
 
