@@ -4,6 +4,7 @@ from collections import Counter
 from math import isfinite
 
 from .cohorts import ARMS, METHODS
+from .coverage import UNKNOWN_LIMIT, unknown_outcomes
 from .economics import overlapping_work_ids
 from .exports import ANALYSIS_TABLES, CONVERSATION_TABLES, MEASURED_WORK_METHODS, TABLES
 from .verification import Verifier
@@ -215,7 +216,7 @@ def _chronology_notices(data):
     return notices
 
 
-def assess_readiness(data, policy, *, verified=None, episodes=None, ledger=None, diagnostics=None):
+def assess_readiness(data, policy, *, verified=None, episodes=None, ledger=None, diagnostics=None, unknown_limit=UNKNOWN_LIMIT):
     """Return evidence capabilities and fixable data gaps, preserving unknowns.
 
     Ready describes computability on the supplied records. Logging completeness,
@@ -253,6 +254,11 @@ def assess_readiness(data, policy, *, verified=None, episodes=None, ledger=None,
     valid_assignments, assignment_total, arms = _assignment_count(data)
     comparison_status = (diagnostics or {}).get("comparison_status")
     eligible = [row for row in episodes or () if row.get("eligible")]
+    for arm in sorted({row["assigned_arm"] for row in eligible if row.get("assigned_arm")}):
+        states = [row["outcome"]["state"] for row in eligible if row["assigned_arm"] == arm]
+        if warning := unknown_outcomes(arm, states.count("unknown"), len(states), unknown_limit):
+            issues.append(_notice(warning["code"], arm, warning["unknown"], warning["detail"],
+                                  "Supply the records that close an enquiry: later contacts, case closures and delivery confirmations."))
     costs = (ledger or {}).get("per_episode", {})
     complete_costs = sum(costs.get(row["root_enquiry_id"], {}).get("complete") is True for row in eligible)
     capabilities = [

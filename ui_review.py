@@ -73,6 +73,8 @@ def render_comparison_record(result):
     for reason in validation.get("reasons", ()):
         st.write(f"- **{label(reason['code'])}**: {reason.get('detail', '')}")
 
+    for warning in record.get("coverage_warnings") or ():
+        st.warning(warning["detail"])
     st.write("**Metrics** (unknown outcomes are shown as a range, never counted as failures or successes)")
     st.dataframe(metric_rows(record), hide_index=True)
     with st.expander("Evidence coverage and precision by metric"):

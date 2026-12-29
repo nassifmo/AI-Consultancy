@@ -3,7 +3,7 @@
 Shared context for every coding agent (Claude Code, Codex, Cursor, Copilot, Gemini, ...) and every person on the team.
 Read this file first, then **`docs/HANDOVER.md`**: the whole project in one document, with its state, the next steps in detail, agreed designs, test results, weak points and open questions. Then read the plan of the step you work on. Keep them current: see "Updating this file".
 
-Last updated: 27 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
+Last updated: 28 Dec 2026 (end of Fall 2026; Spring 2027 starts 13 Jan).
 
 ## 1. The project in one paragraph
 
@@ -49,14 +49,11 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 | **C1 Data Intake** | Map exports with versioned rules, SHA-256 fingerprints, list every issue with its source row, no silent corrections, approval bound to exact files For files in an unknown format, `python -m pilot propose` drafts the mapping (names, then the local AI, checked by code); a person answers its questions before approval (`pilot/first_mapping.py`) | Built (`pilot/`, `intake_ui.py`, `evaluator/input_quality.py`) |
 | **C2 Data Verification** | Check each sent reply against records visible **at send time**. Two passes: fixed rules first, then a **local** AI reader whose claims count only with a verified **verbatim quote**; otherwise "needs review" / "unknown" | Partly built: rule checks and the quote-checked reader work. A second reader covers whole conversations and sends rule/AI disagreement to review (`conversation_reader.py`); `--conversations` turns its readings into messages-only results (`conversation_results.py`). If the rules and the AI read a different arrival time or status, that check becomes unknown and a person decides (`reading_disagreements.csv`). `enquiry_type` and reply `purpose` are derived only for Salesforce-shaped files (`pilot/salesforce.py`), otherwise supplied as labels (`evaluator/verification.py`, `claim_reader.py`, `claim_checks.py`, `eta_claims.py`) |
 | **C3 Metrics Evaluation** | Company KPIs as rates with numerator, denominator, window, unknown count, **bounds** and enquiry IDs | Built (`evaluator/metrics.py`) |
-| **C4 Comparison** | Validity gate (concurrent randomization, SRM test), one evidence grade per comparison, safety bounds; replay or live split for alternatives | Built (`evaluator/comparisons.py`, `attribution.py`, `replay/`) |
+| **C4 Comparison** | Validity gate (concurrent randomization, SRM test), one evidence grade per comparison, safety bounds; replay or live split for alternatives. **Coverage warnings:** the share of each group that could be checked, the difference among known results and its tipping point | Built (`evaluator/comparisons.py`, `attribution.py`, `coverage.py`, `replay/`) |
 | **C5 Financial** | One ledger for passes A and B; cash, released capacity and estimates kept separate; every line traced to an invoice, approved rate or **AI-drafted, Finance-approved formula** | Built. Counts of what can be priced (`evaluator/quantities.py`: low and high ends, one consequence on one line). Price sentences of the criteria document become prices that Finance approves (`evaluator/prices.py`: the AI links, rules read the numbers, a person answers doubts). `evaluator/value.py` puts both together: cost per workflow, saving per alternative from worst to best case, half-estimate test, break-even. The difference of two proven costs is **not** a proven saving; use the range |
 | **C6 Recommender** | Guardrails first; **the AI diagnoses root causes and proposes the ranking**; a reference weighted ranking is only a check, and the AI must explain each difference; five runs; evidence IDs for every reason; **the company decides** | Deterministic gates and review store built. Causes built (`evaluator/causes.py`: rules over the run log, records and reply; `cause_reader.py`: the local AI reads only what the rules leave open; a repeated cause counts after a person confirms it). The five-run ranking is **Spring T5** |
 
-**Fall changes not yet in code (Spring T1, owner Mohamad):** these come from the ground-truth check, iteration I7.
-- Report the evidence-coverage gap beside every estimate and flag gaps above 5 points.
-- Add the known-outcome estimate with a tipping-point check.
-- Flag arms with more than 10% unknown outcomes.
+**Fall changes from the ground-truth check (iteration I7).** Built on 28 Dec 2026 (`evaluator/coverage.py`): the coverage gap beside every estimate with a flag above 5 points, the known-outcome estimate with its tipping point, and a flag for arms with more than 10% unknown outcomes. **Not yet in code (Spring T1, owner Mohamad):**
 - Add cross-file content-defect checks.
 - Stream results to disk, so writing the output stays under 1 GiB.
 
@@ -99,7 +96,7 @@ python -m streamlit run app.py --server.address 127.0.0.1
 
 | Task | Weeks | Owner(s) | Output |
 |---|---|---|---|
-| T1 Finish and freeze the shipment core | to 26 Jan | Bahaa: container-matching fix (built 26 Dec), ST1. Mohamad: I7 changes, acceptance suite D2 | M1 |
+| T1 Finish and freeze the shipment core | to 26 Jan | Bahaa: container-matching fix (built 26 Dec), ST1, coverage warnings (built 28 Dec). Mohamad: the other I7 changes, acceptance suite D2 | M1 |
 | T2 Pilot preparation and outreach | 13 Jan – 23 Feb | Bahaa: CMA CGM and other companies, data agreement, export spec, criteria document | M2 |
 | T3 Held-out benchmark against an analyst | 20 Jan – 16 Feb | Bahaa builds, seeds and labels 300 held-out cases (≥60 critical failures) by 26 Jan, **kept hidden from Mohamad**. Mohamad is the analyst and labels second only after the analyst findings are frozen | D3 |
 | T4 Pilot or synthetic fallback | 24 Feb – 6 Apr | Bahaa: intake. Mohamad: verification, adjudication | M3 |
