@@ -105,6 +105,8 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 - 2026-11: Roles for this stage: Mohamad Nassif generates the data (datagen/) and hands it off; Bahaa Hamdan builds the evaluator. Bahaa reviews the scenario library; Mohamad creates the private heldout set and delivers exports only. Hand-off guide: `docs/DATA_HANDOFF.md`.
 - 2026-11-29: Attribution, finance and decision review implemented (comparison-1.0, finance-1.0, decision-1.0). A comparison is decision grade only with a manifest-declared concurrent randomization and a reconciled allocation roster; finance packages and decisions bind to the run bundle and comparison ID; suggested actions need recorded human review in a local, git-ignored store and never change a deployment. Hosted decision assistance is off by default and synthetic-only.
 
+- 2026-12-29: A missing amount is never guessed, but the records can limit it: a staff record by its reported time and its start and end, a doubtful later contact by its recorded time, AI use by the whole bill of the period if that bill is complete. Without such a limit the high end stays open, and the result names how large the missing staff time would have to be to change it. Reason: one missing record kept clear results open in up to 17 of 20 invented trials.
+- 2026-12-29: Conclusions are measured on many invented companies with a planted answer (`validation/whole_system.py`), not on one dataset, and costs are calculated a second time by independent code (`validation/recalculate.py`). A change to C2 to C6 is judged on new seeds.
 
 ## Evaluator and pilot demonstration (19 November 2026)
 

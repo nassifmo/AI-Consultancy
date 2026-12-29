@@ -77,7 +77,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 | **5. Causes** | Rules read the run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open, with enquiry IDs and quotes. A person confirms a cause that repeats | Seeded cases get the right cause. No cause appears without its evidence. **Built 27 Dec 2026, results in section 11** |
 | **6. Ranking** | Limits first, using today's gates. Then the reference ranking from the company's weights, and five AI runs in changing order. The AI names an option, a column and a priority. Code fills in the number and rejects a false reason | The three cases below behave as required. **Built 29 Dec 2026, results in section 12** |
 | **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes a short readable page beside the data files. The decision goes into the existing store | Every number and reason on the page opens its records. **Built 29 Dec 2026, results in section 13** |
-| **8. Measure** | See section 4 | Results written down, good or bad |
+| **8. Measure** | See section 4 | Results written down, good or bad. **Done 29 Dec 2026, results in section 14** |
 
 **Details worth knowing**
 - **Over the limit:** the option is never ranked, and its first action is to review the incidents. **Not yet shown to be within the limit:** it is ranked, but the most we can propose is to continue the trial.
@@ -90,15 +90,15 @@ So the AI never writes a number, and code checks every reason before anyone read
 
 | Measure | Target | From |
 |---|---|---|
-| Worked example and one full package, recomputed by hand | within $0.01 per enquiry | R5, ST4 |
-| Consequences priced twice | 0 | R5 |
+| Worked example and one full package, recomputed by hand | within $0.01 per enquiry. **Reached: to the cent, and at most $0.009** (sections 10 and 14) | R5, ST4 |
+| Consequences priced twice | 0. **Reached** (a test checks every enquiry of the demo) | R5 |
 | Invented criteria sentences, English and French, with traps such as salaries and targets | 0 wrong links accepted. We report how many go to a person | new |
 | Seeded failures with a known cause | at least 90% right among those the rules decide. **Reached: 1,520 of 1,521** (section 11) | new |
 | Ranking: a clear case | same winner in 5 of 5 | R6, ST5 |
 | Ranking: an option over the limit | never ranked | R6, ST5 |
 | Ranking: two almost equal options | "too close to call" | R6, ST5 |
 | Reasons shown with a false claim or without evidence | 0 | R6 |
-| Demo value against the generator's truth | reported with its error | new |
+| Demo value against the generator's truth | reported with its error: sections 10 and 14 | new |
 
 ## 5. Limits we already see
 
@@ -467,3 +467,109 @@ The pages open without a network and run no script. They hold company data, so t
 **For the next steps**
 - By default the rules check the replies and the AI reads prices, causes and priorities. `--max-claim-reads` lets it read the replies too. That takes about an hour for the demo.
 - Step 8 measures the whole system. Answers with mistakes in them belong to that test.
+
+## 14. Step 8: results
+
+Synthetic data, example prices. Two new scripts, both without the language model:
+
+```
+python -m validation.recalculate <export folder> <value.json>
+python -m validation.whole_system --out <new folder> --seeds 20 --first-seed 7000
+```
+
+**In short**
+- From the records alone, the evaluator drew **no wrong conclusion** in 120 trials of the six companies that it can value.
+- It was too careful: one missing staff record could keep a clear result open. This is fixed.
+- Its largest open point is the same as before: many replies cannot be checked, so small differences stay "not settled" until people answer.
+
+### The costs, calculated a second time
+
+`recalculate.py` computes the cost of every enquiry straight from the export files and shares no code with the evaluator. For the 1,108 enquiries of the demo:
+
+| | Staff | Agent v1 | Agent v2 |
+|---|---|---|---|
+| Difference per enquiry | $0.005 | $0.000 | $0.009 |
+
+Two enquiries really differ. Their second contact names another booking, so the evaluator lists it and does not add its cost. The comparison runs in the test suite.
+
+### Many invented companies with a known answer
+
+One dataset can be right by luck. We therefore invented seven companies, made 20 trials of each, and compared the conclusion with the planted answer (the average of 40 more trials that the evaluator never saw).
+
+| Company | Option | Planted saving per enquiry | Firm and right, before | Firm and right, now | Firm and wrong |
+|---|---|---|---|---|---|
+| Clearly better | v2 | +$15.72 | 14 of 20 | **20** | 0 |
+| | v1 | +$6.56 | 5 | 6 | 0 |
+| Clearly worse | v1 | −$14.42 | 9 | **20** | 0 |
+| | v2 | −$0.69 | 0 | 0 | 0 |
+| Like the demo | v1 | −$5.97 | 2 | 2 | 0 |
+| | v2 | −$0.60 | 0 | 0 | 0 |
+| Saves, but over a limit | v2 | +$13.79 | 9 | 17 | 0 |
+| | v1 | +$10.80 | 5 | 14 | 0 |
+| Two identical agents | v2 | −$0.17 | 0 | 0 | 0 |
+| 2% damaged records | both | −$5.97, −$0.60 | 0 | 0 | 0 |
+| Before and after, no trial | v1 | −$7.68 | not valued | not valued | 0 |
+
+"Before" and "now" use the same datasets. We found and fixed the weakness on 84 other ones.
+
+- The true saving of the trial was inside our range in every valued trial.
+- "Proven failures only" pointed the wrong way in 9 of 220 cases. We never use it for a conclusion.
+- About 1% of the enquiries lie outside their own range. There the customer wrote a booking number that they did not mean, and no record shows it.
+- With damaged records nothing is settled, because the staff time of 11 to 17 enquiries per trial has no usable record (six trials opened). The page says so.
+
+### What we changed
+
+**The weakness.** One incomplete record left the cost of a whole group without an upper limit. In 9 to 17 of 20 trials without any damage, the result was therefore open.
+
+**The fix.** We do not guess the missing amount. The records that exist set its limit:
+
+| Missing | Limit |
+|---|---|
+| Part of a staff record, or work that runs past the end of the period | The reported time or the time between its start and end inside the period, whichever is smaller |
+| Work of a later contact that may be about another booking | Its recorded time |
+| A person who replied but has no work record | None, as before |
+| The run log and the AI bill disagree | The whole AI bill of the period, if the bill is complete |
+
+- If only staff time is left without a limit, the page says how large it would have to be to change the result. In the one trial where this happened: 88 hours for one enquiry. People can judge that.
+- The 57 results that already had limits are identical, and so are the 119 older result files, except for three new entries with these limits.
+
+### People who answer wrongly
+
+In step 7 the truth played the person. Now people also make mistakes. Company "like the demo", 20 trials, 90 to 100 answers each:
+
+| Answers | Wrong answers | v1 (planted −$5.97): firm and right | v2 (planted −$0.60): firm | Firm and wrong | Error of the saving |
+|---|---|---|---|---|---|
+| None | | 2 of 20 | 0 | 0 | $0.70 |
+| Always right | 0% | 20 | 1 | 0 | $0.33 |
+| 1 in 10 wrong | 11% | 20 | 2 | 0 | $0.41 |
+| 1 in 4 wrong | 25% | 20 | 2 | **1** | $0.45 |
+| Believes every reply | 38% | 19 | 1 | 0 | $0.39 |
+
+The error is the average distance from the true saving of the trial, over both agents. Without answers it is measured from the middle of the range.
+
+- Answers are worth it even with mistakes: a real difference of $6 is found in 19 or 20 of 20 trials instead of 2.
+- **They carry a risk for small differences.** With a quarter of the answers wrong, one trial of a slightly worse agent became "saves". The range after the answers does not contain the mistakes of the person.
+- We do not know yet how often real people are wrong. In a pilot, a second person should answer a sample of the same questions. Until then the page counts the answers but cannot give their error.
+
+### The whole command with the local AI
+
+One new trial of five companies, five runs of the AI each:
+
+| Company | Result | As planned |
+|---|---|---|
+| Clearly better | v2 first in 5 of 5, "continue the trial" | yes |
+| Saves, but over a limit | nothing ranked, both agents over the limit | yes |
+| Two identical agents | too close to call | yes |
+| Clearly worse | staff and v2 too close to call, v1 last | yes |
+| Like the demo | v2 first, for fewer critical failures (0 instead of 5 enquiries) | follows the rules, see below |
+
+All seven reasons shown agree with the results behind them.
+
+**Chance.** In the last case v2 truly costs $1.68 more, and its lead rests on five enquiries. We tested the rule behind it: between equal groups it shows a difference in about 5% of trials at most, also when failures are rare. That is what a 95% interval promises. But we look at several measures at once, so 3 of 20 trials of two identical agents showed one false difference. A rank from a single trial is a reason to go on testing, not proof. The proposal is then never more than "continue the trial".
+
+### For stage 4
+
+1. **Fewer unknown replies.** This is what keeps v1 of the demo open: chance and open checks each take about half of the range.
+2. **Mistakes of people:** a second person on a sample, and their error in the range.
+3. **Several measures at once:** decide with the advisor whether the first priority alone may use the 95% interval and the others need a stricter one.
+4. The invented companies share one generator. Its logs are tidy, its customers simple. Real data will be harder.

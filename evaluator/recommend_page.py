@@ -20,7 +20,7 @@ from .quantities import CATALOGUE
 from .ranking import MEASURE, STATUS, STEPS, _cell, order_lines
 from .company_criteria import MEASURES
 from .reporting import label
-from .value import BECAUSE, KINDS, _money, _signed
+from .value import BECAUSE, KINDS, _money, _signed, unless_text
 
 PER_PAGE = 250
 NOTHING_CHANGES = "The company decides. Nothing on this page changes a deployment."
@@ -214,7 +214,12 @@ class Pages:
             found = {"saves": "it saves in every case that is still possible", "costs_more": "it costs more in every case that is still possible"}.get(
                 option["finding"], "not settled, because " + " and ".join(BECAUSE[why] for why in option["not_settled_because"]))
             items.append(f"<b>{escape(label(name))} instead of {escape(label(value['today']))}:</b> {escape(found)}. "
-                         f"{escape(both)} {escape(value['currency'])}.")
+                         f"{escape(both)} {escape(value['currency'])}."
+                         + (f" {escape(unless_text(unless))} {self.links(unless['enquiry_ids'])}" if (unless := option.get("holds_unless")) else ""))
+        for name in names:
+            items += [f"{escape(label(name))}: {escape(line['group_limit'])}" for line in value["workflows"][name]["lines"].values() if "group_limit" in line]
+            items += [f"{escape(label(name))}, no limit for {escape(line['name'].lower())}: {escape(line['no_high_end'])}"
+                      for line in value["workflows"][name]["lines"].values() if "no_high_end" in line]
         *others, last = (text.lower() for text in KINDS.values())
         parts = f"{', '.join(others)} and {last}"
         return (f"<h2>What it costs</h2>{body}{_list(items)}<p class=quiet>{escape(parts[0].upper() + parts[1:])} are kept apart in "

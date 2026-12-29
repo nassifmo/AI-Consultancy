@@ -69,6 +69,15 @@ def _analysis(*rows):
                             "per_episode": {row[0]["enquiry_id"]: {"unknown_reasons": []} for row in rows}}}
 
 
+def with_bill(analysis, amount, reason, **changes):
+    """The analysis with one bill for AI use, and the same doubt about the AI cost of every enquiry."""
+    line = {"period": "2026-03", "line_item": "runs", "status": "single_rate", "currency": "USD", "subtotal_exact": str(amount)}
+    analysis["cost_ledger"].update({"invoice_groups": [line], "scope": {"periods": ["2026-03"]}, "issues": [], **changes})
+    for entry in analysis["cost_ledger"]["per_episode"].values():
+        entry["unknown_reasons"] = [reason]
+    return analysis
+
+
 def _finance(records=(), **bucket):
     return {"outcome": "verified_resolution_rate", "payer": "Support", "currency": "USD", "horizon": ["2026-03", "2026-03"],
             "ledger_freeze": "2026-04-30T00:00:00+00:00",
@@ -264,6 +273,22 @@ def test_incomplete_records_have_no_high_end():
     data = _analysis(_enquiry("A", usage=3))
     data["cost_ledger"]["per_episode"]["A"]["unknown_reasons"] = ["missing_platform_fee"]
     assert _ends(count_quantities(data)["groups"]["today"]["lines"]["ai_costs"]) == ("3", None)
+
+
+def test_the_whole_bill_is_the_limit_when_only_its_split_is_in_doubt():
+    def costs(**changes):
+        reason = changes.pop("reason", "ai_usage_invoice_mismatch")
+        return count_quantities(with_bill(_analysis(_enquiry("A", usage=3), _enquiry("B", usage=4)), 10, reason, **changes))[
+            "groups"]["today"]["lines"]["ai_costs"]
+
+    line = costs()
+    assert (line["found"], *_ends(line)) == ("7", "0", "10") and "whole bill for AI use, 10.00 USD" in line["group_limit"]
+    good = {"period": "2026-03", "line_item": "runs", "status": "single_rate", "currency": "USD", "subtotal_exact": "10"}
+    for change in ({"reason": "missing_platform_fee"}, {"usage_without_bill": ["2026-03/tool_calls"]}, {"scope": {"periods": ["2026-03", "2026-04"]}},
+                   {"invoice_groups": []}, {"invoice_groups": [{**good, "status": "documented_subtotal"}]}, {"invoice_groups": [{**good, "currency": "EUR"}]},
+                   {"issues": [{"code": "conflicting_invoice_row"}]}):
+        line = costs(**change)
+        assert _ends(line) == ("7", None) and "group_limit" not in line, change
 
 
 def test_pending_and_unconfirmed_finance_records():

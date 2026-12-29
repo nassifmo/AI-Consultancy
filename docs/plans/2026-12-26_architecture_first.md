@@ -1,6 +1,6 @@
 # Plan: finish the architecture first
 
-Status: **approved 26 Dec 2026. Stage 1 is built** (section 7) and stage 2 is built, waiting for the labels of its last step (`2026-12-26_stage2_intake_and_verification.md`). Stage 3 is planned in `2026-12-26_stage3_value_and_recommendation.md`.
+Status: **approved 26 Dec 2026. Stage 1 is built** (section 7) and stage 2 is built, waiting for the labels of its last step (`2026-12-26_stage2_intake_and_verification.md`). Stage 3 is built and measured (`2026-12-26_stage3_value_and_recommendation.md`). Stage 4 is next.
 
 **Order agreed on 26 Dec 2026:** build the architecture in the report from end to end, test it, then improve what the results show is weak. Look for more data only if the tests show that data is the limit.
 

@@ -40,6 +40,11 @@ UNSOLVED = {"failed", "closed_unresolved", "escalated_open"}
 GROUP_REASONS = {"missing_or_invalid_assignment", "assignment_after_handling"}
 STAFF_REASONS = {"incomplete_human_effort", "unverified_human_cost_link", "human_effort_without_matching_records",
                  "missing_labor_rate", "ambiguous_human_cost_link", "incomplete_source_agent_work"}
+# Doubts about which enquiry used how much AI. The whole bill for AI use is then still a limit.
+USAGE_REASONS = {"ai_usage_invoice_mismatch", "zero_ai_usage_unverified", "missing_ai_meter_or_rate", "incomplete_ai_metering",
+                 "ai_assignment_without_verified_run", "in_scope_orphan_usage", "blended_tariff_split_unverified",
+                 "invalid_run_episode_link", "cross_period_run_unconfirmed", "usage_without_matching_tariff"}
+FEES = {"platform_fee", "maintenance", "oversight", "amortized_setup"}
 
 
 @dataclass(frozen=True)
@@ -189,9 +194,12 @@ def _facts(episode, reviews, usage, tolerance, eta_errors, readable):
     state = episode["outcome"]["state"]
     _state_fact(facts["unsolved_enquiries"], None if state == "unknown" else state in UNSOLVED,
                 f"{root}:outcome:{state}", episode["outcome"]["refs"] or [f"enquiries.csv#{root}"])
-    if episode["recorded_seconds"]:
-        facts["staff_minutes"].add(Decimal(str(episode["recorded_seconds"])) / 60, f"{root}:staff_time",
-                                   episode["work_refs"])
+    recorded = Decimal(str(episode["recorded_seconds"] or 0))
+    if recorded:
+        facts["staff_minutes"].add(recorded / 60, f"{root}:staff_time", episode["work_refs"])
+    if (most := episode.get("possible_seconds")) is not None and Decimal(str(most)) > recorded:
+        facts["staff_minutes"].add(ZERO, f"{root}:staff_time_incomplete", episode["work_refs"] or [f"enquiries.csv#{root}"],
+                                   possible=(Decimal(str(most)) - recorded) / 60)
     for entry in usage.get(root, ()):
         facts["ai_costs"].add(Decimal(entry["amount_exact"]), f"{root}:{entry['category']}:{entry['period']}",
                               entry["refs"])
@@ -253,6 +261,36 @@ def _groups(analysis):
     return dict(sorted(groups.items())), dict(sorted(left_out.items()))
 
 
+def _usage_bill(ledger):
+    """The whole bill for AI use in the months of the analysis, or None if it cannot serve as a limit."""
+    lines = [group for group in ledger.get("invoice_groups") or () if group["line_item"] not in FEES]
+    months = (ledger.get("scope") or {}).get("periods") or ()
+    if (not months or set(months) - {group["period"] for group in lines} or ledger.get("usage_without_bill")
+            or any(group["status"] not in {"single_rate", "reconciled"} or group["currency"] != ledger["currency"] for group in lines)
+            or any("invoice" in issue["code"] or issue["code"] in {"mixed_currencies", "unrecognized_cost_purpose"} for issue in ledger["issues"])):
+        return None
+    return sum((Decimal(group["subtotal_exact"]) for group in lines), ZERO)
+
+
+def _doubts_about_ai(rows, ledger):
+    """The enquiries whose AI cost is incomplete, each with the reasons."""
+    reasons = {root: set(entry["unknown_reasons"]) for root, entry in ledger["per_episode"].items()}
+    found = {row["root_enquiry_id"]: reasons.get(row["root_enquiry_id"], {"no_ledger_entry"}) - STAFF_REASONS - {"assignment_unverified"} for row in rows}
+    return {root: why for root, why in found.items() if why}
+
+
+def _bill_as_limit(rows, ledger):
+    """How far the AI cost of a whole group can be lower or higher, when only the split of the bill is in doubt."""
+    doubts, bill = _doubts_about_ai(rows, ledger), _usage_bill(ledger)
+    if not doubts or bill is None or set().union(*doubts.values()) - USAGE_REASONS:
+        return None
+    roots = {row["root_enquiry_id"] for row in rows}
+    used = sum((Decimal(entry["amount_exact"]) for entry in ledger["entries"] if entry["root_enquiry_id"] in roots
+                and entry["category"] not in {*FEES, "human_work"}), ZERO)
+    return used, max(bill - used, ZERO), (f"The AI use of {len(doubts):,} enquiries does not match the bill. The group used at most the whole "
+                                          f"bill for AI use, {bill:,.2f} {ledger['currency']}.")
+
+
 def _open_ends(rows, reviews, ledger, credit_reasons):
     """Lines whose high end has no limit for the whole group, with the reason."""
     ends = {}
@@ -260,17 +298,20 @@ def _open_ends(rows, reviews, ledger, credit_reasons):
         not review["verification"]["reply_coverage"]["response_order_known"] for _, review in reviews[row["root_enquiry_id"]]))
     if missing:
         ends.update(dict.fromkeys(_ERRORS, f"The export may miss replies of {missing} enquiries."))
-    staff = sum(1 for row in rows if row["active_seconds"] is None)
+    staff = len(_without_staff_limit(rows))
     if staff:
         ends["staff_minutes"] = f"The staff time of {staff} enquiries is incomplete."
-    reasons = {root: set(entry["unknown_reasons"]) for root, entry in ledger["per_episode"].items()}
-    costs = sum(1 for row in rows
-                if reasons.get(row["root_enquiry_id"], {"no_ledger_entry"}) - STAFF_REASONS - {"assignment_unverified"})
-    if costs:
+    costs = len(_doubts_about_ai(rows, ledger))
+    if costs and _bill_as_limit(rows, ledger) is None:
         ends["ai_costs"] = f"The AI costs of {costs} enquiries are incomplete."
     if credit_reasons:
         ends["credits"] = "The finance records are incomplete: " + ", ".join(sorted(credit_reasons)) + "."
     return ends
+
+
+def _without_staff_limit(rows):
+    """Enquiries with staff time that is incomplete, and no work record that limits it."""
+    return [row["root_enquiry_id"] for row in rows if row["active_seconds"] is None and row.get("possible_seconds") is None]
 
 
 def _add_credits(facts, inputs, group_of):
@@ -286,7 +327,7 @@ def _add_credits(facts, inputs, group_of):
     return {reason["code"] for reason in reasons}, excluded
 
 
-def _line_result(line, rows, facts, bounds, counted, open_end):
+def _line_result(line, rows, facts, bounds, counted, open_end, margin):
     items, covered, low, high, found = [], [], ZERO, ZERO, ZERO
     for row in rows:
         root = row["root_enquiry_id"]
@@ -301,11 +342,14 @@ def _line_result(line, rows, facts, bounds, counted, open_end):
         if most:
             items.append({"enquiry_id": root, "low": _text(least), "high": _text(most),
                           "findings": fact.findings, "refs": fact.refs})
+    if margin:
+        low, high = low - margin[0], high + margin[1]
     reason = open_end or ("An unknown arrival time has no limit unless the company sets a cap."
                           if high == NO_LIMIT else None)
     return {"name": line.name, "unit": line.unit, "kind": line.kind, "covers": line.covers, "state": "counted",
             "found": _text(found), "low": _text(low), "high": None if reason else _text(high),
-            **({"no_high_end": reason} if reason else {}), "items": items, "covered": covered}
+            **({"no_high_end": reason} if reason else {}), **({"group_limit": margin[2]} if margin else {}),
+            "items": items, "covered": covered}
 
 
 def _not_counted(line, reason):
@@ -326,6 +370,7 @@ class Tally:
     tolerance: Decimal | None
     cap: Decimal | None
     open_ends: dict[str, dict[str, str]]  # group -> line -> why its high end has no limit
+    margins: dict[str, dict[str, tuple]]  # group -> line -> (how much lower, how much higher, why) for the group as a whole
 
 
 def tally(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=None, finance_inputs=None, lines=None) -> Tally:
@@ -370,7 +415,9 @@ def tally(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=None, finan
         _place_eta_errors(facts, {root: _shipment(reviews[root]) for root in errors}, errors, cap)
     credit_reasons, excluded = _add_credits(facts, finance_inputs, group_of) if "credits" in counted else (set(), [])
     ends = {name: _open_ends(rows, reviews, analysis["cost_ledger"], credit_reasons) for name, rows in groups.items()}
-    return Tally(groups, facts, counted, skipped, left_out, excluded, tolerance, cap, ends)
+    margins = {name: {"ai_costs": margin} if "ai_costs" in counted and (margin := _bill_as_limit(rows, analysis["cost_ledger"])) else {}
+               for name, rows in groups.items()}
+    return Tally(groups, facts, counted, skipped, left_out, excluded, tolerance, cap, ends, margins)
 
 
 def count_quantities(analysis: dict, **options) -> dict:
@@ -387,7 +434,7 @@ def count_quantities(analysis: dict, **options) -> dict:
                            if note["enquiry_id"] not in row["all_contacts"])
         output[name] = {"enquiries": len(rows), "contacts_not_placed": elsewhere, "lines": {
             key: _not_counted(line, found.skipped[key]) if key in found.skipped
-            else _line_result(line, rows, found.facts, bounds, found.counted, found.open_ends[name].get(key))
+            else _line_result(line, rows, found.facts, bounds, found.counted, found.open_ends[name].get(key), found.margins[name].get(key))
             for key, line in CATALOGUE.items()}}
     return {
         "schema_version": SCHEMA_VERSION,
