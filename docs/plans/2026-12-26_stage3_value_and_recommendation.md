@@ -76,7 +76,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 | **4. Value** | Pass A for today's workflow and pass B for each alternative: low and high cost, the three kinds of money, the half-estimate test, and a break-even where a price is missing | The worked example of the report is reproduced to the cent. **Built 27 Dec 2026, results in section 10** |
 | **5. Causes** | Rules read the run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open, with enquiry IDs and quotes. A person confirms a cause that repeats | Seeded cases get the right cause. No cause appears without its evidence. **Built 27 Dec 2026, results in section 11** |
 | **6. Ranking** | Limits first, using today's gates. Then the reference ranking from the company's weights, and five AI runs in changing order. The AI names an option, a column and a priority. Code fills in the number and rejects a false reason | The three cases below behave as required. **Built 29 Dec 2026, results in section 12** |
-| **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes a short readable page beside the data files. The decision goes into the existing store | Every number and reason on the page opens its records |
+| **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes a short readable page beside the data files. The decision goes into the existing store | Every number and reason on the page opens its records. **Built 29 Dec 2026, results in section 13** |
 | **8. Measure** | See section 4 | Results written down, good or bad |
 
 **Details worth knowing**
@@ -410,6 +410,60 @@ Only the differences from today's workflow in running cost and staff time are se
 - The same with a limit of 1% critical failures: agent v1 is over it (7 of 348). Agent v2 comes first, and the trial continues, because the limits are not yet shown to be kept.
 
 **For the next steps**
-- Step 7 stores the decision of the company with this result, and lets a person's findings on open checks go back into the run.
+- Step 7 stores the decision of the company with this result, and lets a person's findings on open checks go back into the run (section 13).
 - A run that was made with a criteria document before this change must be repeated, because the document has new entries.
 - Keep the standard 2,000 resamples. With 200, the difference in critical failures between the two agents looks settled by chance.
+
+## 13. Step 7 as built: one command, one page
+
+```
+python -m evaluator --exports <approved exports> --criteria <criteria document> --recommend --today <group> --output-dir runs --ollama-model qwen2.5:7b-instruct
+```
+
+**What it does.** It checks the files and every reply, compares the groups, values each option, finds the causes, ranks the options and writes a folder `recommendation-<number>`:
+
+| File | Content |
+|---|---|
+| `index.html` | The short page: result and next step, options side by side, costs, causes, what people can still settle, limits, how to record the decision |
+| `enquiries.html` | Every enquiry of each group with its result, cost and open checks. The numbers of the short page are averages of these lists |
+| `records/` | For each enquiry: messages, checks, costs, and the rows of the export behind them |
+| `value.json`, `causes.json`, `ranking.json` | The full results. `manifest.json` holds the fingerprints of all files |
+| `to_review/` | What people can still settle: open checks, causes to confirm, prices to approve |
+
+The pages open without a network and run no script. They hold company data, so the command refuses a folder that Git would publish. Without the local model the command still runs, but makes no ranking. A part that cannot run says why.
+
+**A person's answers go back into the run.** `open_checks.csv` asks one question for each open check, for example "Which shipment did the customer ask about?". The person fills in the answer, where they looked, and their name. `--reviewed <to_review folder>` takes the answers, the confirmed causes and the approved prices into the next run.
+
+- The person gives a fact, not a grade. Code repeats every check with it.
+- The records win. An answer only fills what they leave open.
+- An answer belongs to exact records. If they change, it is refused.
+- The sheet does not name the group of an enquiry, and its order mixes the groups. A half-filled sheet can be used.
+- "Cannot tell" is a valid answer. The check stays open and is not asked again.
+
+**The decision.** Each run saves its proposal in the store of decisions. `python -m evaluator.decisions choose` records what the company decides: option, next step, who, why, and where it is written down. It also records whether the decision follows the proposal. It belongs to this exact result: a changed page is refused, and a newer run replaces the proposal. Nothing changes a deployment.
+
+**The app** shows the causes of section 11 for each group and each enquiry. Its three older cause rules are removed.
+
+**Test on the demo** (synthetic, example prices). The generator's truth played the person, so these are the best possible answers. Real people will also make mistakes.
+
+| | Before | After the answers |
+|---|---|---|
+| Open questions | 89 | 0, after two rounds (89 and 5 answers) |
+| Enquiries with an unknown result | 80 | 0. **77 of the 80 agree with the truth** |
+| Results that the records had already settled | | none changed |
+| Agent v1, saving per enquiry | −$8.66 to +$2.77, not settled | **−$4.68, it costs more** |
+| Agent v2, saving per enquiry | −$6.47 to +$7.45, not settled | −$0.53, can still be chance |
+| Result | Too close to call, no order | Too close to call between staff and agent v2. Agent v1 comes last |
+
+- In the other 3 enquiries the generator counts a failure because the customer asked again. The records do not show it, and the sheet did not ask, because the example company gives no price for repeat contacts.
+- Time on our laptop: 6 seconds without the local AI, 10 to 18 with it, and 28 when it also drafts the prices, for 1,692 enquiries.
+- The 119 result files of older runs are identical to before.
+- Every link on the pages leads to a record, and the averages on the short page are recalculated from the lists in a test.
+
+**Two mistakes that the test of the whole loop found**
+- The ranking of step 6 stopped with an error as soon as a real cause was confirmed. Its tests used invented cause rows with another field name. They now use the real rows.
+- A person could not say that a reply contains no status or no arrival time, for example when it only asks for a booking number. They can now answer "none".
+
+**For the next steps**
+- By default the rules check the replies and the AI reads prices, causes and priorities. `--max-claim-reads` lets it read the replies too. That takes about an hour for the demo.
+- Step 8 measures the whole system. Answers with mistakes in them belong to that test.

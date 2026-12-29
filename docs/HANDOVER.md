@@ -2,7 +2,7 @@
 
 For a person or a coding agent who starts without our earlier conversations. Read `AGENTS.md` first (rules and file map), then this file, then the plan of the step you work on.
 
-Last updated: 27 Dec 2026. All results are on **synthetic data** unless a line says otherwise.
+Last updated: 29 Dec 2026. All results are on **synthetic data** unless a line says otherwise.
 
 **Contents:** 1 The idea · 2 How the evaluator works · 3 What happened so far · 4 Where we are now · 5 What comes next · 6 Designs that are already agreed · 7 What we learned from tests · 8 Known weak points · 9 Open questions · 10 How we work · 11 Tried and rejected · 12 Words we use
 
@@ -47,7 +47,8 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | C3 Metrics | `evaluator/metrics.py`, `cohorts.py` | part of `--analyze` |
 | C4 Comparison | `evaluator/comparisons.py`, `attribution.py`, `coverage.py` (warnings when missing records can explain a difference), `replay/` | part of `--analyze`; `docs/REPLAY_QUICKSTART.md` |
 | C5 Value | `evaluator/economics.py` (cost ledger), `finance_package.py`, `quantities.py` (what is counted), `prices.py` and `price_text.py` (approved prices), `value.py` (cost of a workflow, value of an alternative) | `python -m evaluator.quantities <run folder>`; `python -m evaluator.prices --help`; `python -m evaluator.value --help` |
-| C6 Recommendation | `evaluator/decisions.py` (ten gates), `decision_store.py`, `causes.py` and `cause_reader.py` (why handling failed), `ranking.py` and `ranking_reader.py` (which option to choose), `recommendation.py` (three older cause rules, still used by the app) | `python -m evaluator.causes --help`; `python -m evaluator.ranking --help`; `python -m evaluator.decisions --help` |
+| C6 Recommendation | `evaluator/decisions.py` (ten gates), `decision_store.py`, `causes.py` and `cause_reader.py` (why handling failed), `ranking.py` and `ranking_reader.py` (which option to choose), `recommendation.py` (the app's comparison of one pair) | `python -m evaluator.causes --help`; `python -m evaluator.ranking --help`; `python -m evaluator.decisions --help` |
+| **C1 to C6 in one command** | `evaluator/recommend.py`, `recommend_page.py` (the page and its records), `findings.py` (a person's answers to open checks) | `python -m evaluator --exports <folder>/exports --criteria <file> --recommend --today human_baseline --output-dir runs` |
 | App | `app.py`, `intake_ui.py`, `ui_review.py` | `python -m streamlit run app.py --server.address 127.0.0.1` |
 | Test data | `datagen/` (generator, 56 scenarios with 61 expected results, CRM-shaped export) | `python -m datagen.scenario_library --write` |
 
@@ -67,7 +68,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | 26 Dec | Order changed to **architecture first**: build C1 to C6 end to end, test, then improve the weakest part. Stage 1 and stage 2 built and merged; stage 3 planned; its steps 1 and 2 built |
 | 27 Dec | Stage 3, step 3 built: prices from the company's own sentences. Step 4 built: the cost of each workflow and the value of each alternative |
 | 28 Dec | The coverage warnings of C4 built (three of the five I7 changes), because the ranking needs them |
-| 29 Dec | The ranking of C6 built: limits, reference ranking, five checked AI runs |
+| 29 Dec | The ranking of C6 built: limits, reference ranking, five checked AI runs. Then one command for C1 to C6, with a page, a way back for people's answers, and the stored decision |
 
 Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
 
@@ -79,7 +80,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 |---|---|
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
-| **3. C5 and C6** | Steps 1 (container rules), 2 (quantities), 3 (prices), 4 (value), 5 (causes) and 6 (ranking) are built. C5 and C6 run end to end, one command per part. Step 7 (one command for all) is next. Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
+| **3. C5 and C6** | Steps 1 (container rules), 2 (quantities), 3 (prices), 4 (value), 5 (causes), 6 (ranking) and 7 (one command for all) are built. C1 to C6 run end to end. Step 8 (measure) is next. Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
 | **4. Test the whole system** | Not started |
 | **5. Decide about data** | Not started |
 
@@ -91,8 +92,7 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 | Step | Build | Notes for whoever builds it |
 |---|---|---|
-| **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes one readable page | The decision goes into the existing store. Also let a person's findings on open checks go back into the run: `value.py` lists them as `to_check`. Replace the three older cause rules in the app |
-| **8. Measure** | The measures in section 4 of the stage 3 plan | Write results down, good or bad |
+| **8. Measure** | The measures in section 4 of the stage 3 plan | Write results down, good or bad. Include a test in which the person's answers hold mistakes: so far the truth played the person (section 13 of the plan) |
 
 ### Stage 4: test the whole system, then fix the largest weakness first
 
@@ -156,6 +156,8 @@ These were decided with their reasons. Change one only with a new entry in the d
 - The weighted reference ranking is only a check. Where the AI differs, it must name the stated priority behind it.
 - A difference counts for the order only if the trial shows it **and** the company gave that measure a weight or a priority. Other shown differences are listed beside it.
 - The first option may not go against the first stated priority that separates it from another option.
+- A person answers an open check with a fact, not a grade. The answer only fills what the records leave open, belongs to exact records, and names who gave it and where they looked. The sheet does not name the group.
+- The company's decision is stored with the exact result, whether it follows the proposal or not.
 
 **Privacy**
 - Company data is read only by a local model on our machines (Ollama, `qwen2.5:7b-instruct`). Hosted models see synthetic or public data only.
@@ -175,6 +177,8 @@ These were decided with their reasons. Change one only with a new entry in the d
 | The AI can link price sentences if it may only choose, twice, and code reads the numbers | 61 invented sentences: 0 wrong, 28 of 39 prices complete, the rest asked | A person answers the rest; Finance sees every sentence |
 | The difference of two proven costs is not a proven saving | Demo with example prices: agent v2 seems to save $0.15 per enquiry and truly costs $1.13 more, because fewer of its errors could be proven | We value the range, and say "not settled" when open checks or chance can turn it |
 | Few open checks hold most of the range | 64 of 1,108 enquiries. Settling them would settle agent v1 | A person reviews that list first |
+| A person's answers settle most of what is open | Demo, with the truth as the person: 94 answers, 77 of 80 open results right, none of the settled ones changed. Agent v1 then clearly costs more | Review the open checks before collecting more data |
+| Only a test of the whole chain finds errors between its parts | The merged ranking failed on the first real confirmed cause; its own tests had used invented rows | Test each step on the real output of the step before |
 | The run log explains most failures of an agent | Planted faults: 1,520 of 1,525 causes right, 1 wrong, 4 open. The generator's logs are tidy | Rules find the cause; the AI reads only the rest |
 | The AI compares even when there is nothing to compare | First unseen texts: 5 of 31 answers wrong. After a smaller first question: 0 of 18 on a second unseen set, 12 more left open than needed | Ask first whether the text holds exactly one value |
 | Hand-written cases find what generated data cannot | They showed two wrong cause rules after 217 of 221 generated failures were right | Test on both |
@@ -190,7 +194,7 @@ Listed by where we expect to fix them.
 |---|---|---|
 | Repeat contacts are not proven | 0 of 78 real ones proven in the demo, 48 marked possible. First messages have no text there | Stage 4: customer messages in the test data |
 | Wide ranges in counts and value | Example: agent v2 has 5 to 33 wrong replies, and saves between −$6.47 and +$7.45 per enquiry | Stage 4, by reducing unknowns |
-| A person's findings on open checks cannot be fed back into a run | 64 enquiries in the demo | Stage 3, step 7 |
+| We do not know how often people answer the open checks wrongly | Tested only with perfect answers | Stage 3, step 8 |
 | Customer gives another booking number than the one they meant | 15 of the 18 false failures that remain | Stage 4; the records cannot show it |
 | "Not solved" is the least reliable line | Of 19 proven, 7 really failed; 9 were solved after the 7 days | Read with care; stage 4 |
 | "Gives an answer" rests on the AI alone | No wording rule can confirm it | Stage 2 labels |
@@ -201,7 +205,7 @@ Listed by where we expect to fix them.
 | Price conditions in unusual words, such as "on Fridays" | Not noticed; Finance sees the sentence | Stage 4 |
 | A tool that gives the status of the whole booking when one container was asked about | Reported as "old data": 1 of 1,525 planted failures | Stage 4, if a company's logs show it |
 | The AI leaves many conversations open when it looks for a cause | 10 of 18 answerable ones in the second unseen set | Stage 4 |
-| App screens | No screen for conversation results, criteria document, quantities, prices, value, causes or ranking | After stage 3 |
+| App screens | Causes are shown. No screen for conversation results, criteria document, quantities, prices, value or ranking; the page of `--recommend` shows them | After stage 3 |
 | The airline setup | Status and arrival only; not tested on real messages; no departure estimates | T6 |
 
 ## 9. Open questions
@@ -215,7 +219,7 @@ Listed by where we expect to fix them.
 
 **For the team**
 1. Bahaa and Mohamad label the conversations **separately**, first the 60 for improving, then the 140 for the final test. The pages hold real public messages, so they stay on our machines and outside this repository. Order of work: `docs/plans/2026-12-26_stage2_intake_and_verification.md`, section 15.
-2. Tell Mohamad that steps 5 and 6 of stage 3 and the C4 coverage warnings are built on Bahaa's side. In the Spring plan they are Mohamad's. The two other I7 changes stay with Mohamad.
+2. Tell Mohamad that steps 5 to 7 of stage 3 and the C4 coverage warnings are built on Bahaa's side. In the Spring plan they are Mohamad's. The two other I7 changes stay with Mohamad.
 3. Report Section 5.4 says that Agent v1 "picked the wrong container". The accurate wording is "answered about a different shipment" (`docs/plans/2026-12-26_container_matching.md`, section 7). Do we correct it?
 4. The demo data says $20 per staff hour and the report's example $30. Both are illustrative. Finance of a real company decides.
 
@@ -228,7 +232,7 @@ Listed by where we expect to fix them.
 5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
 6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
 7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
-8. **Tests.** The full suite has 1,355 tests (29 Dec 2026). Split over ten processes it takes about four minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
+8. **Tests.** The full suite has 1,423 tests (29 Dec 2026). Split over ten processes it takes two to four minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
 9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
 10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
 
@@ -267,4 +271,5 @@ Listed by where we expect to fix them.
 | Repeat contact | The same request again within 7 days |
 | Criteria document | A short file with the company's limits, prices and priorities |
 | Export | The folder of files that the evaluator reads |
+| Open check | A check that the records do not settle. A person can answer it in `open_checks.csv` |
 | Run bundle | The saved result of one analysis, with fingerprints of its inputs |
