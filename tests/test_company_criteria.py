@@ -70,10 +70,21 @@ def test_unset_service_limits_stay_unset_and_set_limits_reach_the_decision(tmp_p
     ("field: shipping", "field: rail", "shipping"),
     ("Europe/Amsterdam", "Europe/Nowhere", "unknown time zone"),
     ("company: Example", "salary: 1\ncompany: Example", "Extra inputs are not permitted"),
+    ("  risk: 30  ", "  safety: 30  ", "weights.safety"),
+    ("  risk: 30  ", "  risk: -30  ", "greater than or equal to 0"),
 ])
 def test_a_wrong_document_is_refused_with_a_reason(tmp_path, old, new, message):
     with pytest.raises((ValueError, ValidationError), match=message):
         load_criteria(_edited(tmp_path, (old, new)))
+
+
+def test_an_empty_entry_means_none_stated(tmp_path):
+    document = tmp_path / "criteria.yaml"
+    lines = [line for line in EXAMPLE.read_text(encoding="utf-8").splitlines()
+             if not line.startswith(('  - "', "  value:", "  risk:", "  solved:", "rates:"))]
+    document.write_text("\n".join(lines) + "\nrates:\n", encoding="utf-8")
+    criteria = load_criteria(document)
+    assert (criteria.weights, criteria.priorities, criteria.prices, criteria.rates) == ({}, [], [], [])
 
 
 def test_only_checkable_failures_can_be_critical(tmp_path):

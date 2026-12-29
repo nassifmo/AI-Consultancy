@@ -75,7 +75,7 @@ So the AI never writes a number, and code checks every reason before anyone read
 | **3. Prices** | The criteria document gets a section in the company's own words. The AI links each sentence to a quantity, in two orders and with an exact quote. Code checks amount, unit and currency. A person answers what is open, then Finance approves the exact file | A changed file loses its approval. No sentence is linked wrongly without a question. **Built 27 Dec 2026** (section 9) |
 | **4. Value** | Pass A for today's workflow and pass B for each alternative: low and high cost, the three kinds of money, the half-estimate test, and a break-even where a price is missing | The worked example of the report is reproduced to the cent. **Built 27 Dec 2026, results in section 10** |
 | **5. Causes** | Rules read the run log: wrong shipment, old data, reply differs from the data, missed escalation, action claimed but not done, or "check the evaluator". The AI reads only what the rules leave open, with enquiry IDs and quotes. A person confirms a cause that repeats | Seeded cases get the right cause. No cause appears without its evidence. **Built 27 Dec 2026, results in section 11** |
-| **6. Ranking** | Limits first, using today's gates. Then the reference ranking from the company's weights, and five AI runs in changing order. The AI names an option, a column and a priority. Code fills in the number and rejects a false reason | The three cases below behave as required |
+| **6. Ranking** | Limits first, using today's gates. Then the reference ranking from the company's weights, and five AI runs in changing order. The AI names an option, a column and a priority. Code fills in the number and rejects a false reason | The three cases below behave as required. **Built 29 Dec 2026, results in section 12** |
 | **7. One command** | `python -m evaluator ... --criteria ... --recommend` runs C1 to C6 and writes a short readable page beside the data files. The decision goes into the existing store | Every number and reason on the page opens its records |
 | **8. Measure** | See section 4 | Results written down, good or bad |
 
@@ -347,3 +347,69 @@ For agent v1 the first thing to test is the reply that changes correct data. Tha
 **For the next steps**
 - Step 6 uses only `usable_causes()`: repeated and confirmed. A cause becomes a proposed test, with the number of failures it could address. It has no measured saving.
 - The app still shows its three older rules (`evaluator/recommendation.py`). Step 7 replaces them.
+
+## 12. Step 6 as built: the ranking
+
+`evaluator/ranking.py` holds the limits, the facts, the reference ranking and the checks. `evaluator/ranking_reader.py` asks the local AI:
+
+```
+python -m evaluator.ranking <run folder> --criteria <criteria.yaml> --prices <approved prices.json> --today human_baseline --causes <causes.json> --ollama-model qwen2.5:7b-instruct --output <new file.json>
+```
+
+**What the company writes in its criteria document**
+
+| Entry | Meaning |
+|---|---|
+| `weights` | Importance of `value` (total cost with errors), `cost` (bills and staff time only), `staff_time`, `risk` (critical failures) and `solved`. Only the proportions count |
+| `priorities` | Sentences in its own words, the most important first. "risk: ..." names the measure itself |
+| `service_limits` | As before. An option over a limit is never ranked |
+| `no_extra_staff_time` | A new limit, for example when nobody may be hired |
+
+**How it works**
+1. **Limits.** Over a limit: not ranked, and the incidents are reviewed first. Not yet shown to be within it: ranked, but we propose at most to continue the trial.
+2. **Facts.** Two options differ in a measure only if the comparison shows it (section 10, and the coverage warnings of C4). A fact counts for the order only if the company gave that measure a weight or a priority. The other facts are shown beside it.
+3. **The AI, five times.** For each pair of options it picks the one fact that matters most to this company, with the priority behind it. It sees letters instead of names, in another order each time.
+4. **Code derives the order** from these choices. Options that the trial cannot tell apart share a place.
+5. **Checks.** A priority must be about the measure it is given for. A difference from the reference ranking needs a stated priority. The first option may not go against the first priority that separates it from another one.
+
+| Result | When | Next step |
+|---|---|---|
+| Ranked | Same first option in all five runs, all checks passed | Keep today's workflow, continue the trial, or propose more enquiries under watch |
+| Too close to call | Another option came first in one run, or the trial shows no difference | Test again: the change from a confirmed cause, and the open enquiries to review first |
+| A person decides | A check failed, or an answer was missing | The page names the check |
+
+We propose more enquiries only with agreed limits that are shown to be kept, a saving in every possible case, prices approved by the company, and no coverage warning.
+
+**One change to the plan.** The AI was to write the order itself. In the first trials it picked the right facts, but then named the wrong option as the better one or wrote the order backwards. It now judges which fact matters, and code does the rest. So a reason can no longer be untrue: the sentence, its numbers and its direction come from the results.
+
+**Results of the AI** (invented trials, `validation/ranking_cases.json`, five runs each)
+
+| | Cases | Right | Wrong winner | Left to a person |
+|---|---|---|---|---|
+| Development, first version (the AI writes the order) | 8 | 5 | 0 | 3 |
+| Development, final version | 8 | 8 | 0 | 0 |
+| **Unseen test, read once** | 16 | **15** | **0** | 1 |
+
+- In the first version 31 of 123 reasons spoke against the order they were given for, and 33 named a wrong priority. In the unseen test 2 of 140 reasons named a wrong priority. The checks dropped all of them.
+- Linking a priority to a measure, 18 unseen sentences in English and French: 15 right, 3 left open, 0 wrong.
+- The three required cases behave as planned: a clear winner five times out of five, an option over the limit never ranked, and two almost equal options "too close to call".
+- The cases are short and invented, and the rule that the first priority comes first is written in the question. A company's sentences can be harder. Then the result goes to a person.
+
+**Demo** (synthetic, example prices and weights)
+
+| | Staff, today | Agent v1 | Agent v2 |
+|---|---|---|---|
+| Saving per enquiry, worst case | 0 | −$8.66 | −$6.47 |
+| Cost to run | **$4.10** | $6.09 | $5.87 |
+| Staff time | 12.3 min | **4.2 min** | **3.6 min** |
+| Critical failures, known results | 0.8% | 2.1% | 0.5% |
+| Solved, known results | 95.7% | 94.8% | 95.4% |
+
+Only the differences from today's workflow in running cost and staff time are settled (bold: better than the other side). Our example company cares about total cost, serious errors and solved enquiries. The result is therefore **too close to call**, and the page lists the enquiries to review first. Two invented companies show the other outcomes:
+- Staff relief first: both agents come before staff, and the trial cannot tell the two agents apart.
+- The same with a limit of 1% critical failures: agent v1 is over it (7 of 348). Agent v2 comes first, and the trial continues, because the limits are not yet shown to be kept.
+
+**For the next steps**
+- Step 7 stores the decision of the company with this result, and lets a person's findings on open checks go back into the run.
+- A run that was made with a criteria document before this change must be repeated, because the document has new entries.
+- Keep the standard 2,000 resamples. With 200, the difference in critical failures between the two agents looks settled by chance.

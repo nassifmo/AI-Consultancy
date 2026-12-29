@@ -22,6 +22,7 @@ These scripts produced the ground-truth, runtime and local-reader results in Sec
 | `price_sentences.json`, `price_links.py` | Invented price sentences and the measure of how the price reader handles them (added 27 Dec 2026). The 61 test sentences were used once; do not tune on them. Needs Ollama. |
 | `cause_rules.py` | Plants many faults in a generated export and scores the cause rules against the generator's own state (added 27 Dec 2026). |
 | `cause_texts.json`, `cause_texts.py` | Invented tool results and conversations, and the measure of how the cause reader handles them (added 27 Dec 2026). Both test sets were read once; do not tune on `test_2`. Needs Ollama. |
+| `ranking_cases.json`, `ranking_cases.py` | Invented trials and priorities, and the measure of how the five ranking runs handle them (added 28 Dec 2026). The test part was read once; do not tune on it. Needs Ollama. |
 | `configs/scale10k.yaml` | Timing dataset: the default configuration enlarged to 2,100 customers and 10,500 shipments (10,656 enquiries). Copy it next to `datagen/config/default.yaml` before generating. |
 
 Examples:

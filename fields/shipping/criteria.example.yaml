@@ -32,6 +32,7 @@ service_limits:                   # shares from 0 to 1. Empty means not approved
   min_service_rate:
   max_degradation:
   approval_ref:
+no_extra_staff_time: false        # true, for example, when no new staff may be hired
 
 currency: USD                     # of the cost records
 prices:                           # one sentence per price, in your own words. These examples are illustrative
@@ -41,4 +42,13 @@ prices:                           # one sentence per price, in your own words. T
   - "The invoice of the AI provider counts in full."
   - "Refunds and credits paid to customers count in full."
 rates: []                         # the same as a table, e.g. {name: support staff, amount: 20, currency: USD, per: hour, source: approval reference}
-priorities: []                    # in the company's words, most important first
+
+# How tested ways of handling enquiries are compared. These examples are illustrative.
+weights:                          # importance of each measure. Only their proportions count. Empty: no reference ranking
+  value: 40                       # total cost for the company, errors included
+  risk: 30                        # critical failures
+  solved: 30                      # enquiries solved
+  # cost: 0                       # running costs only: AI bills and staff time
+  # staff_time: 0                 # staff minutes
+priorities:                       # in your own words, most important first. "risk: ..." names the measure itself
+  - "Fewer serious errors matter more to us than a larger saving."

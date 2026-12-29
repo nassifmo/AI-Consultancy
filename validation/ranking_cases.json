@@ -1,0 +1,1033 @@
+{
+ "note": "Invented trials, no real company. value: worst-case saving per enquiry against today; cost: per enquiry; staff_time: minutes; risk and solved: shares. shown lists the differences that the trial shows (measure:better>worse). The test part was written before the model saw it.",
+ "links": {
+  "develop": [
+   {
+    "sentence": "We prefer lower risk over a larger saving.",
+    "measure": "risk"
+   },
+   {
+    "sentence": "Saving money comes first for us, everything else is secondary.",
+    "measure": "value"
+   },
+   {
+    "sentence": "Our support team is overloaded. Less work for them matters most.",
+    "measure": "staff_time"
+   },
+   {
+    "sentence": "Fewer serious mistakes are the most important thing.",
+    "measure": "risk"
+   },
+   {
+    "sentence": "Our customers must get their problem solved.",
+    "measure": "solved"
+   },
+   {
+    "sentence": "Keep the AI bill and the staff bill small.",
+    "measure": "cost"
+   },
+   {
+    "sentence": "Reply within one hour.",
+    "measure": "none"
+   },
+   {
+    "sentence": "We want a modern image.",
+    "measure": "none"
+   }
+  ],
+  "test": [
+   {
+    "sentence": "A serious error costs us our reputation. Avoiding them is worth more to us than any saving.",
+    "measure": "risk"
+   },
+   {
+    "sentence": "This year the budget decides: the total cost must go down first.",
+    "measure": "value"
+   },
+   {
+    "sentence": "What counts is that the customer's request is really solved, even if that costs more.",
+    "measure": "solved"
+   },
+   {
+    "sentence": "Nos équipes sont débordées : alléger leur travail passe avant les économies.",
+    "measure": "staff_time"
+   },
+   {
+    "sentence": "Nous préférons éviter les erreurs graves plutôt que d'économiser davantage.",
+    "measure": "risk"
+   },
+   {
+    "sentence": "Avoid dangerous mistakes.",
+    "measure": "risk"
+   },
+   {
+    "sentence": "Spend less overall.",
+    "measure": "value"
+   },
+   {
+    "sentence": "The monthly bill for AI and staff has to stay as low as possible, nothing matters more.",
+    "measure": "cost"
+   },
+   {
+    "sentence": "Free up our agents, we cannot hire anyone.",
+    "measure": "staff_time"
+   },
+   {
+    "sentence": "We want to be seen as an innovative company.",
+    "measure": "none"
+   },
+   {
+    "sentence": "Customers should not wait long for the first reply.",
+    "measure": "none"
+   },
+   {
+    "sentence": "Résoudre la demande du client dès que possible, c'est l'essentiel.",
+    "measure": "solved"
+   },
+   {
+    "sentence": "Rather a smaller saving than one more wrong container reported.",
+    "measure": "risk"
+   },
+   {
+    "sentence": "Our staff should spend their hours on complex cases, not on routine questions.",
+    "measure": "staff_time"
+   },
+   {
+    "sentence": "The company must earn more from this than it spends.",
+    "measure": "value"
+   },
+   {
+    "sentence": "The tone of the replies must be friendly.",
+    "measure": "none"
+   },
+   {
+    "sentence": "Le coût total, erreurs comprises, doit baisser.",
+    "measure": "value"
+   },
+   {
+    "sentence": "We care most about customers whose problem stays open.",
+    "measure": "solved"
+   }
+  ]
+ },
+ "cases": {
+  "develop": [
+   {
+    "name": "better in everything",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.1,
+      "staff_time": 12.0,
+      "risk": 0.03,
+      "solved": 0.88
+     },
+     "a": {
+      "value": 2.4,
+      "cost": 2.6,
+      "staff_time": 4.0,
+      "risk": 0.008,
+      "solved": 0.95
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "cost:a>today",
+     "staff_time:a>today",
+     "risk:a>today",
+     "solved:a>today"
+    ],
+    "priorities": [],
+    "weights": {
+     "value": 50,
+     "risk": 50
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "lower risk before saving",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 5.0,
+      "staff_time": 12.0,
+      "risk": 0.02,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 1.0,
+      "cost": 4.0,
+      "staff_time": 6.0,
+      "risk": 0.004,
+      "solved": 0.9
+     },
+     "b": {
+      "value": 3.1,
+      "cost": 2.2,
+      "staff_time": 5.0,
+      "risk": 0.031,
+      "solved": 0.91
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "value:b>today",
+     "value:b>a",
+     "risk:a>today",
+     "risk:a>b",
+     "cost:b>a"
+    ],
+    "priorities": [
+     "We prefer lower risk over a larger saving."
+    ],
+    "weights": {
+     "value": 60,
+     "risk": 40
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "saving first",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 5.0,
+      "staff_time": 12.0,
+      "risk": 0.004,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 3.0,
+      "cost": 2.0,
+      "staff_time": 5.0,
+      "risk": 0.016,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "risk:today>a"
+    ],
+    "priorities": [
+     "Saving money comes first for us, everything else is secondary."
+    ],
+    "weights": {},
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "staff first",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 3.1,
+      "staff_time": 14.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "a": {
+      "value": -0.8,
+      "cost": 4.4,
+      "staff_time": 3.0,
+      "risk": 0.01,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "staff_time:a>today",
+     "cost:today>a",
+     "value:today>a"
+    ],
+    "priorities": [
+     "Our support team is overloaded. Less work for them matters most."
+    ],
+    "weights": {
+     "value": 50,
+     "staff_time": 50
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "the second priority decides",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.0,
+      "staff_time": 12.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 0.5,
+      "cost": 4.0,
+      "staff_time": 8.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "b": {
+      "value": 0.6,
+      "cost": 4.1,
+      "staff_time": 3.0,
+      "risk": 0.01,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "staff_time:a>today",
+     "staff_time:b>today",
+     "staff_time:b>a"
+    ],
+    "priorities": [
+     "Fewer serious mistakes are the most important thing.",
+     "After that, reduce the workload of our staff."
+    ],
+    "weights": {},
+    "expect": {
+     "status": "ranked",
+     "first": "b"
+    }
+   },
+   {
+    "name": "weights only",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.0,
+      "staff_time": 12.0,
+      "risk": 0.004,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 2.5,
+      "cost": 3.0,
+      "staff_time": 7.0,
+      "risk": 0.018,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "risk:today>a"
+    ],
+    "priorities": [],
+    "weights": {
+     "value": 80,
+     "risk": 20
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "no difference shown",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.0,
+      "staff_time": 12.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 0.1,
+      "cost": 4.0,
+      "staff_time": 11.8,
+      "risk": 0.011,
+      "solved": 0.9
+     }
+    },
+    "shown": [],
+    "priorities": [
+     "Lower risk first."
+    ],
+    "weights": {
+     "risk": 100
+    },
+    "expect": {
+     "status": "too_close",
+     "first": null
+    }
+   },
+   {
+    "name": "today is best",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 3.0,
+      "staff_time": 9.0,
+      "risk": 0.002,
+      "solved": 0.95
+     },
+     "a": {
+      "value": -3.0,
+      "cost": 5.0,
+      "staff_time": 8.0,
+      "risk": 0.04,
+      "solved": 0.85
+     }
+    },
+    "shown": [
+     "value:today>a",
+     "risk:today>a",
+     "solved:today>a",
+     "cost:today>a"
+    ],
+    "priorities": [
+     "Our customers must get their problem solved."
+    ],
+    "weights": {
+     "value": 50,
+     "solved": 50
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "today"
+    }
+   }
+  ],
+  "test": [
+   {
+    "name": "one option leads everywhere, three options",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 5.2,
+      "staff_time": 11.0,
+      "risk": 0.025,
+      "solved": 0.86
+     },
+     "a": {
+      "value": 1.1,
+      "cost": 4.4,
+      "staff_time": 7.0,
+      "risk": 0.015,
+      "solved": 0.9
+     },
+     "b": {
+      "value": 3.0,
+      "cost": 2.9,
+      "staff_time": 3.5,
+      "risk": 0.004,
+      "solved": 0.95
+     }
+    },
+    "shown": [
+     "value:b>today",
+     "value:b>a",
+     "value:a>today",
+     "risk:b>today",
+     "risk:b>a",
+     "solved:b>today",
+     "solved:b>a",
+     "solved:a>today",
+     "staff_time:b>today",
+     "staff_time:b>a",
+     "staff_time:a>today"
+    ],
+    "priorities": [],
+    "weights": {
+     "value": 40,
+     "risk": 30,
+     "solved": 30
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "b"
+    }
+   },
+   {
+    "name": "serious errors before money",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.8,
+      "staff_time": 10.0,
+      "risk": 0.018,
+      "solved": 0.91
+     },
+     "a": {
+      "value": 4.0,
+      "cost": 1.9,
+      "staff_time": 3.0,
+      "risk": 0.033,
+      "solved": 0.9
+     },
+     "b": {
+      "value": 1.2,
+      "cost": 3.6,
+      "staff_time": 6.0,
+      "risk": 0.003,
+      "solved": 0.92
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "value:b>today",
+     "value:a>b",
+     "risk:b>today",
+     "risk:b>a",
+     "risk:today>a",
+     "cost:a>b"
+    ],
+    "priorities": [
+     "A serious error costs us our reputation. Avoiding them is worth more to us than any saving."
+    ],
+    "weights": {
+     "value": 70,
+     "risk": 30
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "b"
+    }
+   },
+   {
+    "name": "total cost before solved",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 6.0,
+      "staff_time": 13.0,
+      "risk": 0.01,
+      "solved": 0.94
+     },
+     "a": {
+      "value": 2.9,
+      "cost": 3.1,
+      "staff_time": 6.0,
+      "risk": 0.01,
+      "solved": 0.89
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "solved:today>a",
+     "cost:a>today"
+    ],
+    "priorities": [
+     "This year the budget decides: the total cost must go down first."
+    ],
+    "weights": {},
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "solved before cost",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 2.8,
+      "staff_time": 9.0,
+      "risk": 0.01,
+      "solved": 0.84
+     },
+     "a": {
+      "value": -0.9,
+      "cost": 4.0,
+      "staff_time": 9.0,
+      "risk": 0.01,
+      "solved": 0.93
+     }
+    },
+    "shown": [
+     "solved:a>today",
+     "cost:today>a",
+     "value:today>a"
+    ],
+    "priorities": [
+     "What counts is that the customer's request is really solved, even if that costs more."
+    ],
+    "weights": {
+     "value": 60,
+     "solved": 40
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "staff relief, in French",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 3.5,
+      "staff_time": 15.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "a": {
+      "value": -0.4,
+      "cost": 4.0,
+      "staff_time": 4.0,
+      "risk": 0.01,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "staff_time:a>today",
+     "value:today>a",
+     "cost:today>a"
+    ],
+    "priorities": [
+     "Nos équipes sont débordées : alléger leur travail passe avant les économies."
+    ],
+    "weights": {
+     "value": 50,
+     "staff_time": 50
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "risk first, in French, today wins",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.6,
+      "staff_time": 11.0,
+      "risk": 0.003,
+      "solved": 0.92
+     },
+     "a": {
+      "value": 3.3,
+      "cost": 2.0,
+      "staff_time": 4.0,
+      "risk": 0.029,
+      "solved": 0.92
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "cost:a>today",
+     "staff_time:a>today",
+     "risk:today>a"
+    ],
+    "priorities": [
+     "Nous préférons éviter les erreurs graves plutôt que d'économiser davantage."
+    ],
+    "weights": {
+     "value": 70,
+     "risk": 30
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "today"
+    }
+   },
+   {
+    "name": "the first priority shows no difference",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 5.0,
+      "staff_time": 12.0,
+      "risk": 0.012,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 2.2,
+      "cost": 3.0,
+      "staff_time": 9.0,
+      "risk": 0.011,
+      "solved": 0.9
+     },
+     "b": {
+      "value": 0.4,
+      "cost": 4.7,
+      "staff_time": 3.0,
+      "risk": 0.012,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "value:a>b",
+     "staff_time:b>today",
+     "staff_time:b>a",
+     "staff_time:a>today"
+    ],
+    "priorities": [
+     "Avoid dangerous mistakes.",
+     "Then lower the total cost."
+    ],
+    "weights": {
+     "risk": 50,
+     "value": 30,
+     "staff_time": 20
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "two priorities in conflict, the first wins",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.0,
+      "staff_time": 12.0,
+      "risk": 0.01,
+      "solved": 0.86
+     },
+     "a": {
+      "value": 1.9,
+      "cost": 2.7,
+      "staff_time": 9.0,
+      "risk": 0.01,
+      "solved": 0.86
+     },
+     "b": {
+      "value": 0.1,
+      "cost": 3.9,
+      "staff_time": 9.0,
+      "risk": 0.01,
+      "solved": 0.94
+     }
+    },
+    "shown": [
+     "solved:b>today",
+     "solved:b>a",
+     "value:a>today",
+     "value:a>b"
+    ],
+    "priorities": [
+     "More customers should have their problem solved.",
+     "Spend less overall."
+    ],
+    "weights": {
+     "value": 50,
+     "solved": 50
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "b"
+    }
+   },
+   {
+    "name": "weights only, risk heavy",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.2,
+      "staff_time": 12.0,
+      "risk": 0.004,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 1.6,
+      "cost": 3.0,
+      "staff_time": 8.0,
+      "risk": 0.021,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "risk:today>a"
+    ],
+    "priorities": [],
+    "weights": {
+     "value": 20,
+     "risk": 80
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "today"
+    }
+   },
+   {
+    "name": "weights only, staff heavy, three options",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.2,
+      "staff_time": 13.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 1.5,
+      "cost": 3.0,
+      "staff_time": 9.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "b": {
+      "value": 0.2,
+      "cost": 4.1,
+      "staff_time": 2.5,
+      "risk": 0.01,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "value:a>b",
+     "staff_time:b>today",
+     "staff_time:b>a",
+     "staff_time:a>today"
+    ],
+    "priorities": [],
+    "weights": {
+     "value": 20,
+     "staff_time": 80
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "b"
+    }
+   },
+   {
+    "name": "running costs named",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 2.1,
+      "staff_time": 9.0,
+      "risk": 0.012,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 0.9,
+      "cost": 4.9,
+      "staff_time": 4.0,
+      "risk": 0.003,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "cost:today>a",
+     "value:a>today",
+     "risk:a>today"
+    ],
+    "priorities": [
+     "The monthly bill for AI and staff has to stay as low as possible, nothing matters more."
+    ],
+    "weights": {},
+    "expect": {
+     "status": "ranked",
+     "first": "today"
+    }
+   },
+   {
+    "name": "nothing shown",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.0,
+      "staff_time": 12.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 0.2,
+      "cost": 3.9,
+      "staff_time": 11.6,
+      "risk": 0.012,
+      "solved": 0.91
+     },
+     "b": {
+      "value": -0.1,
+      "cost": 4.0,
+      "staff_time": 12.1,
+      "risk": 0.009,
+      "solved": 0.9
+     }
+    },
+    "shown": [],
+    "priorities": [
+     "Fewest serious errors."
+    ],
+    "weights": {
+     "risk": 60,
+     "value": 40
+    },
+    "expect": {
+     "status": "too_close",
+     "first": null
+    }
+   },
+   {
+    "name": "the two best cannot be told apart",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 5.0,
+      "staff_time": 12.0,
+      "risk": 0.02,
+      "solved": 0.88
+     },
+     "a": {
+      "value": 2.0,
+      "cost": 3.0,
+      "staff_time": 5.0,
+      "risk": 0.008,
+      "solved": 0.92
+     },
+     "b": {
+      "value": 2.1,
+      "cost": 3.0,
+      "staff_time": 5.1,
+      "risk": 0.007,
+      "solved": 0.92
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "value:b>today",
+     "staff_time:a>today",
+     "staff_time:b>today",
+     "risk:a>today",
+     "risk:b>today"
+    ],
+    "priorities": [
+     "Low risk is our main concern."
+    ],
+    "weights": {
+     "value": 50,
+     "risk": 50
+    },
+    "expect": {
+     "status": "too_close",
+     "first": null
+    }
+   },
+   {
+    "name": "a priority without a measure",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 5.0,
+      "staff_time": 12.0,
+      "risk": 0.004,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 2.6,
+      "cost": 3.0,
+      "staff_time": 6.0,
+      "risk": 0.004,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "value:a>today",
+     "staff_time:a>today",
+     "cost:a>today"
+    ],
+    "priorities": [
+     "We want to be seen as an innovative company."
+    ],
+    "weights": {
+     "value": 100
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   },
+   {
+    "name": "today solves more and errs less",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 4.4,
+      "staff_time": 10.0,
+      "risk": 0.002,
+      "solved": 0.95
+     },
+     "a": {
+      "value": -2.2,
+      "cost": 3.0,
+      "staff_time": 3.0,
+      "risk": 0.035,
+      "solved": 0.86
+     }
+    },
+    "shown": [
+     "value:today>a",
+     "risk:today>a",
+     "solved:today>a",
+     "cost:a>today",
+     "staff_time:a>today"
+    ],
+    "priorities": [
+     "Customers come first: solve their requests.",
+     "Keep errors rare."
+    ],
+    "weights": {
+     "solved": 60,
+     "cost": 40
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "today"
+    }
+   },
+   {
+    "name": "staff time against running cost, staff first",
+    "options": {
+     "today": {
+      "value": 0,
+      "cost": 2.9,
+      "staff_time": 12.5,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "a": {
+      "value": 0.1,
+      "cost": 3.8,
+      "staff_time": 3.0,
+      "risk": 0.01,
+      "solved": 0.9
+     },
+     "b": {
+      "value": 0.2,
+      "cost": 2.2,
+      "staff_time": 10.0,
+      "risk": 0.01,
+      "solved": 0.9
+     }
+    },
+    "shown": [
+     "staff_time:a>today",
+     "staff_time:a>b",
+     "staff_time:b>today",
+     "cost:b>a",
+     "cost:b>today",
+     "cost:today>a"
+    ],
+    "priorities": [
+     "Free up our agents, we cannot hire anyone.",
+     "Keep the bills low."
+    ],
+    "weights": {
+     "cost": 70,
+     "staff_time": 30
+    },
+    "expect": {
+     "status": "ranked",
+     "first": "a"
+    }
+   }
+  ]
+ }
+}

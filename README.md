@@ -118,6 +118,12 @@ To see why handling failed, from the agent's run log, with proposed tests. Add `
 .venv/Scripts/python.exe -m evaluator.causes find runs/<run-folder> --exports <the same approved exports> --eta-tolerance-hours 6 --output runs/causes.json
 ```
 
+To order the tested ways of handling enquiries. The company's weights and priorities stand in the criteria document. Options over a limit are never ranked. The local AI proposes an order five times, and each reason is checked against the results. The company decides. How to read it: [section 12 of the stage 3 plan](docs/plans/2026-12-26_stage3_value_and_recommendation.md).
+
+```powershell
+.venv/Scripts/python.exe -m evaluator.ranking runs/<run-folder> --criteria fields/shipping/criteria.example.yaml --prices finance_packages/prices.json --today human_baseline --causes runs/causes.json --ollama-model qwen2.5:7b-instruct --output finance_packages/ranking.json
+```
+
 To see what whole conversations show (`messages.csv`), with a local model:
 
 ```powershell
