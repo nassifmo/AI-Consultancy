@@ -5,11 +5,11 @@
    with the missing records (``coverage``, ``value``). Everything else is "not shown" and supports nothing.
    A fact counts for the order only in a measure to which the company gives a weight or a priority.
 3. **Reference ranking.** A weighted sum over the measures that show a difference, with the company's weights.
-4. **Five runs of the local model**, each with its own seed and another order of the options. The model sees
-   letters instead of names. For each pair it picks the fact that matters most to this company, from a numbered
-   list, with the priority behind it. It never writes a number of the results.
-5. **Checks.** A reason must speak for the order it is given for. A difference from the reference ranking needs a
-   fact and the priority of the company behind it. The first option may not go against a stated priority.
+4. **Five runs of the local model**, each with its own seed and another order of the options. For each pair the
+   model picks the fact that matters most to this company, from a numbered list, with the priority behind it. It
+   sees letters instead of names. Code derives the order from these choices, so no reason can be untrue.
+5. **Checks.** A priority must be about the measure it is given for. A difference from the reference ranking needs
+   a priority of the company behind it. The first option may not go against a stated priority.
 6. **Result.** Another winner in one of the five runs means "too close to call", with a proposed test.
 
 Only tested options are ranked. A confirmed cause of failures becomes a proposed test, never an option.
@@ -67,10 +67,6 @@ class Pair:
     state: str     # shown, judge (a person must judge the missing records) or not_shown
     detail: str
     evidence: dict = field(compare=False)
-
-    @property
-    def name(self):
-        return MEASURE[self.measure].name
 
     def sentence(self, names=None):
         names = names or {}
@@ -252,19 +248,30 @@ def _order_shown(names, run):
     return turned[::-1] if run % (2 * len(names)) >= len(names) else turned
 
 
-def check_run(run, priorities):
-    """Keep the reasons that speak for the order of this run. Drop a priority that is about another measure."""
-    place = {name: index for index, name in enumerate(run["order"])}
-    kept, rejected = [], [{"fact": fact.sentence(), "why": "the model took the other option for the better one"} for fact in run.get("misread", ())]
-    for fact, priority in run["reasons"]:
-        if place[fact.better] > place[fact.worse]:
-            rejected.append({"fact": fact.sentence(), "why": "it speaks against this order"})
-            continue
+def _order(names, facts):
+    """The order that follows from one chosen fact for each pair, or None when the choices go round in a circle."""
+    left, order = list(names), []
+    while left:
+        open_ones = [name for name in left if not any(fact.worse == name and fact.better in left for fact in facts)]
+        if not open_ones:
+            return None
+        order.append(max(open_ones, key=lambda name: sum(fact.better == name for fact in facts)))
+        left.remove(order[-1])
+    return order
+
+
+def check_run(chosen, names, priorities):
+    """The order and the reasons of one run. A priority that is about another measure is dropped."""
+    if chosen is None:
+        return {"order": None, "why": "no usable answer"}
+    reasons, rejected = [], []
+    for fact, priority in chosen:
         if priority is not None and priorities[priority - 1]["measure"] != fact.measure:
             rejected.append({"fact": fact.sentence(), "priority": priority, "why": "this priority is not about this measure"})
             priority = None
-        kept.append((fact, priority))
-    return {"order": run["order"], "reasons": kept, "rejected": rejected}
+        reasons.append((fact, priority))
+    order = _order(names, [fact for fact, _ in reasons])
+    return {"order": order, "reasons": reasons, "rejected": rejected, **({} if order else {"why": "the choices go round in a circle"})}
 
 
 def _merge(runs, names):
@@ -314,7 +321,7 @@ def _decide(names, all_shown, priorities, weights, reference, reader):
     """(status, why, details) for the options that may be ranked."""
     counts = {measure for measure, weight in weights.items() if weight} | {priority["measure"] for priority in priorities}
     shown = [pair for pair in all_shown if pair.measure in counts]
-    empty = {"runs": [], "order": None, "agreement": None, "reasons": [], "rejected_reasons": 0, "differences": [],
+    empty = {"runs": [], "order": None, "agreement": None, "reasons": [], "rejected_priorities": 0, "differences": [],
              "against_priorities": [], "against_first": [], "no_order_between": []}
     if len(names) < 2:
         return "nothing_to_rank", ["Fewer than two options may be ranked."], empty
@@ -329,27 +336,21 @@ def _decide(names, all_shown, priorities, weights, reference, reader):
         open_ones = [str(number) for number, priority in enumerate(priorities, 1) if priority["measure"] is None]
         return "too_close", [why, *([f"Not linked to a measure yet: priority {', '.join(open_ones)}."] if open_ones else [])], empty
 
-    def not_shown(letters):
-        settled = {(pair.measure, frozenset((pair.better, pair.worse))) for pair in shown}
-        return [f"{MEASURE[measure].name}: {letters[first]} and {letters[second]}" for measure in MEASURES
-                for first, second in combinations(sorted(names, key=letters.get), 2) if (measure, frozenset((first, second))) not in settled]
-
     runs = []
     for number in range(RUNS):
         listed = _order_shown(names, number)
         facts = sorted(shown, key=lambda pair: (listed.index(pair.better), listed.index(pair.worse), MEASURES.index(pair.measure)))
-        answer = reader.propose(listed, facts, not_shown, priorities, weights, seed=number + 1)
-        runs.append({"seed": number + 1, "options_shown": listed, **(check_run(answer, priorities) if answer else {"order": None})})
+        chosen = reader.choose(listed, facts, priorities, weights, seed=number + 1)
+        runs.append({"seed": number + 1, "options_shown": listed, **check_run(chosen, names, priorities)})
     usable = [run for run in runs if run["order"]]
-    log = [{**run, **({"reasons": [{"fact": fact.sentence(), "priority": priority} for fact, priority in run["reasons"]]} if run["order"] else {})}
-           for run in runs]
+    log = [{**run, "reasons": [{"fact": fact.sentence(), "priority": priority} for fact, priority in run.get("reasons", ())]} for run in runs]
     if not usable:
         return "for_a_person", ["The model gave no usable answer."], {**empty, "runs": log}
     order, reasons = _merge(usable, names)
     firsts = Counter(run["order"][0] for run in usable)
     details = {
         "runs": log, "order": order, "agreement": max(firsts.values()) / RUNS, "first_places": dict(firsts),
-        "rejected_reasons": sum(len(run["rejected"]) for run in usable),
+        "rejected_priorities": sum(len(run["rejected"]) for run in usable),
         "reasons": [{"sentence": fact.sentence(), "measure": fact.measure, "better": fact.better, "worse": fact.worse, "priority": priority,
                      "runs": count, "evidence": fact.evidence} for (fact, priority), count in
                     sorted(reasons.items(), key=lambda item: (order.index(item[0][0].better), -item[1], MEASURES.index(item[0][0].measure)))],
@@ -362,13 +363,8 @@ def _decide(names, all_shown, priorities, weights, reference, reader):
         return "too_close", ["Another option came first in at least one of the five runs."], details
     why = []
     for rival in order[1:]:
-        between = _between(order[0], rival, shown)
-        if not between:
+        if not _between(order[0], rival, shown):
             return "too_close", [f"The trial shows no difference between {order[0]} and {rival}."], details
-        if all(pair.better == rival for pair in between):
-            why.append(f"Nothing that the trial shows speaks for {order[0]} against {rival}.")
-    if not any(fact.better == order[0] for fact, _ in reasons):
-        why.append(f"The model gives no valid reason for {order[0]}.")
     why += [f"Priority {item['priority']} speaks for {item['rival']}: {item['fact']}" for item in details["against_priorities"]]
     why += [f"It places {item['above']} above {item['below']}, unlike the reference ranking, and names no priority for it."
             for item in details["differences"] if item["priority"] is None]

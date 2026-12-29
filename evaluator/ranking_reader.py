@@ -1,13 +1,14 @@
-"""Let a local model put the tested options in order.
+"""Let a local model judge what matters most to the company when tested options differ.
 
 The model answers two small questions:
 
 * Which measure does a priority of the company put first? Asked twice with the choices in opposite order. An
   answer counts only when both agree and the quoted words stand in the sentence.
-* In which order would the company put the options? For each pair the model first picks the fact that matters most.
-  It sees letters instead of names and can only pick numbers from the list, so it cannot invent a fact or an option.
+* Two options differ in several ways. Which one of these facts matters most to this company? The model sees letters
+  instead of names and picks a number from the list, so it cannot invent a fact or an option.
 
-``ranking`` checks each reason and compares the five runs.
+``ranking`` derives the order from these choices. In trials the model picked the right facts, but then named the wrong
+option as the better one or wrote the order backwards. Code does not make these mistakes.
 """
 
 from hashlib import sha256
@@ -39,28 +40,23 @@ def _link_prompt(business, order):
             "If the sentence compares two things, choose the one that it prefers.")
 
 
-def _order_prompt(business, letters):
+def _choice_prompt(business, letters):
     return (f"You advise {business}. It tested {len(letters)} ways of handling customer enquiries, called "
-            f"{', '.join(letters[:-1])} and {letters[-1]}. Put them in the order in which this company would prefer them.\n"
-            "You get the priorities of the company, the most important first, and what the test showed about each pair. Each fact has a "
-            "number, its measure, the priority that it belongs to (0 for none) and the weight that the company gives to the measure.\n"
-            "First fill pairs. For each pair choose the one fact that matters most to this company. Give its number, its priority, and the "
-            "letter of the option that is better by this fact.\n"
-            "A fact of priority 1 matters more than a fact of priority 2, and both matter more than a fact without a priority. Among facts "
-            "without a priority, the larger weight matters more.\n"
-            "Then fill order with every letter once, the best first. The order must agree with your pairs.")
+            f"{', '.join(letters[:-1])} and {letters[-1]}. The test showed how they differ.\n"
+            "You get the priorities of the company, the most important first, and the facts about each pair. In front of each fact stand "
+            "its number, the priority that it belongs to and the weight that the company gives to it.\n"
+            "For each pair choose the one fact that matters most to this company. Give its number and its priority (0 for none).\n"
+            "Read the priorities first: a fact of priority 1 matters more than a fact of priority 2, and both matter more than a fact "
+            "without a priority. Among facts without a priority, the larger weight matters more.")
 
 
-def _order_schema(letters, pairs, priorities):
+def _choice_schema(pairs, priorities):
     """``pairs``: "A and B" -> the numbers of the facts about these two. Only these can be chosen."""
-    def one(name, numbers):
-        return {"type": "object", "additionalProperties": False, "required": ["fact", "priority", "better"], "properties": {
-            "fact": {"type": "integer", "enum": numbers}, "priority": {"type": "integer", "enum": list(range(priorities + 1))},
-            "better": {"type": "string", "enum": name.split(" and ")}}}
-    return {"type": "object", "additionalProperties": False, "required": ["pairs", "order"], "properties": {
-        "pairs": {"type": "object", "additionalProperties": False, "required": list(pairs),
-                  "properties": {name: one(name, numbers) for name, numbers in pairs.items()}},
-        "order": {"type": "array", "minItems": len(letters), "maxItems": len(letters), "items": {"type": "string", "enum": letters}}}}
+    def one(numbers):
+        return {"type": "object", "additionalProperties": False, "required": ["fact", "priority"], "properties": {
+            "fact": {"type": "integer", "enum": numbers}, "priority": {"type": "integer", "enum": list(range(priorities + 1))}}}
+    return {"type": "object", "additionalProperties": False, "required": list(pairs),
+            "properties": {name: one(numbers) for name, numbers in pairs.items()}}
 
 
 class RankingReader(OllamaClaimReader):
@@ -70,7 +66,7 @@ class RankingReader(OllamaClaimReader):
         super().__init__(model, max_reads=max_reads, setup=setup)
 
     def run_record(self):
-        asked = [_link_prompt(self.setup.business, FIRST), _order_prompt(self.setup.business, list("ABC"))]
+        asked = [_link_prompt(self.setup.business, FIRST), _choice_prompt(self.setup.business, list("ABC"))]
         return {**super().run_record(), "prompt_version": PROMPT_VERSION, "temperature": TEMPERATURE,
                 "prompt_schema_sha256": sha256("\n".join(asked).encode("utf-8")).hexdigest()}
 
@@ -102,43 +98,34 @@ class RankingReader(OllamaClaimReader):
             found.append(self._ask(sentence, _link_prompt(self.setup.business, order), schema, read))
         return found[0] if found[0] == found[1] else None
 
-    def propose(self, names, facts, not_shown, priorities, weights, seed):
-        """One run, or None: the order of the names, and for each pair the fact chosen with its priority.
+    def choose(self, names, facts, priorities, weights, seed):
+        """One run: [(the fact that matters most, its priority or None)] with one entry for each pair, or None.
 
-        ``names`` come in the order shown. ``facts`` hold a measure, a better and a worse option. ``misread`` lists
-        the facts for which the model named the wrong option as the better one.
+        ``names`` come in the order shown. ``facts`` hold a measure, a better and a worse option.
         """
         letters = dict(zip(names, ascii_uppercase))
         total = sum(weights.values())
-        of_priority = {}
-        for number, priority in enumerate(priorities, 1):
-            of_priority.setdefault(priority["measure"], number)
-        shown, numbers = {}, {}
+        lines, numbers = {}, {}
         for number, fact in enumerate(facts, 1):
             pair = " and ".join(sorted((letters[fact.better], letters[fact.worse])))
             numbers.setdefault(pair, []).append(number)
-            shown.setdefault(pair, {})[number] = {
-                "fact": fact.sentence(letters), "measure": fact.name, "priority": of_priority.get(fact.measure, 0),
-                "weight": f"{weights.get(fact.measure, 0) / total:.0%}" if total else "none stated"}
-        text = json.dumps({"priorities": {number: priority["sentence"] for number, priority in enumerate(priorities, 1)} or "none stated",
-                           "facts": shown, "no_difference_shown": not_shown(letters)}, ensure_ascii=False, indent=1)
+            belongs = next((place for place, priority in enumerate(priorities, 1) if priority["measure"] == fact.measure), None)
+            marks = [f"priority {belongs}" if belongs else "no priority"]
+            if total:
+                marks.append(f"weight {weights.get(fact.measure, 0) / total:.0%}")
+            lines.setdefault(pair, []).append(f"{number}. [{', '.join(marks)}] {fact.sentence(letters)}")
+        text = "\n".join([
+            "Priorities of the company:", *([f"{place}. {priority['sentence']}" for place, priority in enumerate(priorities, 1)] or ["none stated"]),
+            *(line for pair in sorted(lines) for line in ("", f"Facts about {pair}:", *lines[pair]))])
 
         def read(answer):
-            back = {letter: name for name, letter in letters.items()}
-            order = [back[letter] for letter in answer["order"]]
-            if sorted(order) != sorted(names):
-                raise ValueError("The order does not hold every option once.")
-            reasons, misread = [], []
+            chosen = []
             for pair, allowed in numbers.items():
-                row = answer["pairs"][pair]
+                row = answer[pair]
                 if row["fact"] not in allowed or not 0 <= row["priority"] <= len(priorities):
-                    raise ValueError("A reason names an entry that is not in the list.")
-                fact = facts[row["fact"] - 1]
-                if back[row["better"]] == fact.better:
-                    reasons.append((fact, row["priority"] or None))
-                else:
-                    misread.append(fact)
-            return {"order": order, "reasons": reasons, "misread": misread}
+                    raise ValueError("The answer names an entry that is not in the list.")
+                chosen.append((facts[row["fact"] - 1], row["priority"] or None))
+            return chosen
 
-        return self._ask(text, _order_prompt(self.setup.business, list(letters.values())),
-                         _order_schema(list(letters.values()), numbers, len(priorities)), read, temperature=TEMPERATURE, seed=seed)
+        return self._ask(text, _choice_prompt(self.setup.business, list(letters.values())),
+                         _choice_schema({pair: numbers[pair] for pair in sorted(numbers)}, len(priorities)), read, temperature=TEMPERATURE, seed=seed)

@@ -1,8 +1,8 @@
 """Component 6: limits first, then the reference ranking, then five checked runs of the local model."""
 
-from dataclasses import replace
 import json
 from pathlib import Path
+import re
 
 import pytest
 
@@ -28,21 +28,23 @@ RISK_FIRST = ["risk: Lower risk is worth more to us than a larger saving."]
 
 
 class Model:
-    """Answers each run with the next order. It gives every fact that speaks for its order, unless ``reasons`` is set."""
+    """Answers each run with the next order: for each pair a fact that speaks for it, if there is one."""
 
-    def __init__(self, *orders, priority=1, reasons=None, link="risk"):
-        self.orders, self.priority, self.reasons, self.answer, self.asked = list(orders), priority, reasons, link, []
+    def __init__(self, *orders, priority=1, link="risk"):
+        self.orders, self.priority, self.answer, self.asked = list(orders), priority, link, []
 
     def link(self, sentence):
         return self.answer
 
-    def propose(self, names, facts, not_shown, priorities, weights, seed):
-        self.asked.append({"names": names, "facts": facts, "not_shown": not_shown({name: name for name in names}), "seed": seed})
+    def choose(self, names, facts, priorities, weights, seed):
+        self.asked.append({"names": names, "facts": facts, "seed": seed})
         order = self.orders[(seed - 1) % len(self.orders)]
         if order is None:
             return None
-        chosen = self.reasons(facts) if self.reasons else [fact for fact in facts if order.index(fact.better) < order.index(fact.worse)]
-        return {"order": list(order), "reasons": [(fact, self.priority if fact.measure == "risk" else None) for fact in chosen]}
+        chosen = {}
+        for fact in sorted(facts, key=lambda fact: order.index(fact.better) > order.index(fact.worse)):
+            chosen.setdefault(frozenset((fact.better, fact.worse)), fact)
+        return [(fact, self.priority if fact.measure == "risk" else None) for fact in chosen.values()]
 
     def run_record(self):
         return {"model": "stand-in"}
@@ -115,9 +117,6 @@ def test_only_shown_differences_reach_the_model(monkeypatch):
     facts = model.asked[0]["facts"]
     assert {(fact.measure, fact.better, fact.worse) for fact in facts} == {
         (m, *pair.split(">")) for m, pair in (item.split(":") for item in SHOWN)}
-    silent = {(line.split(": ")[0], frozenset(line.split(": ")[1].split(" and "))) for line in model.asked[0]["not_shown"]}
-    assert ("Staff time", frozenset({"today", "safe"})) in silent and ("Critical failures", frozenset({"today", "cheap"})) in silent
-    assert len(silent) + len(facts) == len(MEASURES) * 3  # every measure of every pair is either a fact or not shown
 
 
 def test_without_any_shown_difference_the_model_is_not_asked(monkeypatch):
@@ -261,16 +260,29 @@ def _facts(monkeypatch):
     return model.asked[0]["facts"]
 
 
-def test_a_reason_must_speak_for_its_order(monkeypatch):
-    facts = _facts(monkeypatch)
-    against = next(fact for fact in facts if (fact.measure, fact.better) == ("value", "cheap") and fact.worse == "safe")
-    checked = check_run({"order": list(ORDER), "reasons": [(against, None)]}, [])
-    assert not checked["reasons"] and checked["rejected"][0]["why"] == "it speaks against this order"
+def test_the_order_follows_from_the_choices():
+    fact = lambda better, worse: ranking.Pair("risk", better, worse, "shown", "", {})  # noqa: E731
+    names = ["a", "b", "c"]
+    assert check_run([(fact("c", "b"), None), (fact("c", "a"), None), (fact("b", "a"), None)], names, [])["order"] == ["c", "b", "a"]
+    circle = check_run([(fact("a", "b"), None), (fact("b", "c"), None), (fact("c", "a"), None)], names, [])
+    assert circle["order"] is None and "circle" in circle["why"] and len(circle["reasons"]) == 3
+    assert check_run(None, names, [])["why"] == "no usable answer"
+
+
+def test_choices_that_contradict_each_other_go_to_a_person(monkeypatch):
+    shown = (*SHOWN, "solved:today>cheap")  # today over cheap, cheap over safe, safe over today
+
+    class Circle(Model):
+        def choose(self, names, facts, priorities, weights, seed):
+            wanted = {("solved", "today", "cheap"), ("value", "cheap", "safe"), ("value", "safe", "today")}
+            return [(fact, None) for fact in facts if (fact.measure, fact.better, fact.worse) in wanted]
+    result = run(monkeypatch, {**THREE, "cheap": {**CHEAP, "solved": 0.80}}, shown, model=Circle(ORDER), weights={"value": 1, "risk": 1, "solved": 1})
+    assert result["status"] == "for_a_person" and result["order"] is None and result["runs"][0]["why"].endswith("circle")
 
 
 def test_a_priority_about_another_measure_is_dropped(monkeypatch):
     fact = next(fact for fact in _facts(monkeypatch) if fact.measure == "value")
-    checked = check_run({"order": ["cheap", "safe", "today"], "reasons": [(fact, 1)]}, [{"sentence": "x", "measure": "risk"}])
+    checked = check_run([(fact, 1)], ["cheap", "safe", "today"], [{"sentence": "x", "measure": "risk"}])
     assert checked["reasons"] == [(fact, None)] and "not about this measure" in checked["rejected"][0]["why"]
 
 
@@ -305,17 +317,17 @@ def test_a_missing_answer_goes_to_a_person(monkeypatch):
 def test_two_options_that_the_trial_cannot_tell_apart(monkeypatch):
     twin = {**SAFE, "value": 1.1}
     shown = ("value:safe>today", "value:twin>today", "risk:safe>today", "risk:twin>today")
-    result = run(monkeypatch, {"today": TODAY, "safe": SAFE, "twin": twin}, shown, model=Model(("twin", "safe", "today")), priorities=RISK_FIRST)
-    assert result["status"] == "too_close" and "no difference between twin and safe" in result["why"][0]
+    result = run(monkeypatch, {"today": TODAY, "safe": SAFE, "twin": twin}, shown, model=Model(("safe", "twin", "today")), priorities=RISK_FIRST)
+    assert result["status"] == "too_close" and "no difference between safe and twin" in result["why"][0]
 
 
 def test_second_and_third_place_may_stay_open(monkeypatch):
-    options = {"today": TODAY, "safe": {**SAFE, "value": 4.0}, "cheap": {**CHEAP, "value": 0.1}}
+    options = {"today": TODAY, "safe": {**SAFE, "value": 4.0}, "cheap": {**CHEAP, "value": 3.0}}
     shown = ("value:safe>today", "value:safe>cheap", "risk:safe>today", "risk:safe>cheap")
     result = run(monkeypatch, options, shown, model=Model(("safe", "cheap", "today")), priorities=RISK_FIRST)
-    assert result["reference"]["order"] == ["safe", "today", "cheap"]  # another order of two options that nobody can tell apart
-    assert result["status"] == "ranked" and not result["differences"] and result["no_order_between"] == [["cheap", "today"]]
-    assert "no difference between cheap and today, so their order means nothing" in as_text(result)
+    assert result["reference"]["order"] == ["safe", "cheap", "today"] and result["order"] == ["safe", "today", "cheap"]  # another order of two options that nobody can tell apart
+    assert result["status"] == "ranked" and not result["differences"] and result["no_order_between"] == [["today", "cheap"]]
+    assert "no difference between today and cheap, so their order means nothing" in as_text(result)
 
 
 def test_what_speaks_against_the_first_option_is_shown(monkeypatch):
@@ -323,20 +335,8 @@ def test_what_speaks_against_the_first_option_is_shown(monkeypatch):
     assert "What speaks against safe" in page and "cheap is cheaper to run (AI bills and staff time) than safe (2.20 instead of 4.00 USD per enquiry)." in page
 
 
-def test_a_winner_without_a_valid_reason(monkeypatch):
-    wrong = lambda facts: [fact for fact in facts if fact.worse == "safe"][:1]  # noqa: E731
-    result = run(monkeypatch, model=Model(ORDER, reasons=wrong), priorities=RISK_FIRST)
-    assert result["status"] == "for_a_person" and result["rejected_reasons"] == RUNS
-    assert "gives no valid reason for safe" in " ".join(result["why"])
-
-
-def test_an_order_that_nothing_speaks_for(monkeypatch):
-    result = run(monkeypatch, {"today": TODAY, "cheap": CHEAP}, ("value:cheap>today",), model=Model(("today", "cheap")), priorities=["value: Save money."])
-    assert result["status"] == "for_a_person" and "Nothing that the trial shows speaks for today against cheap" in result["why"][0]
-
-
 def test_keeping_today_is_a_result_too(monkeypatch):
-    result = run(monkeypatch, {"today": TODAY, "cheap": CHEAP}, ("value:today>cheap", "risk:today>cheap"), model=Model(("today", "cheap")), priorities=RISK_FIRST)
+    result = run(monkeypatch, {"today": TODAY, "cheap": {**CHEAP, "value": -1.0}}, ("value:today>cheap", "risk:today>cheap"), model=Model(("today", "cheap")), priorities=RISK_FIRST)
     assert (result["status"], result["first"], result["next_step"]) == ("ranked", "today", "retain_comparator")
 
 
@@ -438,50 +438,39 @@ class Chat(RankingReader):
     def _ready(self):
         return True
 
-    def _structured_chat(self, message, prompt, schema, *, num_predict, options=None):
+    def _structured_chat(self, message, prompt, schema, *, num_predict, options=None):  # noqa: ARG002
         self.sent.append({"message": message, "prompt": prompt, "schema": schema, "options": options})
         return json.dumps(self.answers.pop(0))
 
 
-def _answer(first=1, better="A", priority=0, order="ABC"):
-    """An answer about the three options. Each pair has two facts; the numbers follow the order in which options are shown."""
-    return {"pairs": {pair: {"fact": first, "priority": priority, "better": better} for pair in ("A and B", "A and C", "B and C")}, "order": list(order)}
+def _answer(fact=1, priority=0):
+    return {pair: {"fact": fact, "priority": priority} for pair in ("A and B", "A and C", "B and C")}
 
 
 class Careful(Chat):
-    """Picks for each pair the first fact on the list and names the better option rightly, unless ``turn`` is set."""
-
-    def __init__(self, turn=False):
-        super().__init__()
-        self.turn = turn
+    """Picks for each pair the first fact on the list, with the priority written in front of it."""
 
     def _structured_chat(self, message, prompt, schema, *, num_predict, options=None):
-        sent = json.loads(message)
-        pairs = {}
-        for pair, facts in sent["facts"].items():
-            number, fact = next(iter(facts.items()))
-            better = fact["fact"][0]
-            pairs[pair] = {"fact": int(number), "priority": fact["priority"], "better": better if not self.turn else pair.replace(" and ", "").replace(better, "")}
-        self.answers = [{"pairs": pairs, "order": schema["properties"]["order"]["items"]["enum"]}]
+        answer = {}
+        for pair, entry in schema["properties"].items():
+            number = entry["properties"]["fact"]["enum"][0]
+            marks = re.search(rf"^{number}\. \[(.+?)\]", message, re.MULTILINE)[1]
+            answer[pair] = {"fact": number, "priority": int(marks.split(",")[0].split()[1]) if marks.startswith("priority") else 0}
+        self.answers = [answer]
         return super()._structured_chat(message, prompt, schema, num_predict=num_predict, options=options)
 
 
 def test_the_model_gets_each_fact_with_its_weight_and_priority(monkeypatch):
     reader = Careful()
     result = run(monkeypatch, model=reader, priorities=RISK_FIRST)
-    sent, schema = json.loads(reader.sent[0]["message"]), reader.sent[0]["schema"]["properties"]["pairs"]["properties"]
-    facts = {number: fact for pair in sent["facts"].values() for number, fact in pair.items()}
-    assert {(fact["measure"], fact["priority"], fact["weight"]) for fact in facts.values()} == {("Saving per enquiry", 0, "60%"), ("Critical failures", 1, "40%")}
-    assert {pair: [int(number) for number in facts] for pair, facts in sent["facts"].items()} == {
-        pair: entry["properties"]["fact"]["enum"] for pair, entry in schema.items()}  # a pair can only get a fact about itself
-    assert sent["priorities"] == {"1": "Lower risk is worth more to us than a larger saving."} and len(result["runs"]) == RUNS
-    assert reader.failures["malformed_schema"] == 0
-
-
-def test_naming_the_wrong_option_makes_the_reason_invalid(monkeypatch):
-    result = run(monkeypatch, model=Careful(turn=True), priorities=RISK_FIRST)
-    assert not result["reasons"] and result["rejected_reasons"] == RUNS * 3 and result["status"] != "ranked"
-    assert "took the other option" in result["runs"][0]["rejected"][0]["why"]
+    message, schema = reader.sent[0]["message"], reader.sent[0]["schema"]["properties"]
+    assert "1. Lower risk is worth more to us than a larger saving." in message
+    assert message.count("[priority 1, weight 40%]") == 2 and message.count("[no priority, weight 60%]") == 3
+    for pair, entry in schema.items():  # a pair can only get a fact about itself
+        block = message.split(f"Facts about {pair}:\n")[1].split("\n\n")[0].splitlines()
+        assert [int(line.split(".")[0]) for line in block] == entry["properties"]["fact"]["enum"]
+        assert all(set(pair.split(" and ")) == set(re.findall(r"\b[ABC]\b(?!I)", line)) for line in block)
+    assert len(result["runs"]) == RUNS and reader.failures["malformed_schema"] == 0 and result["rejected_priorities"] == 0
 
 
 def test_the_model_sees_letters_and_no_names(monkeypatch):
@@ -495,7 +484,7 @@ def test_the_model_sees_letters_and_no_names(monkeypatch):
 
 
 @pytest.mark.parametrize("answer", [
-    _answer(order="AAB"), _answer(99), _answer(0), _answer(priority=7), {"order": ["A", "B", "C"]}, {**_answer(), "pairs": {}}])
+    _answer(99), _answer(0), _answer(priority=7), {}, {"A and B": {"fact": 1}}])
 def test_an_answer_outside_the_lists_is_refused(monkeypatch, answer):
     reader = Chat(*[answer] * RUNS)
     assert run(monkeypatch, model=reader, priorities=RISK_FIRST)["status"] == "for_a_person"

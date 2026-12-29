@@ -97,8 +97,8 @@ def main(argv=None):
         for run in result["runs"]:
             totals["runs"] += 1
             totals["runs with the expected first option"] += bool(run["order"]) and run["order"][0] == expect["first"]
-            totals["reasons kept"] += len(run.get("reasons", ()))
-            totals["reasons rejected or corrected"] += len(run.get("rejected", ()))
+            totals["reasons"] += len(run["reasons"])
+            totals["wrong priorities, dropped"] += len(run.get("rejected", ()))
         results.append({"name": case["name"], "kind": kind, "result": result})
         print(f"  {kind:<17}{case['name']}: {result['status']} {result['first'] or ''} {result.get('first_places') or ''} {' '.join(result['why'])}")
     print("links", dict(links), "| cases", dict(totals), "|", reader.run_record()["failures"], reader.reads, "reads")
