@@ -135,7 +135,8 @@ If a file or column is not recognised, say what it holds and run the command aga
 `--table tickets.csv=enquiries --column tickets.csv:Created=received_at`.
 
 The tool never guesses who is an AI, a missing time zone, or whether 03/04 is March or April. A company word that
-nobody can place becomes unknown. Excel files must be saved as CSV first. For Salesforce files use `python -m pilot.salesforce`.
+nobody can place becomes unknown. Excel files must be saved as CSV first. For Salesforce files use `python -m pilot.salesforce`;
+its first lines list the optional files for groups, AI runs, working time and bills.
 The columns of a controlled comparison, such as `assigned_arm`, are not proposed; add them to the profile by hand.
 
 ## Mapping profile

@@ -25,6 +25,7 @@ These scripts produced the ground-truth, runtime and local-reader results in Sec
 | `ranking_cases.json`, `ranking_cases.py` | Invented trials and priorities, and the measure of how the five ranking runs handle them (added 28 Dec 2026). The test part was read once; do not tune on it. Needs Ollama. |
 | `recalculate.py` | Calculates the cost of every enquiry a second time, straight from the export files, and uses nothing of the evaluator (added 29 Dec 2026). Runs in the test suite. |
 | `whole_system.py` | Makes many exports of seven invented companies whose answer we planted, and compares the evaluator's conclusions with it. People answer the open checks with and without mistakes. No language model (added 29 Dec 2026). |
+| `company_files.py` | The same invented companies, but as files that look like a company's: CRM shape, varied replies in three languages, no helper columns, at each data level. The local AI reads the messages, and every answer is kept in a file so that nothing is asked twice. It also shows how much each group of our own checks keeps open for a reader without mistakes (added 30 Dec 2026). Needs Ollama, about 90 minutes for each company. Use `--replies second` only for the final test of stage 4. |
 | `configs/scale10k.yaml` | Timing dataset: the default configuration enlarged to 2,100 customers and 10,500 shipments (10,656 enquiries). Copy it next to `datagen/config/default.yaml` before generating. |
 
 Examples:

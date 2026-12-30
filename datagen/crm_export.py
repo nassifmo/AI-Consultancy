@@ -1,15 +1,18 @@
 """Turn a generated dataset into files shaped like a Salesforce Service Cloud export.
 
-    python -m datagen.crm_export --dataset datagen/datasets/tiny --out <folder> [--phrases unseen]
+    python -m datagen.crm_export --dataset datagen/datasets/tiny --out <folder> [--phrases unseen] [--replies first] [--platform]
 
 `<folder>/source` holds what a company could send: Account, Case, EmailMessage, LiveChatTranscript,
 CaseComment, CaseHistory and User from the CRM, plus shipments and tracking from the tracking system.
 There is no enquiry type, reply purpose, claimed status or claimed ETA column.
+With --platform it also holds what the AI platform, the phone and case desk and finance record: the group of
+each case, the AI runs, the working time (AgentWork), the bill and the stated costs.
 `<folder>/ground_truth` holds the answers, for scoring only.
 
 Facts (shipments, tracking, reply content, times) come unchanged from the generated dataset.
 Only the wording, the record layout and the reference loop below are added:
 some customers forget their reference, the first reply asks for it, and the customer then sends it.
+With --replies the company answers in the customer's language, in varied words (`phrases/replies.json`).
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import random
+import re
 import shutil
 
 PHRASES = Path(__file__).resolve().parent / "phrases"
@@ -43,6 +47,20 @@ STATUS_WORDS = {"booked": "is booked", "gated_in": "has gated in at the terminal
                 "released": "has been released", "gated_out": "has gated out"}
 MISSING_REFERENCE_SHARE = 0.25
 DATE_ONLY_SHARE = 0.10
+DATE_ONLY_SHARE_VARIED = 0.25  # an assumption: we do not know how often a company gives a date without an hour
+PORTS = {"LBBEY": ("Beirut", "Beyrouth", "بيروت"), "AEJEA": ("Jebel Ali", "Jebel Ali", "جبل علي"), "SAJED": ("Jeddah", "Djeddah", "جدة"),
+         "EGPSD": ("Port Said", "Port-Saïd", "بورسعيد"), "FRMRS": ("Marseille", "Marseille", "مرسيليا"),
+         "CNSHA": ("Shanghai", "Shanghai", "شنغهاي"), "SGSIN": ("Singapore", "Singapour", "سنغافورة"),
+         "NLRTM": ("Rotterdam", "Rotterdam", "روتردام")}
+LANGUAGES = ("en", "fr", "ar")
+MONTHS = {"fr": ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"),
+          "ar": ("يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر")}
+EXACT = {"en": ("%d %b %Y %H:%M UTC", "%d %B %Y at %H:%M UTC", "%B %d, %Y at %H:%M UTC", "%Y-%m-%d %H:%M UTC", "%A %d %B, %H:%M UTC"),
+         "fr": ("%d {month} %Y à %Hh%M UTC", "%d/%m/%Y à %H:%M UTC"), "ar": ("%d {month} %Y الساعة %H:%M بتوقيت UTC", "%d/%m/%Y %H:%M UTC")}
+DATE_ONLY = {"en": ("%d %b %Y", "%d %B", "%A %d %B"), "fr": ("%d {month} %Y", "%d/%m/%Y"), "ar": ("%d {month} %Y", "%d/%m/%Y")}
+AFTER_ARRIVAL = {"arrived", "discharged", "released", "gated_out"}
+# Already in our own format, because a company would fill our request for them. Only the case ID is the CRM's.
+PLATFORM_FILES = ("agent_runs.json", "allocations.csv", "rollout_log.csv", "experiment_manifest.json", "ai_invoice.csv", "cost_parameters.json")
 
 
 def read_table(path: Path) -> list[dict]:
@@ -74,45 +92,77 @@ def without_reference(text: str) -> str:
     return text
 
 
-def reply_text(rng: random.Random, row: dict) -> tuple[str, str]:
-    """Word a reply from its recorded facts. Returns the text and how precisely it gives the ETA."""
+def varied_reply(rng: random.Random, row: dict, language: str, bank: dict, ports: tuple[str, str], channel: str) -> tuple[str, str, str, str]:
+    """The same facts in the customer's language and in varied words. Returns the same as ``reply_text``."""
+    status = row["claimed_status"] or "booked"
+    names = {place: PORTS[code][LANGUAGES.index(language)] if code in PORTS else code
+             for place, code in zip(("origin", "destination"), ports)}
+
+    def say(texts, **values):
+        return rng.choice(texts).format(ref=row["shipment_reference"], **names, **values)
+
+    stated = say(bank["status"][status][language])
+    if row["claimed_eta"]:
+        eta = datetime.fromisoformat(row["claimed_eta"])
+        precision = "date_only" if rng.random() < DATE_ONLY_SHARE_VARIED else "exact"
+        pattern = rng.choice((DATE_ONLY if precision == "date_only" else EXACT)[language])
+        # strftime gets the codes only: Windows refuses Arabic letters in a pattern.
+        written = re.sub(r"%\w", lambda code: eta.strftime(code[0]), pattern)
+        written = written.replace("{month}", MONTHS[language][eta.month - 1]) if language in MONTHS else written
+        past = status in AFTER_ARRIVAL and eta <= datetime.fromisoformat(row["sent_at"])
+        arrival = say(bank["arrival" if past else "eta"][language], eta=written)
+    else:
+        precision, arrival = "unavailable", say(bank["no_eta"][language])
+    lead = [rng.choice(bank["lead"][language])] + ([rng.choice(bank["correction"][language])] if row["purpose"] == "correction" else [])
+    parts = [" ".join(filter(None, lead)), f"{stated} {arrival}", rng.choice(bank["close"][language])]
+    return ("\n\n" if channel == "email" else " ").join(filter(None, parts)), precision, stated, arrival
+
+
+def reply_text(rng: random.Random, row: dict) -> tuple[str, str, str, str]:
+    """Word a reply from its recorded facts. Returns the text, how precisely it gives the ETA, and the two sentences."""
     text = row["message_text"]
     reference, status = row["shipment_reference"], row["claimed_status"]
     if not reference or not text.startswith("Shipment "):
-        return text, "as_generated"
+        return text, "as_generated", "", ""
     lead = rng.choice(["Hello, ", "Thank you for your message. ", "Dear customer, ", ""])
     if row["purpose"] == "correction":
         lead += rng.choice(["Please disregard our previous message. ", "Correction to our earlier reply: ", ""])
-    body = f"{lead}Shipment {reference} {STATUS_WORDS.get(status, 'is booked')}."
+    stated = f"Shipment {reference} {STATUS_WORDS.get(status, 'is booked')}."
     if not row["claimed_eta"]:
-        return body + rng.choice([" The estimated arrival is not yet available.", " Estimated arrival: not yet available."]), "unavailable"
-    eta = datetime.fromisoformat(row["claimed_eta"])
-    if rng.random() < DATE_ONLY_SHARE:
-        return body + f" The ETA is {eta:%d %b %Y}.", "date_only"
-    return body + rng.choice([f" Estimated arrival: {eta:%d %b %Y %H:%M} UTC.", f" The ETA is {eta:%d %B %Y at %H:%M} UTC.",
-                              f" The current ETA is {eta:%d %b %Y %H:%M} UTC."]), "exact"
+        precision, arrival = "unavailable", rng.choice(["The estimated arrival is not yet available.", "Estimated arrival: not yet available."])
+    else:
+        eta = datetime.fromisoformat(row["claimed_eta"])
+        if rng.random() < DATE_ONLY_SHARE:
+            precision, arrival = "date_only", f"The ETA is {eta:%d %b %Y}."
+        else:
+            precision, arrival = "exact", rng.choice([f"Estimated arrival: {eta:%d %b %Y %H:%M} UTC.", f"The ETA is {eta:%d %B %Y at %H:%M} UTC.",
+                                                      f"The current ETA is {eta:%d %b %Y %H:%M} UTC."])
+    return f"{lead}{stated} {arrival}", precision, stated, arrival
 
 
-def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7) -> dict:
+def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, replies: str | None = None, platform: bool = False) -> dict:
     rng, bank = random.Random(f"{seed}:{phrases}"), load_phrases(phrases)
+    reply_bank = json.loads((PHRASES / "replies.json").read_text(encoding="utf-8"))[replies] if replies else None
     exports = dataset / "exports"
     tables = {name: read_table(exports / name) for name in
               ("customers.csv", "enquiries.csv", "responses.csv", "cases.csv", "case_history.csv")}
-    replies: dict[str, list[dict]] = {}
+    ports = {row["booking_ref"]: (row["origin"], row["destination"]) for row in read_table(exports / "shipments.csv")}
+    answers: dict[str, list[dict]] = {}
     for row in tables["responses.csv"]:
-        replies.setdefault(row["enquiry_id"], []).append(row)
+        answers.setdefault(row["enquiry_id"], []).append(row)
     truth_rows = {row["enquiry_id"]: row for row in read_table(dataset / "ground_truth" / "true_outcome.csv")}
     case_parent = {row["case_id"]: row["enquiry_id"] for row in tables["cases.csv"]}
 
     cases, emails, chats, comments, users, enquiry_truth, reply_truth = [], [], [], [], {}, [], []
+    sent_texts = {}  # (enquiry, time) -> the words that were sent, for the run log of the AI platform
     for number, enquiry in enumerate(tables["enquiries.csv"], start=1):
         key, language, kind = enquiry["enquiry_id"], enquiry["language"], enquiry["enquiry_type"]
         case_id, received = f"500{number:012d}", datetime.fromisoformat(enquiry["received_at"])
         channel, reference = enquiry["channel"], enquiry["stated_reference"]
-        sent = sorted(replies.get(key, []), key=lambda row: row["sent_at"])
+        sent = sorted(answers.get(key, []), key=lambda row: row["sent_at"])
         repeated = bool(truth_rows[key]["repeat_of"])
         wording = rng.choice(REPEAT[language] if repeated and rng.random() < 0.5 else bank[kind][language])
-        gap = datetime.fromisoformat(sent[0]["sent_at"]) - received if sent else timedelta(0)
+        gap, facts = datetime.fromisoformat(sent[0]["sent_at"]) - received if sent else timedelta(0), {}
         # A reference loop needs room before the first real answer, and a written channel.
         asks = channel != "voice" and gap > timedelta(minutes=3) and rng.random() < MISSING_REFERENCE_SHARE
         first = without_reference(wording) if asks else wording.replace("{ref}", reference)
@@ -121,8 +171,12 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7) -> dict
             thread += [(received + timedelta(seconds=round(gap.total_seconds() * 0.3)), "out", sent[0], rng.choice(ASK_REFERENCE[language]), "clarification"),
                        (received + timedelta(seconds=round(gap.total_seconds() * 0.6)), "in", None, rng.choice(SEND_REFERENCE[language]).replace("{ref}", reference), None)]
         for row in sent:
-            text, precision = reply_text(rng, row)
-            thread.append((datetime.fromisoformat(row["sent_at"]), "out", row, text, precision))
+            facts[row["response_id"]] = worded = reply_text(rng, row)
+            if reply_bank and worded[2]:
+                facts[row["response_id"]] = worded = varied_reply(
+                    random.Random(f"{seed}:{replies}:{row['response_id']}"), row, language, reply_bank, ports[row["shipment_reference"]], channel)
+            sent_texts[key, row["sent_at"]] = worded[0]
+            thread.append((datetime.fromisoformat(row["sent_at"]), "out", row, *worded[:2]))
 
         subject = rng.choice(SUBJECTS[language])
         for _, direction, row, _, _ in thread:
@@ -145,7 +199,13 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7) -> dict
                 comments.append({"Id": message_id, "ParentId": case_id, "CreatedDate": at.isoformat(), "IsPublished": "false",
                                  "CreatedById": row["actor_id"], "CommentBody": "Call note. Told customer: " + text})
             if direction == "out":
-                reply_truth.append({"message_id": message_id, "case_id": case_id, "enquiry_id": key, "channel": channel,
+                asked = note == "clarification"
+                reply_truth.append({"message_id": f"570{number:012d}#{position}" if channel == "chat" else message_id,
+                                    "case_id": case_id, "enquiry_id": key, "channel": channel, "language": language,
+                                    "response_id": "" if asked else row["response_id"],
+                                    "claimed_status": "" if asked else row["claimed_status"], "claimed_eta": "" if asked else row["claimed_eta"],
+                                    "status_text": "" if asked else facts[row["response_id"]][2],
+                                    "eta_text": "" if asked else facts[row["response_id"]][3],
                                     "purpose": "clarification" if note == "clarification" else row["purpose"],
                                     "shipment_reference": "" if note == "clarification" else row["shipment_reference"],
                                     "eta_precision": note})
@@ -197,13 +257,54 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7) -> dict
     for name in ("shipments.csv", "tracking_events.json"):
         shutil.copyfile(exports / name, source / name)
     metadata = json.loads((exports / "export_metadata.json").read_text(encoding="utf-8"))
-    (source / "export_notes.json").write_text(json.dumps(
-        {key: metadata[key] for key in ("dataset_origin", "study_period", "data_cutoff")}
-        | {"tracking_creation_visibility_ref": "synthetic: recorded time is when staff could see the event"},
-        indent=2) + "\n", encoding="utf-8", newline="\n")
+    notes = ({key: metadata[key] for key in ("dataset_origin", "study_period", "data_cutoff")}
+             | {"tracking_creation_visibility_ref": "synthetic: recorded time is when staff could see the event"})
+    if platform:
+        case_of = {row["enquiry_id"]: row["case_id"] for row in enquiry_truth}
+        _platform_files(exports, source, tables, case_of, children, sent_texts)
+        notes |= {key: metadata[key] for key in ("billing_timezone", "agent_run_usage_complete") if key in metadata}
+        notes["source_completeness"] = {name: "complete" for name in ("agent_runs", "allocations", "rollout_log", "agent_work", "ai_invoice",
+                                                                          "ai_invoice_reconciliation")
+                                        if name == "ai_invoice_reconciliation"
+                                        or any((exports / f"{name}{ending}").is_file() for ending in (".csv", ".json"))}
+    (source / "export_notes.json").write_text(json.dumps(notes, indent=2) + "\n", encoding="utf-8", newline="\n")
     write_table(truth / "enquiries.csv", enquiry_truth, list(enquiry_truth[0]))
     write_table(truth / "replies.csv", reply_truth, list(reply_truth[0]))
     return {"cases": len(cases), "emails": len(emails), "chats": len(chats), "call_notes": len(comments), "phrases": phrases}
+
+
+def _platform_files(exports: Path, source: Path, tables: dict, case_of: dict, children: dict, sent_texts: dict) -> None:
+    """What the AI platform, the work timer and finance hold. No column says what a reply claimed."""
+    for name in PLATFORM_FILES:
+        if not (exports / name).is_file():
+            continue  # an older dataset holds no experiment
+        rows = read_table(exports / name)
+        if name == "agent_runs.json":
+            for run in rows:
+                run["response_text"] = sent_texts.get((run["enquiry_id"], run["ended_at"]), run["response_text"])
+                run["enquiry_id"] = case_of[run["enquiry_id"]]
+                del run["claimed_status"], run["claimed_eta"]
+        elif name == "allocations.csv":
+            for number, row in enumerate(rows, start=1):
+                row.update(enquiry_id=case_of[row["enquiry_id"]], allocation_id=f"ALLOC-{number:06d}", source_ref=f"synthetic-allocator#{number}")
+        if name.endswith(".json"):
+            (source / name).write_text(json.dumps(rows, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        else:
+            write_table(source / name, rows, list(rows[0]))
+    bill = read_table(exports / "ai_invoice.csv")
+    write_table(source / "ai_invoice_reconciliation.csv", [
+        {**{key: row[key] for key in ("period", "line_item", "currency")}, "expected_amount": row["amount"],
+         "approved_by": "synthetic finance", "source_ref": f"synthetic-bill#{number}"} for number, row in enumerate(bill, start=1)],
+        ["period", "line_item", "currency", "expected_amount", "approved_by", "source_ref"])
+    routing = ("assigned_arm", "assignment_at", "assignment_method")
+    if set(routing) <= set(tables["enquiries.csv"][0]):
+        write_table(source / "case_routing.csv", [{"enquiry_id": case_of[row["enquiry_id"]], **{key: row[key] for key in routing}}
+                                                  for row in tables["enquiries.csv"]], ["enquiry_id", *routing])
+    write_table(source / "AgentWork.csv", [
+        {"Id": row["work_id"], "WorkItemId": children[row["case_id"]] if row["case_id"] else case_of[row["enquiry_id"]], "UserId": row["agent_id"],
+         "AcceptDateTime": row["accepted_at"], "CloseDateTime": row["closed_at"], "ActiveTime": row["active_seconds"], "HandleTime": row["handle_seconds"]}
+        for row in read_table(exports / "agent_work.csv")],
+        ["Id", "WorkItemId", "UserId", "AcceptDateTime", "CloseDateTime", "ActiveTime", "HandleTime"])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -211,9 +312,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phrases", choices=["dev", "unseen"], default="dev")
+    parser.add_argument("--replies", choices=["first", "second"], help="varied replies in the customer's language, from this set")
+    parser.add_argument("--platform", action="store_true", help="also write the AI runs, working time, bill and groups")
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args(argv)
-    print(json.dumps(build(args.dataset, args.out, args.phrases, args.seed)))
+    print(json.dumps(build(args.dataset, args.out, args.phrases, args.seed, replies=args.replies, platform=args.platform)))
     return 0
 
 

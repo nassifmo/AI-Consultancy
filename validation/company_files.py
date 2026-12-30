@@ -1,0 +1,448 @@
+"""Measure the whole system on files that look like a company's, at each data level.
+
+    python -m validation.company_files --out <new folder outside the repository> --readings <file> [--seeds 1]
+
+``whole_system`` gives the evaluator our own export, in which a column says what each reply stated. A company
+has no such column. Here each synthetic company is first written as a CRM would export it: varied replies in
+the customer's language, unclear cases, phone calls with only a note, and no helper column. Our converter
+then reads these files, and the local AI reads the messages. The truth stays the same as in ``whole_system``.
+
+``--readings`` keeps every answer of the model, so a second run asks nothing twice. To show where an error
+comes from, level 3 is measured with fixed rules only, with the local AI, with a reader that makes no
+mistake, and with our own columns in place of the text. The last one shows what the records allow. The
+reader without mistakes is measured again with parts of each reply in our own plain wording. This shows how
+much each group of our checks keeps open, whatever model reads.
+"""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+import csv
+from datetime import datetime
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import shutil
+import time
+
+import yaml
+
+from datagen import crm_export
+from datagen.crm_export import AFTER_ARRIVAL, STATUS_WORDS
+from evaluator.analysis import analyze_loaded
+from evaluator.claim_reader import BoundedClaimReader, EtaReading, OllamaClaimReader, ReplyClaims, StatusClaim
+from evaluator.company_criteria import load_criteria, policy_for
+from evaluator.exports import NOT_JUDGED, load_exports
+from evaluator.value import value
+from fields import get_field
+from pilot.salesforce import convert
+from pilot.topic_reader import TopicReader
+from validation import recalculate
+from validation.whole_system import ROOT, STAFF, WORLDS, Truth, build, conclusions, prices
+
+MODEL = "qwen2.5:7b-instruct"
+MONEY = ("ai_invoice.csv", "ai_invoice_reconciliation.csv", "cost_parameters.json")
+GROUPS = ("case_routing.csv", "allocations.csv", "experiment_manifest.json", "rollout_log.csv")
+PER_CASE = ("AgentWork.csv", "agent_runs.json")
+# What the company leaves out at each level of docs/COMPANY_DATA_PROFILE.md, section 3.
+LEVELS = {
+    "3, every file": (), "3, only what we ask for": PER_CASE, "2, no money": PER_CASE + MONEY,
+    "1, no groups": PER_CASE + MONEY + GROUPS, "1, latest tracking only": PER_CASE + MONEY + GROUPS,
+}
+# A reader without mistakes, and the parts of each reply that are put in our own plain wording first.
+PLAIN = {"perfect reader": (), "perfect reader, any status wording": ("status",), "perfect reader, any exact time": ("exact",),
+         "perfect reader, both": ("status", "exact"), "perfect reader, both and dates without an hour": ("status", "exact", "date_only")}
+READERS = ("fixed rules", "local AI", *PLAIN, "our columns")
+RUNS = [("3, every file", reader) for reader in READERS] + [(level, "local AI") for level in list(LEVELS)[1:]]
+VERDICT = {"resolved": "solved", "failed": "failed", "closed_unresolved": "failed", "escalated_open": "still open"}
+
+
+# ---------------------------------------------------------------- the readers
+
+
+class Saved:
+    """Keeps each raw answer of the local model, with the time it took. Every check on the answer still runs."""
+
+    def keep(self, path, ask=True):
+        self.path, self.may_ask, self.answers = Path(path), ask, {}
+        self.used, self.missing = {}, 0
+        for line in self.path.read_text(encoding="utf-8").split("\n") if self.path.is_file() else ():
+            if line:
+                entry = json.loads(line)
+                self.answers[entry["key"]] = entry
+        return self
+
+    def _ready(self):
+        return not self.may_ask or super()._ready()
+
+    def _structured_chat(self, message, prompt, schema, *, num_predict, options=None):
+        key = sha256(json.dumps([self.model, prompt, schema, num_predict, options, message], ensure_ascii=False).encode("utf-8")).hexdigest()
+        if key not in self.answers:
+            if not self.may_ask:
+                self.missing += 1
+                raise ValueError("The model was never asked about this text.")
+            start = time.time()
+            try:
+                answer = super()._structured_chat(message, prompt, schema, num_predict=num_predict, options=options)
+            except ValueError:  # an answer that breaks the format is an answer; a lost connection is not
+                answer = None
+            self.answers[key] = {"key": key, "answer": answer, "seconds": round(time.time() - start, 2)}
+            with self.path.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps(self.answers[key], ensure_ascii=False) + "\n")
+        self.used[key] = self.answers[key]["seconds"]
+        if self.answers[key]["answer"] is None:
+            raise ValueError("The answer did not follow the format.")
+        return self.answers[key]["answer"]
+
+
+class SavedReplies(Saved, OllamaClaimReader):
+    pass
+
+
+class SavedTopics(Saved, TopicReader):
+    pass
+
+
+class PerfectReader(BoundedClaimReader):
+    """Quotes the sentences that the generator wrote. Shows what today's checks do with a reader without mistakes."""
+
+    provider, max_reads_allowed = "answer key", 100_000
+
+    def __init__(self, replies, setup):
+        super().__init__("none", max_reads=self.max_reads_allowed, setup=setup)
+        self.known = {" ".join(row["message_text"].split()): row for row in replies}
+
+    def _subject(self, sentence):
+        """The thing that the sentence speaks about, in the names of the field setup. A booking number alone names the shipment."""
+        named = [name for name, words in self.setup.subject_terms.items() if re.search(rf"\b{words}\b", sentence, re.IGNORECASE)]
+        return named[0] if len(named) == 1 else "shipment"
+
+    def _row(self, message):
+        return self.known.get(" ".join(message.split()))
+
+    def _read(self, message):
+        row = self._row(message)
+        if not row or not row["status_text"] or not row["claimed_status"]:
+            return ReplyClaims()
+        reference = row["shipment_reference"] if row["shipment_reference"] in row["status_text"] else None
+        claims = [StatusClaim(row["claimed_status"], self._subject(row["status_text"]), row["status_text"], reference)]
+        if row["reports_arrival"] and row["claimed_status"] != "arrived":  # "It arrived on 7 February." is a statement too
+            claims.append(StatusClaim("arrived", self._subject(row["eta_text"]), row["eta_text"]))
+        return ReplyClaims(status_claims=tuple(claims))
+
+    def _read_eta(self, question, message):
+        row = self._row(message)
+        if not row or not row["claimed_eta"]:
+            return EtaReading(intent="other", request_quote=question[:500])
+        if row["reports_arrival"]:  # the task says that a past arrival is not an estimate
+            return EtaReading(intent="arrival_time", request_quote=question[:500])
+        return EtaReading(intent="arrival_time", response="provided", request_quote=question[:500], reply_quote=row["eta_text"])
+
+
+# ---------------------------------------------------------------- a company and its files
+
+
+def rows(path):
+    with Path(path).open(encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def write_criteria(path):
+    """The example document, with the names of all ports so that a local time in a reply can be understood."""
+    zones = {"LBBEY": "Asia/Beirut", "AEJEA": "Asia/Dubai", "SAJED": "Asia/Riyadh", "EGPSD": "Africa/Cairo", "FRMRS": "Europe/Paris",
+             "CNSHA": "Asia/Shanghai", "SGSIN": "Asia/Singapore", "NLRTM": "Europe/Amsterdam"}
+    entries = yaml.safe_load((ROOT / "fields" / "shipping" / "criteria.example.yaml").read_text(encoding="utf-8"))
+    entries["places"] = {code: {"name": crm_export.PORTS[code][0], "timezone": zone} for code, zone in zones.items()}
+    path.write_text(yaml.safe_dump(entries, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def latest_only(path):
+    """Tracking that overwrites itself: only the last record of each event is left."""
+    last = {}
+    for event in sorted(json.loads(path.read_text(encoding="utf-8")), key=lambda event: event["event_created_datetime"]):
+        last[event["booking_ref"], event["container_ref"], event["event_type"], event["event_type_code"]] = event
+    path.write_text(json.dumps(list(last.values())), encoding="utf-8")
+
+
+def make(out, world, seed, replies):
+    """The CRM files of one synthetic company at every level. Returns its folder."""
+    folder = Path(out) / f"{world}_{seed}"
+    build(folder, world, seed)
+    crm_export.build(folder / "seen", folder / "crm", phrases="unseen", seed=seed, replies=replies, platform=True)
+    write_criteria(folder / "criteria.yaml")
+    for level, left_out in LEVELS.items():
+        shutil.copytree(folder / "crm" / "source", folder / level / "crm", ignore=shutil.ignore_patterns(*left_out))
+        if "latest" in level:
+            latest_only(folder / level / "crm" / "tracking_events.json")
+    return folder
+
+
+def ask(folder, model, readings):
+    """Convert each level and let the local model read every message once. The only part that needs the model."""
+    topics = SavedTopics(model, max_reads=SavedTopics.max_reads_allowed).keep(readings)
+    for level in LEVELS:
+        convert(folder / level / "crm", folder / level / "exports", topics)
+    reader = SavedReplies(model, max_reads=SavedReplies.max_reads_allowed, setup=get_field()).keep(readings)
+    if problem := reader.check_ready():
+        raise SystemExit(problem)
+    for level in LEVELS:
+        data, policy, _ = opened(folder, level)
+        analyze_loaded(data, policy, claim_reader=reader)  # it also looks at each enquiry as it stood after the first reply
+        if reader.failures["transport_error"]:
+            raise SystemExit("The local model stopped answering. Start it and run the same command again.")
+    return {"topic_reads": len(topics.used), "reply_reads": len(reader.used),
+            "seconds": round(sum(topics.used.values()) + sum(reader.used.values()))}
+
+
+def opened(folder, level):
+    criteria = load_criteria(folder / "criteria.yaml")
+    policy = policy_for(criteria, json.loads((ROOT / "evaluator" / "policy.json").read_text(encoding="utf-8")))
+    return load_exports(folder / level / "exports", analysis=True, require_approval=False), policy, criteria
+
+
+# ---------------------------------------------------------------- the truth, by the case numbers of the CRM
+
+
+class CaseTruth(Truth):
+    def __init__(self, folder):
+        super().__init__(folder / "seen")
+        cases = rows(folder / "crm" / "ground_truth" / "enquiries.csv")
+        self.case = {row["enquiry_id"]: row["case_id"] for row in cases}
+        self.contact = {row["case_id"]: row for row in cases}
+        self.answers = {row["message_id"]: row for row in rows(folder / "crm" / "ground_truth" / "replies.csv")}
+        # What was said on the phone is not in the files, so its errors are not part of the value that we look for.
+        spoken = {row["enquiry_id"] for row in cases if row["channel"] == "voice"}
+        written = {**self.tables, "responses": [row for row in self.tables["responses"] if row["enquiry_id"] not in spoken]}
+        self.all_costs = {self.case[root]: (group, recalculate.total(amounts))
+                          for root, (group, amounts) in recalculate.costs(written, settle=True).items()}
+
+    def only(self, judged):
+        self.costs = {case: cost for case, cost in self.all_costs.items() if case in judged}
+
+
+# ---------------------------------------------------------------- one level, one reader
+
+
+def why_open(result):
+    """The checks that keep one contact unknown, in plain words."""
+    last, found = result["verification"]["last_reply"], []
+    if last is None:
+        return ["no reply that answers"]
+    reply = next(one for one in result["verification"]["replies"] if one["response_id"] == last["response_id"])
+    unknown = {name: one for name, one in reply["criteria"].items() if one["status"] == "unknown"}
+    if "shipment_identity" in unknown:
+        found.append("which shipment was asked about")
+    elif last["verdict"] != "supported" and not unknown and not any(one["status"] in {"unmet", "measured"} for one in reply["criteria"].values()):
+        found.append("nothing in the reply could be checked")
+    else:
+        if reply["claim_read_state"] not in {None, "extracted"}:
+            found.append("the AI could not read the reply")
+        if "milestone_status" in unknown:
+            found.append("the status in the reply")
+        if {"eta_accuracy", "eta_request_answered"} & set(unknown):
+            found.append("the arrival time in the reply")
+        if "sent_action_claim" in unknown:
+            found.append("an action in the reply")
+        if any(name == "eta_accuracy" and one["status"] in {"unmet", "measured"} for name, one in reply["criteria"].items()):
+            found.append("whether a difference in the arrival time matters")
+    if last["verdict"] == "supported":
+        steps = [one["status"] for name, one in result["criteria"].items() if name in {"initial_escalation", "escalation_deadline", "follow_up_deadline"}]
+        if result["verification"]["escalation"]["required"] is None:
+            found.append("whether the case had to be passed on")
+        elif result["verification"]["escalation"]["required"]:
+            found.append("how the case that was passed on ended" if steps and set(steps) == {"met"} else "whether the case was passed on in time")
+        if result["verification"]["repeat_contact"].get("same_unresolved_request") is None:
+            found.append("whether the customer asked again")
+    return found or ["something else"]
+
+
+def use_our_columns(data, truth):
+    """Give the replies our own columns and tidy wording again, as in the trials of stage 3."""
+    sent = {row["response_id"]: truth.answers[row["response_id"]] for row in data.tables["responses"]}
+    for row in data.tables["responses"]:
+        known = sent[row["response_id"]]
+        row.update({key: known[key] for key in ("claimed_status", "claimed_eta", "shipment_reference")})
+        if known["response_id"]:
+            tidy = truth.replies[known["response_id"]]["message_text"]
+            for run in data.tables.get("agent_runs", ()):
+                if run["enquiry_id"] == row["enquiry_id"] and run["response_text"] == row["message_text"]:
+                    run["response_text"] = tidy
+            row["message_text"] = tidy
+    data.reviewed_synthetic_fixture = "our columns"
+
+
+def reports_arrival(answer, sent_at):
+    """True if the second sentence says that the ship arrived. Before that it gives an estimate."""
+    return bool(answer["claimed_eta"] and answer["eta_text"] and answer["claimed_status"] in AFTER_ARRIVAL
+                and datetime.fromisoformat(answer["claimed_eta"]) <= datetime.fromisoformat(sent_at))
+
+
+def never_checked(result, answer):
+    """The facts in the last reply that no check settled, although the enquiry counts as solved."""
+    last = result["verification"]["last_reply"]
+    criteria = next(one for one in result["verification"]["replies"] if one["response_id"] == last["response_id"])["criteria"]
+    return [name for name, check, stated in (("status", "milestone_status", answer["claimed_status"]), ("arrival time", "eta_accuracy", answer["claimed_eta"]))
+            if stated and criteria.get(check, {}).get("status") not in {"met", "unmet", "measured"}]
+
+
+def in_plain_words(data, truth, parts):
+    """Rewrite these parts of each reply in our own plain wording. Returns the answer key of the new texts."""
+    known = []
+    for row in data.tables["responses"]:
+        answer, old, new = dict(truth.answers[row["response_id"]]), row["message_text"], row["message_text"]
+        changes = {}
+        if "status" in parts and answer["claimed_status"] and answer["status_text"]:
+            changes["status_text"] = f"Shipment {answer['shipment_reference']} {STATUS_WORDS.get(answer['claimed_status'], 'is booked')}."
+        if answer["eta_precision"] in parts and answer["claimed_eta"] and answer["eta_text"]:
+            changes["eta_text"] = f"The estimated arrival is {answer['claimed_eta']}."
+        for name, plain in changes.items():
+            new = new.replace(answer[name], plain)
+        for run in data.tables.get("agent_runs", ()):
+            if run["enquiry_id"] == row["enquiry_id"] and run["response_text"] == old:
+                run["response_text"] = new
+        row["message_text"] = new
+        known.append({**answer, **changes, "message_text": new,
+                      "reports_arrival": "eta_text" not in changes and reports_arrival(answer, row["sent_at"])})
+    return known
+
+
+def measure(folder, world, level, who, model, readings):
+    start, (data, policy, criteria), truth, reader = time.time(), opened(folder, level), CaseTruth(folder), None
+    report = json.loads((folder / level / "exports" / "conversion_report.json").read_text(encoding="utf-8"))
+    if who == "local AI":
+        reader = SavedReplies(model, max_reads=SavedReplies.max_reads_allowed, setup=get_field()).keep(readings, ask=False)
+    elif who in PLAIN:
+        reader = PerfectReader(in_plain_words(data, truth, PLAIN[who]), get_field())
+    elif who == "our columns":
+        use_our_columns(data, truth)
+    judged = {row["enquiry_id"]: row for row in data.tables["enquiries"] if row["enquiry_type"] in {"status", "delay"}}
+    truth.only(judged)
+    today = WORLDS[world].get("today", STAFF)
+    if "case_routing.csv" not in LEVELS[level]:
+        analysis, worth = conclusions(data, policy, criteria, today, None, truth, reader)
+    else:  # no file names a group, so there is nothing to compare
+        analysis = json.loads(json.dumps(analyze_loaded(data, policy, claim_reader=reader)))
+        try:
+            value(analysis, prices(), today=today, evidence="illustrative")
+        except ValueError as refusal:
+            worth = {"options": {}, "inside": {}, "ranking": {"next_step": f"refused: {refusal}"}}
+    if reader is not None and getattr(reader, "missing", 0):
+        raise RuntimeError(f"{reader.missing} texts at level {level} were never shown to the model.")
+    contacts, last_reply = [], {}
+    for row in sorted(data.tables["responses"], key=lambda row: row["sent_at"]):
+        if row["purpose"] != "clarification":
+            last_reply[row["enquiry_id"]] = truth.answers[row["response_id"]]
+    for result in analysis["enquiries"]:
+        case, state = result["enquiry_id"], result["outcome"]["state"]
+        if case not in judged:
+            continue
+        known, answer = truth.contact[case], last_reply.get(case, {})
+        verdict = VERDICT.get(state, "unknown")
+        contacts.append({
+            "case": case, "verdict": verdict, "state": state, "language": known["language"], "arrival": answer.get("eta_precision", "no answer"),
+            "truth": VERDICT[known["true_outcome"]] if known["enquiry_type"] in {"status", "delay"} else "out of scope",
+            "asked_again": truth.rows[known["enquiry_id"]]["repeat_contact"] == "True",
+            "why": why_open(result) if verdict == "unknown" else [],
+            "never_checked": never_checked(result, truth.answers[result["verification"]["last_reply"]["response_id"]]) if verdict == "solved" else []})
+    return {"level": level, "reader": who, "seconds": round(time.time() - start, 1), "cases": report["customer_cases"],
+            "not_judged": report["needs_review_by_reason"], "contacts": contacts, "worth": worth,
+            "comparisons": {f"{one['comparator']} to {one['candidate']}": one["validation"]["status"] for one in analysis["comparison_records"]}}
+
+
+def reading_errors(folder, model, readings):
+    """The model against the answer key, reply by reply, before any rule of ours.
+
+    A reply such as "Unloading is finished. It arrived on 7 February." states two things. Both are right.
+    """
+    truth, reader = CaseTruth(folder), SavedReplies(model, max_reads=SavedReplies.max_reads_allowed, setup=get_field()).keep(readings, ask=False)
+    found = Counter()
+    for row in rows(folder / "3, every file" / "exports" / "responses.csv"):
+        known = truth.answers[row["response_id"]]
+        if not known["claimed_status"]:
+            continue
+        read = reader(row["message_text"])
+        if reader.missing:  # never shown to the model, because the shipment was unknown
+            reader.missing = 0
+            continue
+        stated = {claim.status for claim in read.status_claims
+                  if not (claim.status == "arrived" != known["claimed_status"] and reports_arrival(known, row["sent_at"])
+                          and " ".join(claim.quote.split()).strip(" .") in " ".join(known["eta_text"].split()))}
+        found[known["language"], "right" if stated == {known["claimed_status"]} else "refused" if read.state != "extracted"
+              else "missed" if not stated else "wrong"] += 1
+    return {f"{language}: {result}": count for (language, result), count in sorted(found.items())}
+
+
+# ---------------------------------------------------------------- the table
+
+
+def table(trials):
+    """One row per level and reader, over all trials."""
+    lines = []
+    for level, who in RUNS:
+        runs = [run for trial in trials for run in trial["runs"] if (run["level"], run["reader"]) == (level, who)]
+        contacts = [one for run in runs for one in run["contacts"] if one["truth"] != "out of scope"]
+        count = Counter((one["verdict"], one["truth"]) for one in contacts)
+        missed = [one for one in contacts if (one["verdict"], one["truth"]) == ("solved", "failed")]
+        why, alone = Counter(), Counter()
+        for one in contacts:
+            why.update(one["why"])
+            alone.update(one["why"] if len(one["why"]) == 1 else ())
+        options = [{"option": name, **{key: found.get(key) for key in ("status", "reason", "finding", "saving", "true_saving", "not_settled_because")}}
+                   for run in runs for name, found in run["worth"]["options"].items()]
+        lines.append({
+            "level": level, "reader": who, "judged": len(contacts), "out_of_scope_judged": sum(len(run["contacts"]) for run in runs) - len(contacts),
+            "right": sum(one["verdict"] == one["truth"] for one in contacts), "false_alarm": count["failed", "solved"],
+            "solved_with_a_fact_never_checked": sum(bool(one["never_checked"]) for one in contacts),
+            "never_checked": dict(Counter(name for one in contacts for name in one["never_checked"])),
+            "missed_failure": len(missed), "missed_and_asked_again": sum(one["asked_again"] for one in missed),
+            "unknown": sum(one["verdict"] == "unknown" for one in contacts), "verdict_and_truth": {" / ".join(key): number for key, number in count.most_common()},
+            "true_failures": sum(one["truth"] == "failed" for one in contacts), "true_failures_found": count["failed", "failed"],
+            "why_unknown": dict(why.most_common()), "only_reason": dict(alone.most_common()),
+            "costs_inside": dict(sum((Counter(run["worth"]["inside"]) for run in runs), Counter())),
+            "options": options, "next_step": [run["worth"]["ranking"]["next_step"] for run in runs], "comparisons": [run["comparisons"] for run in runs]})
+        for key, values in (("language", ("en", "fr", "ar")), ("arrival", ("exact", "date_only", "unavailable"))):
+            lines[-1][key] = {value: dict(Counter("right" if one["verdict"] == one["truth"] else "unknown" if one["verdict"] == "unknown" else "wrong"
+                                                  for one in contacts if one[key] == value)) for value in values}
+    return lines
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--out", type=Path, required=True, help="New folder outside the repository.")
+    parser.add_argument("--readings", type=Path, required=True, help="File that keeps the answers of the model.")
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--worlds", nargs="+", choices=WORLDS, default=["as_demo", "clearly_better"])
+    parser.add_argument("--seeds", type=int, default=1)
+    parser.add_argument("--first-seed", type=int, default=20000)
+    parser.add_argument("--replies", choices=["first", "second"], default="first", help="Set of reply wordings. The second is for the final test only.")
+    parser.add_argument("--processes", type=int, default=5)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True)
+    trials = [{"world": world, "seed": args.first_seed + number} for number in range(args.seeds) for world in args.worlds]
+    start = time.time()
+    with ProcessPoolExecutor(args.processes) as pool:
+        folders = list(pool.map(make, *zip(*((args.out, trial["world"], trial["seed"], args.replies) for trial in trials))))
+    print(f"{len(trials)} companies after {time.time() - start:.0f} s", flush=True)
+    for trial, folder in zip(trials, folders):
+        trial["asked"] = ask(folder, args.model, args.readings)
+        print(f"{folder.name}: {trial['asked']}, {time.time() - start:.0f} s", flush=True)
+    with ProcessPoolExecutor(args.processes) as pool:
+        for trial, folder in zip(trials, folders):
+            trial["jobs"] = [pool.submit(measure, folder, trial["world"], level, who, args.model, args.readings) for level, who in RUNS]
+            trial["reading"] = pool.submit(reading_errors, folder, args.model, args.readings)
+        for trial in trials:
+            trial["runs"], trial["reading"] = [job.result() for job in trial.pop("jobs")], trial["reading"].result()
+    lines = table(trials)
+    (args.out / "result.json").write_text(json.dumps({"table": lines, "trials": trials}, indent=1, ensure_ascii=False), encoding="utf-8")
+    for trial in trials:
+        first = trial["runs"][0]
+        print(json.dumps({"world": trial["world"], "seed": trial["seed"], "cases": first["cases"], NOT_JUDGED: first["not_judged"],
+                          "asked": trial["asked"], "reading": trial["reading"]}))
+    for line in lines:
+        print(json.dumps(line, ensure_ascii=False))
+    print(f"{time.time() - start:.0f} s")
+
+
+if __name__ == "__main__":
+    main()

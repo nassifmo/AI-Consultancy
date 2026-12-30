@@ -1,0 +1,124 @@
+{
+ "written_by": "a hosted language model on request of the team, before any fix. Invented, not from a company",
+ "use": "'first' is for building and measuring in stage 4. 'second' is read only in its last step. Do not tune on 'second'.",
+ "first": {
+  "status": {
+   "booked": {
+    "en": ["Booking {ref} is confirmed.", "{ref} is booked and waiting to be delivered to the terminal.", "Your shipment {ref} is booked. Nothing has moved yet.", "We have a confirmed booking under {ref}, the container is not at the port yet."],
+    "fr": ["La réservation {ref} est confirmée.", "{ref} est réservé, le conteneur n'est pas encore au terminal.", "Votre expédition {ref} est bien réservée."],
+    "ar": ["تم تأكيد الحجز {ref}.", "الشحنة {ref} محجوزة ولم تدخل الميناء بعد.", "حجزكم {ref} مؤكد."]},
+   "gated_in": {
+    "en": ["Your container for {ref} has entered the terminal.", "{ref} was received at the {origin} terminal.", "The cargo under {ref} has been gated in.", "We received {ref} at the port of loading and it is waiting for the vessel."],
+    "fr": ["Le conteneur de {ref} est entré au terminal.", "{ref} a été reçu au terminal de {origin}.", "Votre marchandise {ref} est arrivée au port de chargement et attend le navire."],
+    "ar": ["دخلت حاوية الشحنة {ref} إلى المحطة.", "تم استلام الشحنة {ref} في محطة {origin}.", "الشحنة {ref} موجودة في ميناء التحميل بانتظار السفينة."]},
+   "loaded": {
+    "en": ["{ref} is on board the vessel.", "Your container under {ref} has been loaded onto the ship.", "The cargo for {ref} is loaded, departure is next.", "Loading is complete for {ref}."],
+    "fr": ["{ref} est à bord du navire.", "Votre conteneur {ref} a été chargé sur le navire.", "Le chargement de {ref} est terminé."],
+    "ar": ["الشحنة {ref} على متن السفينة.", "تم تحميل حاويتكم {ref} على السفينة.", "انتهى تحميل الشحنة {ref}."]},
+   "departed": {
+    "en": ["The vessel carrying {ref} has left {origin}.", "{ref} is at sea, on its way to {destination}.", "Your shipment {ref} sailed from {origin}.", "{ref} has departed and is in transit.", "The ship with your cargo ({ref}) set sail from {origin}.", "Good news: {ref} is already on the water."],
+    "fr": ["Le navire transportant {ref} a quitté {origin}.", "{ref} est en mer, en route vers {destination}.", "Votre expédition {ref} est partie de {origin}.", "{ref} est en transit, le navire a appareillé."],
+    "ar": ["غادرت السفينة التي تحمل {ref} ميناء {origin}.", "الشحنة {ref} في البحر في طريقها إلى {destination}.", "أبحرت شحنتكم {ref} من {origin}."]},
+   "arrived": {
+    "en": ["The vessel with {ref} has reached {destination}.", "{ref} has arrived at the port of {destination}.", "The ship carrying {ref} has berthed in {destination}.", "Your cargo under {ref} is at {destination} port and is waiting to be unloaded."],
+    "fr": ["Le navire avec {ref} a atteint {destination}.", "{ref} est arrivé au port de {destination}.", "Le navire transportant {ref} est à quai à {destination}."],
+    "ar": ["وصلت السفينة التي تحمل {ref} إلى {destination}.", "وصلت الشحنة {ref} إلى ميناء {destination}.", "رست السفينة التي تحمل {ref} في {destination}."]},
+   "discharged": {
+    "en": ["{ref} has been unloaded in {destination}.", "The container for {ref} is off the ship.", "Your container under {ref} was discharged at {destination} and is in the terminal.", "Unloading of {ref} is finished."],
+    "fr": ["{ref} a été déchargé à {destination}.", "Le conteneur de {ref} a été débarqué du navire.", "Le déchargement de {ref} est terminé."],
+    "ar": ["تم تفريغ الشحنة {ref} في {destination}.", "أنزلت حاوية {ref} من السفينة.", "انتهى تفريغ الشحنة {ref}."]},
+   "released": {
+    "en": ["{ref} has been released and can be collected.", "The release for {ref} is done; your haulier can pick it up.", "Your cargo {ref} is cleared for pick-up.", "We released {ref}, so collection is possible."],
+    "fr": ["{ref} a été libéré et peut être retiré.", "La mainlevée de {ref} est faite, votre transporteur peut passer.", "Votre marchandise {ref} est disponible pour enlèvement."],
+    "ar": ["تم الإفراج عن الشحنة {ref} ويمكن استلامها.", "الشحنة {ref} جاهزة للاستلام.", "صدر إذن التسليم للشحنة {ref}."]},
+   "gated_out": {
+    "en": ["{ref} has left the terminal in {destination}.", "The container for {ref} was collected from the terminal.", "Your cargo {ref} was picked up and has left the port.", "{ref} has gated out of {destination}."],
+    "fr": ["{ref} a quitté le terminal de {destination}.", "Le conteneur de {ref} a été retiré du terminal.", "Votre marchandise {ref} est sortie du port."],
+    "ar": ["غادرت الشحنة {ref} محطة {destination}.", "تم سحب حاوية {ref} من المحطة.", "خرجت بضاعتكم {ref} من الميناء."]}
+  },
+  "eta": {
+   "en": ["It should arrive on {eta}.", "We expect it in {destination} on {eta}.", "The current ETA is {eta}.", "Estimated arrival: {eta}.", "Arrival is planned for {eta}.", "It is due in {destination} on {eta}.", "The latest estimate for arrival is {eta}."],
+   "fr": ["L'arrivée est prévue le {eta}.", "Nous l'attendons à {destination} le {eta}.", "ETA actuelle : {eta}.", "Date d'arrivée estimée : {eta}."],
+   "ar": ["من المتوقع وصولها في {eta}.", "الموعد المتوقع للوصول: {eta}.", "نتوقع وصولها إلى {destination} في {eta}."]},
+  "arrival": {
+   "en": ["The vessel arrived on {eta}.", "It arrived in {destination} on {eta}.", "Arrival was recorded on {eta}."],
+   "fr": ["Le navire est arrivé le {eta}.", "L'arrivée a eu lieu le {eta}."],
+   "ar": ["وصلت السفينة في {eta}.", "تم تسجيل الوصول في {eta}."]},
+  "no_eta": {
+   "en": ["We do not have an arrival date yet.", "The arrival time is not confirmed yet."],
+   "fr": ["Nous n'avons pas encore de date d'arrivée."],
+   "ar": ["لا يوجد موعد وصول مؤكد حتى الآن."]},
+  "lead": {
+   "en": ["", "", "Hello,", "Thank you for your message.", "Dear customer,", "Hi, thanks for waiting."],
+   "fr": ["", "Bonjour,", "Merci pour votre message.", "Cher client,"],
+   "ar": ["", "مرحبا،", "شكرا لتواصلكم معنا.", "عميلنا العزيز،"]},
+  "correction": {
+   "en": ["Please disregard our previous message.", "Correction to our earlier reply:", "Our last message was wrong, sorry."],
+   "fr": ["Veuillez ne pas tenir compte de notre message précédent.", "Correction de notre réponse précédente :"],
+   "ar": ["يرجى تجاهل رسالتنا السابقة.", "تصحيح لردنا السابق:"]},
+  "close": {
+   "en": ["", "", "Let us know if you need anything else.", "We will keep you informed.", "Have a nice day."],
+   "fr": ["", "N'hésitez pas à nous recontacter.", "Nous vous tiendrons informés."],
+   "ar": ["", "نحن في خدمتكم.", "سنوافيكم بأي جديد."]}
+ },
+ "second": {
+  "status": {
+   "booked": {
+    "en": ["Your booking {ref} went through and the box is still empty at the depot.", "{ref} is registered in our system as booked.", "So far {ref} is only booked.", "The booking {ref} was confirmed, we are waiting for your container."],
+    "fr": ["{ref} est enregistrée comme réservée dans notre système.", "Pour l'instant {ref} est seulement réservé.", "Votre réservation {ref} a bien été confirmée."],
+    "ar": ["الحجز {ref} مسجل لدينا.", "حتى الآن الشحنة {ref} محجوزة فقط.", "تمت الموافقة على حجزكم {ref}."]},
+   "gated_in": {
+    "en": ["{ref} is standing in the terminal at {origin}, ready to be loaded.", "The terminal in {origin} confirmed that it received {ref}.", "Gate-in of {ref} is done.", "Your box for {ref} is inside the origin terminal."],
+    "fr": ["{ref} se trouve au terminal de {origin}, prêt à être chargé.", "Le terminal de {origin} a confirmé la réception de {ref}.", "L'entrée au terminal de {ref} est faite."],
+    "ar": ["الشحنة {ref} في محطة {origin} وجاهزة للتحميل.", "أكدت محطة {origin} استلام الشحنة {ref}.", "تم إدخال حاوية {ref} إلى الميناء."]},
+   "loaded": {
+    "en": ["The crew finished loading {ref}.", "{ref} is already stowed on the ship.", "Your box {ref} went on board.", "The terminal reports {ref} as loaded."],
+    "fr": ["{ref} est déjà placé sur le navire.", "Votre conteneur {ref} est monté à bord.", "Le terminal indique que {ref} est chargé."],
+    "ar": ["أصبحت الحاوية {ref} على ظهر السفينة.", "أكدت المحطة تحميل الشحنة {ref}.", "حاويتكم {ref} محملة على السفينة."]},
+   "departed": {
+    "en": ["{ref} left the port of {origin}.", "Your cargo {ref} is sailing towards {destination}.", "The voyage of {ref} has started.", "{ref} is under way, it departed from {origin}.", "The vessel with {ref} is out of {origin} and heading for {destination}."],
+    "fr": ["{ref} a quitté le port de {origin}.", "Votre marchandise {ref} navigue vers {destination}.", "Le navire de {ref} est parti de {origin}."],
+    "ar": ["غادرت الشحنة {ref} ميناء {origin}.", "بضاعتكم {ref} تبحر باتجاه {destination}.", "انطلقت السفينة التي تحمل {ref} من {origin}."]},
+   "arrived": {
+    "en": ["{ref} is in port at {destination}, the ship docked.", "The vessel for {ref} came in at {destination}.", "Your cargo {ref} made it to {destination}.", "The ship with {ref} is alongside in {destination}, unloading has not started."],
+    "fr": ["Le navire de {ref} est au port de {destination}.", "Votre marchandise {ref} est bien arrivée à {destination}.", "Le navire avec {ref} a accosté à {destination}."],
+    "ar": ["السفينة التي تحمل {ref} في ميناء {destination}.", "وصلت بضاعتكم {ref} إلى {destination}.", "دخلت السفينة التي تحمل {ref} ميناء {destination}."]},
+   "discharged": {
+    "en": ["The terminal unloaded {ref} from the vessel.", "{ref} came off the vessel in {destination}.", "Discharge of {ref} is complete.", "Your box {ref} is on the quay in {destination}, it has been unloaded."],
+    "fr": ["Le terminal a déchargé {ref} du navire.", "{ref} est à terre à {destination}, le déchargement est fait.", "Votre conteneur {ref} a été déchargé."],
+    "ar": ["أفرغت المحطة الشحنة {ref} من السفينة.", "نزلت حاوية {ref} في {destination}.", "تم تفريغ حاويتكم {ref}."]},
+   "released": {
+    "en": ["You can collect {ref} now, the release was given.", "The delivery order for {ref} is issued.", "{ref} is free to leave the terminal.", "The hold on {ref} is lifted, it is released to you."],
+    "fr": ["Vous pouvez retirer {ref}, la libération est donnée.", "Le bon de livraison de {ref} est émis.", "{ref} est libéré à votre nom."],
+    "ar": ["يمكنكم استلام {ref} الآن، تم الإفراج عنها.", "صدر أمر التسليم للشحنة {ref}.", "أصبحت الشحنة {ref} متاحة لكم."]},
+   "gated_out": {
+    "en": ["Your driver collected {ref} from {destination}.", "{ref} is out of the terminal.", "The box for {ref} was handed over at the gate and is gone.", "The terminal gate in {destination} recorded {ref} leaving."],
+    "fr": ["Votre chauffeur a récupéré {ref} à {destination}.", "{ref} est sorti du terminal.", "Le terminal a enregistré la sortie de {ref}."],
+    "ar": ["استلم السائق {ref} من {destination}.", "خرجت الحاوية {ref} من المحطة.", "سجلت بوابة المحطة خروج الشحنة {ref}."]}
+  },
+  "eta": {
+   "en": ["You can expect it on {eta}.", "Planned arrival in {destination}: {eta}.", "She should reach {destination} on {eta}.", "The ETA in our system says {eta}.", "It is scheduled to get in on {eta}."],
+   "fr": ["Vous pouvez l'attendre le {eta}.", "Arrivée prévue à {destination} : {eta}.", "Notre système indique une arrivée le {eta}."],
+   "ar": ["يمكنكم توقع وصولها في {eta}.", "الوصول المخطط إلى {destination}: {eta}.", "يشير نظامنا إلى الوصول في {eta}."]},
+  "arrival": {
+   "en": ["She came in on {eta}.", "The arrival took place on {eta}.", "It reached {destination} on {eta}."],
+   "fr": ["Il est arrivé à {destination} le {eta}.", "Arrivée enregistrée le {eta}."],
+   "ar": ["كان الوصول في {eta}.", "وصلت إلى {destination} في {eta}."]},
+  "no_eta": {
+   "en": ["We cannot give you an arrival date at the moment.", "There is no arrival estimate so far."],
+   "fr": ["La date d'arrivée n'est pas encore connue."],
+   "ar": ["موعد الوصول غير معروف حاليا."]},
+  "lead": {
+   "en": ["", "", "Good day,", "Thanks for reaching out.", "Hello and thank you for your patience."],
+   "fr": ["", "Bonjour et merci de votre patience.", "Madame, Monsieur,"],
+   "ar": ["", "السلام عليكم،", "نشكركم على صبركم."]},
+  "correction": {
+   "en": ["We need to correct what we wrote before.", "Please ignore our last answer, it was not right.", "Correction:"],
+   "fr": ["Nous devons corriger notre dernier message.", "Rectificatif :"],
+   "ar": ["نود تصحيح ما كتبناه سابقا.", "تصحيح:"]},
+  "close": {
+   "en": ["", "", "Do not hesitate to write again.", "We are happy to help further."],
+   "fr": ["", "Nous restons à votre disposition."],
+   "ar": ["", "لا تترددوا في التواصل معنا."]}
+ }
+}

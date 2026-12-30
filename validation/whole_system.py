@@ -200,8 +200,8 @@ def person(truth, wrong_share, seed):
 # ---------------------------------------------------------------- one company through the whole system
 
 
-def conclusions(data, policy, criteria, today, findings, truth):
-    analysis = json.loads(json.dumps(analyze_loaded(data, policy, findings=findings)))
+def conclusions(data, policy, criteria, today, findings, truth, reader=None):
+    analysis = json.loads(json.dumps(analyze_loaded(data, policy, findings=findings, claim_reader=reader)))
     worth = value(analysis, prices(), today=today, evidence="illustrative")
     ranking = rank(analysis, criteria, today=today, prices=prices(), evidence="illustrative")
     inside = Counter()

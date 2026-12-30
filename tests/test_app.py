@@ -41,6 +41,7 @@ class InterfaceTests(unittest.TestCase):
         class FixtureReader:
             provider = "ollama"
             reads = 1
+            max_reads_allowed = 100
 
             def __init__(self, model, *, max_reads):
                 self.model, self.max_reads = model, max_reads

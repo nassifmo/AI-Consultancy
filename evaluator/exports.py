@@ -48,6 +48,9 @@ CONVERSATION_TABLES = {
     "messages": ("messages.csv", ("message_id", "conversation_id", "sent_at", "sender_side")),
 }
 ALL_TABLES = TABLES | ANALYSIS_TABLES | CONVERSATION_TABLES
+# The enquiry type of a contact that happened but whose words are not in the records, such as a phone call.
+# It is never judged. Its staff time, its AI use and the fact that the customer came back still count.
+NOT_JUDGED = "not_judged"
 ANALYSIS_KEYS = {"ai_invoice": ("period", "line_item", "currency"),
                  "ai_invoice_reconciliation": ("period", "line_item", "currency"),
                  "rollout_log": ("date", "agent_version", "region")}

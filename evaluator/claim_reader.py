@@ -304,6 +304,7 @@ class OllamaClaimReader(BoundedClaimReader):
     """A bounded reader that sends customer-facing text to local Ollama."""
 
     provider = "ollama"
+    max_reads_allowed = 100_000  # a local read costs time, not money; a month of enquiries needs thousands
 
     def __init__(self, model: str, *, max_reads: int = 25, setup=None):
         if not _MODEL_NAME.fullmatch(model) or _CLOUD_TAG.search(model):

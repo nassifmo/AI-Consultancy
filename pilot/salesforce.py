@@ -6,10 +6,16 @@ Reads Account, Case, EmailMessage, LiveChatTranscript, CaseComment, CaseHistory 
 shipments.csv, tracking_events.json and export_notes.json. It splits threads into messages, removes
 quoted history, finds the shipment reference in the text and derives the enquiry type and reply purpose.
 
-Nothing is guessed. A case whose topic is unclear is kept out of the exports and listed in
-`conversion_report.json`, with its reason and source record. So is a phone case: a call note is what
-the agent wrote down, not what the customer was told. The report counts every case, so the excluded
-share is always visible.
+Nothing is guessed. A case whose topic is unclear is listed in `conversion_report.json`, with its reason
+and source record. So is a phone case: a call note is what the agent wrote down, not what the customer
+was told. In `enquiries.csv` such a case has the type `not_judged`. The evaluator never judges it, but
+its working time, its AI use and the fact that the customer came back still count.
+
+Optional files make levels 2 and 3 possible. `AgentWork.csv` is the work timer of Salesforce. The others
+are in our own format with the case ID as enquiry ID: `case_routing.csv` (the group of each case),
+`agent_runs.json`, `allocations.csv`, `experiment_manifest.json`, `rollout_log.csv`, `ai_invoice.csv`,
+`ai_invoice_reconciliation.csv`, `staffing.csv` and `cost_parameters.json`. `export_notes.json` says which of
+them are complete. A missing file is never filled.
 
 `messages.csv` holds every readable message of every customer case, also of the cases kept out for
 review. Its conversation ID is the customer case ID, which is the enquiry ID of a converted case.
@@ -25,9 +31,10 @@ from pathlib import Path
 import re
 
 from evaluator.claim_checks import mentions_status
+from evaluator.exports import NOT_JUDGED
 from evaluator.senders import identify_sender
 from fields import get_field
-from pilot.crm_labels import classify_enquiry, classify_reply
+from pilot.crm_labels import IN_SCOPE, classify_enquiry, classify_reply
 
 SETUP = get_field("shipping")  # this converter reads shipping cases only
 REPEAT_WINDOW = timedelta(days=7)
@@ -36,6 +43,9 @@ REQUIRED = {"Case": ("Id", "ParentId", "AccountId", "Origin", "CreatedDate"),
             "EmailMessage": ("Id", "ParentId", "MessageDate", "Incoming", "TextBody", "CreatedById"),
             "LiveChatTranscript": ("Id", "CaseId", "StartTime", "Body"),
             "User": ("Id", "UserType")}
+OUR_FORMAT = ("agent_runs.json", "allocations.csv", "experiment_manifest.json", "rollout_log.csv", "ai_invoice.csv",
+              "ai_invoice_reconciliation.csv", "staffing.csv", "cost_parameters.json")
+ROUTING = ("assigned_arm", "assignment_at", "assignment_method")
 _QUOTED = re.compile(
     r"^(?:>|On .{4,120}wrote:\s*$|Le .{4,120}a écrit\s*:\s*$|-{2,}\s*(?:Original Message|Message d'origine)|في .{4,120}كتب.*:\s*$)",
     re.IGNORECASE | re.MULTILINE)
@@ -100,6 +110,18 @@ def _read(source, name, issues):
         reader = csv.DictReader(handle)
         if missing := set(REQUIRED.get(name, ())) - set(reader.fieldnames or ()):
             raise ValueError(f"{name}.csv has no column {', '.join(sorted(missing))}.")
+        return list(reader)
+
+
+def _optional(source, name, columns):
+    """The rows of a file that a company may leave out."""
+    path = source / name
+    if not path.is_file():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if missing := set(columns) - set(reader.fieldnames or ()):
+            raise ValueError(f"{name} has no column {', '.join(sorted(missing))}.")
         return list(reader)
 
 
@@ -175,6 +197,30 @@ def _messages(cases, threads, broken, bots, people, issues):
     return rows, set_aside
 
 
+def _link_contacts(contacts, routing, references):
+    """Link a later contact about the same shipment to the first one. The CRM does not do this.
+
+    ``contacts`` holds (row of enquiries.csv, topic). A contact with its own, different assignment stays a new
+    enquiry: it was handled as one. A contact without a known shipment is never linked.
+    """
+    latest = {}
+    for row, topic in sorted(contacts, key=lambda item: (datetime.fromisoformat(item[0]["received_at"]), item[0]["enquiry_id"])):
+        given = routing.get(row["enquiry_id"], {})
+        row.update({key: given.get(key, "") for key in ROUTING}, root_enquiry_id=row["enquiry_id"], related_enquiry_id="",
+                   contact_relation="initial", assignment_unit_id=row["enquiry_id"] if given else "")
+        key = (row["customer_id"], references.booking.get((row["stated_reference"] or row["confirmed_reference"]).upper()))
+        received = datetime.fromisoformat(row["received_at"])
+        if key[1] is None or (topic is not None and topic not in IN_SCOPE):
+            continue
+        if key in latest and received - latest[key][0] <= REPEAT_WINDOW:
+            before = latest[key][1]
+            row["related_enquiry_id"] = before["enquiry_id"]
+            if all(row[name] == before[name] for name in ROUTING):
+                row.update(contact_relation="continuation", root_enquiry_id=before["root_enquiry_id"],
+                           assignment_unit_id=before["assignment_unit_id"])
+        latest[key] = (received, row)
+
+
 def convert(source, out, topic_reader=None):
     """Write the exports and return the report. `topic_reader` labels what the fixed rules cannot."""
     source, out = Path(source), Path(out)
@@ -197,13 +243,30 @@ def convert(source, out, topic_reader=None):
     for row in tables["Case"]:
         if row["ParentId"]:
             children.setdefault(row["ParentId"], []).append(row)
-    enquiries, responses, cases, review, labels, senders = [], [], [], [], [], []
+    contacts, responses, cases, review, labels, senders = [], [], [], [], [], []
 
     for case in sorted((row for row in tables["Case"] if not row["ParentId"]), key=lambda row: (row["CreatedDate"], row["Id"])):
         case_id, thread = case["Id"], threads.get(case["Id"], [])
 
+        linked = sorted(children.get(case_id, []), key=lambda row: row["CreatedDate"])
+        cases += [{"case_id": row["Id"], "enquiry_id": case_id, "opened_at": row["CreatedDate"], "reason": row.get("Reason", ""),
+                   "owner_id": row.get("OwnerId", ""), "priority": row.get("Priority", ""), "closed_at": row["ClosedDate"],
+                   "closure_code": ""} for row in linked]
+
+        def contact(received, kind, text, stated="", confirmed="", confirmed_at="", topic=None):
+            contacts.append(({
+                "enquiry_id": case_id, "customer_id": case["AccountId"], "channel": case["Origin"].lower(),
+                "received_at": received, "stated_reference": stated, "confirmed_reference": confirmed,
+                "reference_confirmed_at": confirmed_at, "enquiry_type": kind, "language": case.get("Language", ""),
+                "customer_message": text}, topic))
+
         def hold(reason, quote=None):
+            """Not judged, but still a contact: who, when, and which shipment if exactly one is named."""
             review.append({"case_id": case_id, "origin": case["Origin"], "reason": reason, "quote": quote})
+            text = next((item[4] for item in thread if item[2] and item[4]), "") or case.get("Description") or ""
+            found = references.find(text)
+            contact(case["CreatedDate"], NOT_JUDGED, text, stated=found[0] if len(references.bookings(found)) == 1 else "",
+                    topic=classify_enquiry(text).value)
 
         if case["Origin"].lower() == "phone":
             hold("phone_no_record_of_the_words_said")
@@ -238,15 +301,10 @@ def convert(source, out, topic_reader=None):
         if stated is None:
             hold("several_shipments_in_one_message", ", ".join(found))
             continue
-        enquiries.append({
-            "enquiry_id": case_id, "customer_id": case["AccountId"], "channel": case["Origin"].lower(),
-            "received_at": first[0].isoformat(), "stated_reference": stated, "confirmed_reference": confirmed,
-            "reference_confirmed_at": confirmed_at, "enquiry_type": label.value, "language": case.get("Language", ""),
-            "customer_message": first[4], "related_enquiry_id": "", "contact_relation": ""})
+        contact(first[0].isoformat(), label.value, first[4], stated, confirmed, confirmed_at, topic=label.value)
         labels.append({"record": first[1], "label": label.value, "reason": label.reason, "quote": label.quote})
 
         answered, by_ai = False, False
-        linked = sorted(children.get(case_id, []), key=lambda row: row["CreatedDate"])
         for at, message_id, incoming, sender, text in thread:
             if incoming:
                 continue
@@ -268,22 +326,16 @@ def convert(source, out, topic_reader=None):
                             "quote": writer.quote})
             if purpose.value in {"answer", "correction"}:
                 answered, by_ai = True, writer.kind == "ai_agent"
-        cases += [{"case_id": row["Id"], "enquiry_id": case_id, "opened_at": row["CreatedDate"], "reason": row.get("Reason", ""),
-                   "owner_id": row.get("OwnerId", ""), "priority": row.get("Priority", ""), "closed_at": row["ClosedDate"],
-                   "closure_code": ""} for row in linked]
 
-    # The CRM does not link a customer's second case to the first, so match account and shipment.
-    latest = {}
-    for row in enquiries:
-        reference = row["stated_reference"] or row["confirmed_reference"]
-        key = (row["customer_id"], references.booking.get(reference))
-        received = datetime.fromisoformat(row["received_at"])
-        if key[1] is None or row["enquiry_type"] not in {"status", "delay"}:
-            continue
-        if key in latest and received - latest[key][0] <= REPEAT_WINDOW:
-            row["related_enquiry_id"] = latest[key][1]
-        latest[key] = (received, row["enquiry_id"])
-
+    routing = {row["enquiry_id"]: row for row in _optional(source, "case_routing.csv", ("enquiry_id", *ROUTING))}
+    _link_contacts(contacts, routing, references)
+    enquiries = [row for row, _ in contacts]
+    parent = {row["Id"]: row["ParentId"] for row in tables["Case"]}
+    work = [{"work_id": row["Id"], "enquiry_id": parent.get(row["WorkItemId"]) or row["WorkItemId"],
+             "case_id": row["WorkItemId"] if parent.get(row["WorkItemId"]) else "", "agent_id": row["UserId"],
+             "accepted_at": row["AcceptDateTime"], "closed_at": row["CloseDateTime"], "active_seconds": row["ActiveTime"],
+             "handle_seconds": row.get("HandleTime", ""), "measurement_method": "logged"}
+            for row in _optional(source, "AgentWork.csv", ("Id", "WorkItemId", "UserId", "AcceptDateTime", "CloseDateTime", "ActiveTime"))]
     kept = {row["case_id"] for row in cases}
     history = [{"history_id": row["Id"], "case_id": row["CaseId"], "changed_at": row["CreatedDate"], "field": row["Field"].lower(),
                 "old_value": row["OldValue"], "new_value": row["NewValue"], "changed_by": row["CreatedById"]}
@@ -291,8 +343,7 @@ def convert(source, out, topic_reader=None):
     total = sum(not row["ParentId"] for row in tables["Case"])
     problems = {issue["record"] for issue in issues}
     completeness = {
-        # Cases kept out for review could be repeat contacts, so the enquiry list is partial if any exist.
-        "enquiries": "partial" if review else "complete",
+        "enquiries": "complete",  # every customer case is listed, also the ones that are not judged
         "responses": "complete", "customers": "complete" if "Account" not in problems else "unknown",
         "cases": "complete", "case_history": "complete" if "CaseHistory" not in problems else "unknown",
         "shipments": "complete", "tracking_events": "complete",
@@ -304,7 +355,8 @@ def convert(source, out, topic_reader=None):
            ["customer_id", "country"])
     _write(out / "enquiries.csv", enquiries, ["enquiry_id", "customer_id", "channel", "received_at", "stated_reference",
                                               "confirmed_reference", "reference_confirmed_at", "enquiry_type", "language",
-                                              "customer_message", "related_enquiry_id", "contact_relation"])
+                                              "customer_message", *ROUTING, "assignment_unit_id", "root_enquiry_id",
+                                              "related_enquiry_id", "contact_relation"])
     _write(out / "responses.csv", responses, ["response_id", "enquiry_id", "case_id", "sent_at", "actor_type", "actor_id",
                                               "purpose", "shipment_reference", "message_text"])
     _write(out / "messages.csv", messages, ["message_id", "conversation_id", "sent_at", "sender_side", "sender_kind",
@@ -313,11 +365,23 @@ def convert(source, out, topic_reader=None):
     _write(out / "case_history.csv", history, ["history_id", "case_id", "changed_at", "field", "old_value", "new_value", "changed_by"])
     for name in ("shipments.csv", "tracking_events.json"):
         (out / name).write_bytes((source / name).read_bytes())
+    supplied = [name for name in OUR_FORMAT if (source / name).is_file()]
+    for name in supplied:
+        (out / name).write_bytes((source / name).read_bytes())
+    if (source / "AgentWork.csv").is_file():
+        supplied.append("agent_work.csv")
+        _write(out / "agent_work.csv", work, ["work_id", "enquiry_id", "case_id", "agent_id", "accepted_at", "closed_at",
+                                              "active_seconds", "handle_seconds", "measurement_method"])
+    # Only the company can say that these files are complete.
+    stated = notes.pop("source_completeness", None) or {}
+    completeness |= {table: stated.get(table, "unknown") for table in (name.partition(".")[0] for name in supplied)
+                     if table not in {"experiment_manifest", "cost_parameters"}}
     metadata = {"schema_version": "1.0", "source_completeness": completeness, **notes}
     (out / "export_metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8", newline="\n")
     report = {
         "source_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(source.iterdir()) if path.is_file()},
-        "customer_cases": total, "converted": len(enquiries), "needs_review": len(review),
+        "customer_cases": total, "converted": len(enquiries) - len(review), "needs_review": len(review),
+        "later_contacts": sum(row["contact_relation"] == "continuation" for row in enquiries),
         "messages": len(messages), "conversations": len({row["conversation_id"] for row in messages}),
         "conversations_set_aside": sorted(messages_set_aside),
         "needs_review_by_reason": dict(sorted(Counter(row["reason"].split(":")[0] for row in review).items())),
@@ -336,7 +400,7 @@ def main(argv=None):
     reader = None
     if args.reader:
         from pilot.topic_reader import TopicReader
-        reader = TopicReader(args.reader, max_reads=500)
+        reader = TopicReader(args.reader, max_reads=TopicReader.max_reads_allowed)
         if problem := reader.check_ready():
             parser.error(problem)
     report = convert(args.source, args.out, reader)

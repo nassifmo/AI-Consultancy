@@ -74,7 +74,8 @@ Limits: these are short public posts about parcels, mostly in English. They are 
 | 1-3 Shape, truth, first wording | `datagen/crm_export.py`, `datagen/phrases/` |
 | 5 Conversion, message splitting, reference search, labels | `pilot/salesforce.py`, `pilot/crm_labels.py`, `pilot/topic_reader.py` |
 | Whole conversations (`messages.csv`, 26 Dec 2026) | `evaluator/conversations.py`, `pilot/salesforce.py`, `validation/public_conversations.py` |
-| Scores | `validation/crm_conversion.py` |
+| Varied replies in the customer's language, and the files of levels 2 and 3 (29 Dec 2026) | `datagen/crm_export.py` (`--replies first --platform`), `datagen/phrases/replies.json` |
+| Scores | `validation/crm_conversion.py`; the whole system on these files: `validation/company_files.py` |
 
 ```
 python -m datagen.crm_export --dataset datagen/datasets/tiny --out <folder>
@@ -82,11 +83,13 @@ python -m pilot.salesforce --source <folder>/source --out <folder>/exports --rea
 ```
 
 **Rules the converter follows**
-- A case with an unclear topic, several shipments in one message, or an unreadable message is not converted. It is listed with its reason, and the counts always add up to all customer cases.
+- A case with an unclear topic, several shipments in one message, or an unreadable message is not judged. It is listed with its reason, and the counts always add up to all customer cases.
 - **Phone cases are listed, not judged.** The CRM holds the agent's note of a call, not the words the customer heard. In our synthetic mix half the enquiries are calls, so a company's phone share decides how much of its service we can measure.
 - **Who sent a reply** comes from the account type, then from a direct statement in the message, otherwise it is "unknown" (`evaluator/senders.py`). A signature proves nothing. If account and message disagree, the sender is unknown and the quote is kept.
 - A reference sent in a later message counts only from the time it was sent.
 - A second case about the same shipment within 7 days is linked to the first by account and shipment, as a derived link.
+- **A case that is not judged stays in the export** with the type `not_judged` (since 29 Dec 2026; it was left out before). Nobody gives it a verdict, but its working time, its AI use, its share of the monthly fee and the fact that the customer came back still count. Without it, the fee per enquiry was too high and later calls were lost.
+- **Files beyond the CRM are optional** and use the case ID: the group of each case, AI runs, working time (`AgentWork`), the bill and Finance's confirmation of it. The company says in `export_notes.json` which are complete. A missing file is never filled.
 
 **Results (synthetic data, 25 Dec 2026)**
 
