@@ -12,7 +12,7 @@ from fields import setup_for
 from .casework import review_casework
 from .claim_checks import historical_benchmark, mentions_action, mentions_status
 from .eta_handoff import review_eta_handoff
-from .exports import MEASURED_WORK_METHODS, load_exports, reference
+from .exports import MEASURED_WORK_METHODS, NOT_JUDGED, load_exports, reference
 from .findings import Findings
 from .grading import grade_enquiry
 from .replies import (
@@ -377,8 +377,8 @@ class Verifier:
         in_scope = enquiry["enquiry_type"] in {"status", "delay"}
         group = {"enquiry_id": enquiry_id, "in_scope": in_scope, "in_study_period": self._study_population(received)}
         if not in_scope:
-            return {**group, "policy_version": self.policy["version"],
-                    "outcome": {"state": "out_of_scope", "refs": [enquiry_ref]}}
+            outside = {**group, "policy_version": self.policy["version"], "outcome": {"state": "out_of_scope", "refs": [enquiry_ref]}}
+            return outside if enquiry["enquiry_type"] != NOT_JUDGED else {**outside, "verification": self._handling_only(enquiry_id, received)}
 
         ordered = self._visible("responses", self.responses[enquiry_id], "sent_at", received)
         responses = [row for _, row in ordered]
@@ -513,6 +513,13 @@ class Verifier:
             "deadlines": casework.deadlines,
         }
         return {**group, **result}
+
+    def _handling_only(self, enquiry_id, received):
+        """What a contact without its words still shows: the working time. There is no reply to check."""
+        runs = [row for _, row in self._visible("agent_runs", self.runs[enquiry_id], "ended_at", received)]
+        answered_by = [{"actor_type": "ai_agent"}] if runs else []
+        return {"human_work": _work_time(self.data, self.work[enquiry_id], set(), answered_by, runs, received, self.excluded_work_ids),
+                "replies": [], "reply_coverage": {"response_order_known": True}, "deadlines": {}}
 
     def _reply_findings(self, enquiry, profile, ordered, first, final, order_known, resolved, review_sent):
         """Material findings for each sent reply, linked by response ID.

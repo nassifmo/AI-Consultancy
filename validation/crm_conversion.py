@@ -17,6 +17,7 @@ import tempfile
 sys.path.insert(0, ".")
 from datagen.crm_export import build, load_phrases  # noqa: E402
 from datagen.generate import run as generate  # noqa: E402
+from evaluator.exports import NOT_JUDGED  # noqa: E402
 from pilot.crm_labels import classify_enquiry  # noqa: E402
 from pilot.salesforce import convert  # noqa: E402
 
@@ -59,7 +60,7 @@ def labels(name, folder):
     print(build(dataset, folder / "crm", name))
     report = convert(folder / "crm" / "source", folder / "crm" / "exports")
     print("  cases", report["customer_cases"], "converted", report["converted"], "review", report["needs_review_by_reason"])
-    got = {r["enquiry_id"]: r for r in rows(folder / "crm/exports/enquiries.csv")}
+    got = {r["enquiry_id"]: r for r in rows(folder / "crm/exports/enquiries.csv") if r["enquiry_type"] != NOT_JUDGED}
     truth = {r["case_id"]: r for r in rows(folder / "crm/ground_truth/enquiries.csv")}
     types, references = Counter(), Counter()
     for case, row in got.items():
@@ -69,20 +70,8 @@ def labels(name, folder):
         found = row["stated_reference"] or row["confirmed_reference"]
         references["right" if found == true["stated_reference"] else "missing" if not found else "WRONG"] += 1
     replies = {r["response_id"]: r["purpose"] for r in rows(folder / "crm/exports/responses.csv")}
-    pairs, matched = Counter(), 0
-    chat_order = defaultdict(list)  # chat lines carry no message ID, so match them by order within the case
-    for row in rows(folder / "crm/ground_truth/replies.csv"):
-        if row["message_id"] in replies:
-            pairs[(row["purpose"], replies[row["message_id"]])] += 1
-        elif row["channel"] == "chat" and row["case_id"] in got:
-            chat_order[row["case_id"]].append(row["purpose"])
-    sent = defaultdict(list)
-    for row in rows(folder / "crm/exports/responses.csv"):
-        if "#" in row["response_id"]:
-            sent[row["enquiry_id"]].append(row["purpose"])
-    for case, purposes in chat_order.items():
-        assert len(purposes) == len(sent[case]), case
-        pairs.update(zip(purposes, sent[case]))
+    pairs = Counter((row["purpose"], replies[row["message_id"]]) for row in rows(folder / "crm/ground_truth/replies.csv")
+                    if row["message_id"] in replies)
     print("  enquiry type", dict(types))
     print("  reference", dict(references))
     print("  reply purpose (true, derived)", {f"{a}->{b}": n for (a, b), n in sorted(pairs.items())})
@@ -99,7 +88,8 @@ def outcomes(name, folder):
     data = load_exports(folder / "crm" / "exports", require_approval=False)
     policy = json.loads(Path("evaluator/policy.json").read_text(encoding="utf-8"))
     result = verify_loaded(data, policy, claim_reader=OllamaClaimReader("qwen2.5:7b-instruct", max_reads=400))
-    pairs = Counter((truth[row["enquiry_id"]], row["outcome"]["state"]) for row in result["enquiries"])
+    judged = {row["enquiry_id"] for row in data.tables["enquiries"] if row["enquiry_type"] != NOT_JUDGED}
+    pairs = Counter((truth[row["enquiry_id"]], row["outcome"]["state"]) for row in result["enquiries"] if row["enquiry_id"] in judged)
     print("  outcome (true, found)", {f"{a}->{b}": n for (a, b), n in sorted(pairs.items())})
     return result, truth
 

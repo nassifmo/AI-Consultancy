@@ -55,7 +55,7 @@ This shows which inputs matter. It says nothing about accuracy on real messages:
 1. **Labels a CRM will not have.** The evaluator needs `enquiry_type` and the reply `purpose`. We must derive both from the messages (rules first, then the local reader, unclear cases to review) instead of asking the company. *First version built 25 Dec 2026: see `CRM_DATA_MODEL.md`, section 5.*
 2. **Messages are too clean.** Add long email threads, quoted history, signatures, typos, missing or several references, attachments mentioned but absent, and real Arabic and French text.
 3. **No customer wording in `tiny`.** Its enquiries have a type and a reference but no customer message, although the format supports one.
-4. **Partial exports.** Add test sets for each data level and for tracking that keeps only the latest status.
+4. **Partial exports.** Add test sets for each data level and for tracking that keeps only the latest status. *Built 29 Dec 2026: `validation/company_files.py`; results in the [stage 4 plan](plans/2026-12-29_stage4_whole_system.md).*
 5. **Setup questions must be explicit.** Intake must ask what the tracking times mean and which files are complete. Without the first answer every result is unknown. *Built 26 Dec 2026 (`evaluator/data_level.py`), together with the question about AI accounts.*
 
 ## 6. First questions for a company

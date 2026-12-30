@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from datagen.crm_export import build
+from evaluator.exports import NOT_JUDGED
 from pilot.crm_labels import classify_enquiry, classify_reply
 from pilot.salesforce import References, convert, own_text, split_chat
 from pilot.topic_reader import TopicReader
@@ -32,13 +33,14 @@ def test_source_files_hold_no_answers(crm):
     assert not columns & {"enquiry_type", "purpose", "claimed_status", "claimed_eta", "true_outcome", "stated_reference"}
 
 
-def test_every_customer_case_is_converted_or_listed(crm):
+def test_every_customer_case_is_in_the_export_and_the_ones_not_judged_are_listed_with_a_reason(crm):
     folder, report = crm
     truth = {row["case_id"] for row in rows(folder / "ground_truth" / "enquiries.csv")}
-    converted = {row["enquiry_id"] for row in rows(folder / "exports" / "enquiries.csv")}
+    kinds = {row["enquiry_id"]: row["enquiry_type"] for row in rows(folder / "exports" / "enquiries.csv")}
     listed = {row["case_id"] for row in report["review"]}
-    assert converted | listed == truth and not converted & listed
-    assert report["customer_cases"] == len(truth)
+    assert set(kinds) == truth and {case for case, kind in kinds.items() if kind == NOT_JUDGED} == listed
+    assert listed and all(row["reason"] for row in report["review"])
+    assert report["customer_cases"] == len(truth) == report["converted"] + report["needs_review"]
 
 
 def test_phone_cases_are_never_treated_as_sent_replies(crm):

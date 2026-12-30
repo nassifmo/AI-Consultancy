@@ -9,7 +9,7 @@ import pytest
 import requests
 
 from evaluator import conversation_rules as rules
-from evaluator.claim_reader import OllamaClaimReader
+from evaluator.claim_reader import BoundedClaimReader, OllamaClaimReader
 from evaluator.conversation_reader import ConversationReader, exact_quote, questions, summary
 from evaluator.conversations import Message
 from evaluator.senders import Sender
@@ -333,10 +333,13 @@ def test_every_field_supplies_its_own_topics_and_words(name):
     assert setup.item in built["promise"][0] and setup.business in built["request"][0]
 
 
-def test_only_this_local_reader_may_make_more_than_500_calls():
+def test_only_a_local_reader_may_make_more_than_500_calls():
     assert ConversationReader("local-test", setup=AIRLINE, max_reads=5_000).max_reads == 5_000
+    assert OllamaClaimReader("local-test", max_reads=5_000).max_reads == 5_000
     with pytest.raises(ValueError, match="between 1 and 500"):
-        OllamaClaimReader("local-test", max_reads=501)
+        BoundedClaimReader("any-provider", max_reads=501)
+    with pytest.raises(ValueError, match="between 1 and 100000"):
+        OllamaClaimReader("local-test", max_reads=100_001)
     with pytest.raises(ValueError, match="local Ollama"):
         ConversationReader("some-model:cloud", setup=AIRLINE)
 

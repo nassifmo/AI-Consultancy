@@ -988,7 +988,7 @@ def main():
         with st.expander("Read sent replies with local AI"):
             use_reader = st.checkbox("Enable local Ollama reply reader", key="shipment_read_claims")
             model = st.text_input("Installed Ollama model", value="qwen2.5:7b-instruct", key="shipment_claim_model")
-            max_reads = st.number_input("Maximum local model calls", min_value=1, max_value=500, value=25, step=1,
+            max_reads = st.number_input("Maximum local model calls", min_value=1, max_value=OllamaClaimReader.max_reads_allowed, value=25, step=1,
                                         key="shipment_max_claim_reads")
             st.caption("Ollama reads the customer question and sent reply on this computer. The evaluator checks times and claims against the records. "
                        "Start with one scenario. Replies above the call limit need review.")
