@@ -71,6 +71,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | 29 Dec | The ranking of C6 built: limits, reference ranking, five checked AI runs. Then one command for C1 to C6, with a page, a way back for people's answers, and the stored decision |
 | 29 Dec | Stage 3 finished with its measures: a second calculation of every cost, 140 datasets of seven invented companies with a known answer, and people who answer wrongly. One weakness found and fixed: missing amounts now get a limit from the records |
 | 30 Dec | Stage 4, step 1: the whole system measured on files that look like a company's, read by the local AI. 83% of the enquiries stay unknown, mostly because our own checks refuse correct readings |
+| 1 Jan 2027 | Stage 4, step 3: a date without an hour counts as the whole day. Right verdicts: 977 of 1,461 and 940 of 1,530, no new false alarm |
 | 1 Jan 2027 | Stage 4, step 2: short questions to the local AI about each sentence, and no stated fact passes unchecked. Right verdicts on the same files: 212 before, 769 now; on two new companies 708 of 1,530. The university funds $150 of hosted credits (OpenRouter) |
 
 Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
@@ -84,7 +85,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
 | **3. C5 and C6** | **Done, 8 steps.** C1 to C6 run end to end with one command, and the result is measured against known answers (section 14 of the plan). Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
-| **4. Test the whole system** | Steps 1 and 2 done: the test on files like a company's, and the reading of any wording. Results and the order from here: sections 7, 9 and 10 of `docs/plans/2026-12-29_stage4_whole_system.md` |
+| **4. Test the whole system** | Steps 1 to 3 done: the test on files like a company's, the reading of any wording, and dates without an hour. Results and the order from here: sections 7, 9, 10 and 11 of `docs/plans/2026-12-29_stage4_whole_system.md` |
 | **5. Decide about data** | Not started |
 
 Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026, and 20 to 22 (coverage warnings, ranking, one command) on 29 Dec 2026. Run `gh pr list` for the current state.
@@ -93,10 +94,11 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 ### Stage 4: test the whole system, then fix the largest weakness first
 
-The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1, section 9 those of step 2, section 10 the order from here. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
+The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1, section 9 those of step 2, section 11 those of step 3, section 10 the order from here. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
 
 - **Step 2 is built:** 769 right verdicts on the same files and 626 unknown (43%). On two new companies, the fair test: 708 of 1,530 right (46%) and 757 unknown (49%). They are harder for a reader without mistakes as well (851 right).
-- **Next (step 3):** dates without an hour. A rule of ours settles 265 of the 626; no model can.
+- **Step 3 is built:** a date without an hour counts as the whole day, with a low and a high end for the error. 977 of 1,461 right (67%) and 940 of 1,530 (61%), 28% and 33% unknown, no new false alarm.
+- **Proposed (step 3c), needs the team's yes:** the company states from how many hours on a wrong arrival time counts as failed. Today it has a price but never fails an enquiry. In the new companies this can find up to 60 of 210 failures instead of 12 (plan, section 11).
 - **As soon as the credits are there (step 3b):** connect OpenRouter and compare a few hosted models with the local one, on invented replies only. A better model can settle at most 130 of the 626. Until this is measured, do not tune questions or prompts for the local model.
 - Then: contacts that cannot be linked (a few of them block every comparison) and cases without a recorded end; customers who ask again; mistyped numbers and bookings with several containers; the report's rule for several measures; and the same measure again.
 - Use two scripts for every change. `validation/whole_system.py` is fast and tests the calculation. `validation/company_files.py` tests the reading: keep its `--readings` file, and a second run takes three minutes instead of three hours.
@@ -198,6 +200,7 @@ These were decided with their reasons. Change one only with a new entry in the d
 | A better model is not the largest lever | Of 626 enquiries still open, a reader without mistakes settles 130, a rule for dates without an hour 265, and 231 stay open | Build what no model can do; measure the model once |
 | Short questions about one sentence, asked twice, rarely go wrong | Generated replies of two new companies: 6 of 1,627 statuses (all Arabic) and 0 of 1,111 exact times wrong. Hand-written test sentences, read once: 5 of 104 wrong, 31 open | Two equal answers, and code reads the digits |
 | New companies change some conclusions | A better model would remove 9 of 16 false alarms in the companies that we built on, and only 2 of 16 in two new ones | Use new seeds before writing down a cause |
+| A missing answer of the company can hide more than a missing model | 48 of 210 failures wait only for the limit from which a wrong arrival time counts as failed | Ask for the company's rules before improving the reading |
 | Unknown file formats can be mapped | A German format kept aside: 61 of 65 columns right, 0 wrong, 4 left open | Questions to a person instead of guesses |
 
 Details and more numbers: section 6 of `AGENTS.md`, `docs/CRM_DATA_MODEL.md`, and the result sections of each plan in `docs/plans/`.
@@ -212,8 +215,8 @@ Listed by where we expect to fix them.
 | Wide ranges in counts and value | Example: agent v2 has 5 to 33 wrong replies, and saves between −$6.47 and +$7.45 per enquiry | Stage 4, by reducing unknowns |
 | We do not know how often real people answer the open checks wrongly, and the range does not contain their mistakes | Simulated, two companies: 11% wrong gave no wrong conclusion in 80 results; 25% gave 1 | Stage 4: a second person on a sample |
 | "Solved" is too optimistic | 89 of about 1,290 per trial truly failed; in 71 the customer asked again | Stage 4, step 5 |
-| **Most failures are not found** | New companies: 12 of 210 found, 49 count as solved, 149 unknown. In 146 the customer asked again | Stage 4, steps 4 and 5 |
-| **A date without an hour cannot be checked** | 265 of the 626 enquiries still open; 310 of 757 in the new companies | Stage 4, step 3 |
+| **Most failures are not found** | New companies: 12 of 210 found, 70 count as solved, 128 unknown. In 146 the customer asked again | Stage 4, steps 3c (proposed), 4 and 5 |
+| **A proven wrong arrival time never makes an enquiry "failed"** | 86 open enquiries in four companies, all 86 truly failed | Stage 4, step 3c (proposed): the company's limit |
 | The records do not show whether a case was passed on in time, or how it ended | 127 of the 626 | Stage 4, step 4, and a question to the company |
 | The local AI leaves statuses open | 186 of 1,627 statuses in the new companies, mostly French and Arabic, and 31 of 104 hand-written sentences | A stronger model (stage 4, step 3b). Not by tuning |
 | In Arabic, "has left the terminal" or "the port" is read as arrived or unloaded | 9 of 16 false alarms, 2 of 16 in the new companies | A stronger model (step 3b) |
@@ -245,6 +248,8 @@ Listed by where we expect to fix them.
 4. If a delay becomes known only after the first reply, must the agent still escalate it? Until we know, it counts only as "possible".
 5. What does each kind of error cost you, and who in Finance can approve those numbers?
 6. How do your messages write 03/04: 3 April or March 4? Which other names do your ports have in messages, in every language?
+7. When a message gives a date without an hour, is it the day at the port or the day in UTC?
+8. From how many hours on does a wrong arrival time count as a failed answer?
 
 **For the team**
 1. Bahaa and Mohamad label the conversations **separately**, first the 60 for improving, then the 140 for the final test. The pages hold real public messages, so they stay on our machines and outside this repository. Order of work: `docs/plans/2026-12-26_stage2_intake_and_verification.md`, section 15.
@@ -261,7 +266,7 @@ Listed by where we expect to fix them.
 5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
 6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
 7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
-8. **Tests.** The full suite has 1,534 tests (1 Jan 2027). Split over ten processes it takes two to six minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
+8. **Tests.** The full suite has 1,575 tests (1 Jan 2027). Split over ten processes it takes two to six minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
 9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
 10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
 

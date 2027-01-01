@@ -12,7 +12,9 @@ import re
 from .claim_reader import MAX_MESSAGE_CHARS, StatusClaim, read_span_end
 from fields import setup_for
 
+from .eta_claims import stated_day
 from .exports import reference
+from .stated_times import NO_HOUR
 
 
 _ACTIONS = {"opened_case", "routed_to_operations"}
@@ -193,7 +195,7 @@ def _check_status(tracking, target, claim, sent, settings, clause, setup, *, con
     if past:
         known, times, refs = tracking.happened(target, sent, status)
         refs = [shipment_ref, *refs]
-        if not known or (time is not None and time.instant is None):
+        if not known or (time is not None and time.instant is None and time.problem != NO_HOUR):
             reason = time.problem if known else f"The records do not clearly show whether and when this {setup.item} was {status}."
             return _finding("status", status, quote, None, reason, refs, **fields)
         if not times:
@@ -204,8 +206,13 @@ def _check_status(tracking, target, claim, sent, settings, clause, setup, *, con
             return _finding("status", status, quote, False, f"No {status} event was recorded at the reply time.", refs, **fields)
         if time is None:
             return _finding("status", status, quote, True, f"The records show that this {setup.item} was {status} before the reply.", refs, **fields)
-        near = {abs((time.instant - at.replace(second=0, microsecond=0) if time.precision == 60 else time.instant - at).total_seconds())
-                <= settings["routine_eta_minor_seconds"] for at in times}
+        if time.instant is None:
+            place = target.shipment.get("origin" if status in setup.origin_statuses else "destination")
+            day = stated_day(time.day, place, settings)
+            near = {day.within(at, settings["routine_eta_minor_seconds"]) for at in times}
+        else:
+            near = {abs((time.instant - at.replace(second=0, microsecond=0) if time.precision == 60 else time.instant - at).total_seconds())
+                    <= settings["routine_eta_minor_seconds"] for at in times}
         return _finding("status", status, quote, near.pop() if len(near) == 1 else None,
                         f"The {status} event was recorded for {', '.join(at.isoformat() for at in times)}.", refs, **fields)
     snapshot = tracking.snapshot(target, sent, status_subject=subject)

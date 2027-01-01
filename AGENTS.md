@@ -22,7 +22,7 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 | **Full handover** (state, next steps, designs, lessons, open questions) | `docs/HANDOVER.md` |
 | Code | repository root (`evaluator/` common core, `fields/` one setup per field, `datagen/`, `pilot/`, `replay/`, `app.py`, `tests/`) |
 | **Current work plan** (architecture first, five stages) | `docs/plans/2026-12-26_architecture_first.md` |
-| **Plan of stage 4**, the whole system on files like a company's (steps 1 and 2 done, with results; section 10: what we leave to a stronger model, and the order from here) | `docs/plans/2026-12-29_stage4_whole_system.md` |
+| **Plan of stage 4**, the whole system on files like a company's (steps 1 to 3 done, with results; section 10: what we leave to a stronger model, and the order from here) | `docs/plans/2026-12-29_stage4_whole_system.md` |
 | Plans with results: stage 2 (C1, C2), stage 3 (C5, C6), container rules | `docs/plans/2026-12-26_stage2_intake_and_verification.md`, `..._stage3_value_and_recommendation.md`, `..._container_matching.md` |
 | Fall final report (PDF, 108 pp.) — **the authoritative design** | `docs/reports/2026-12-08_FYP78_Final_Report_Fall_2026.pdf` |
 | Report LaTeX source, figures, meeting minutes (9 records) | `docs/reports/2026-12_final_report_latex/` |
@@ -64,7 +64,9 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 
 **Stage 4, step 2 is done (1 Jan 2027):** any wording in English, French or Arabic can now be checked, and a stated fact that no check settled keeps the enquiry unknown. On the same files 769 verdicts are right, 43% stay unknown, and no "solved" enquiry holds an unchecked fact. **Fair test on two new companies:** 708 of 1,530 right (46%), 49% unknown. Only 12 of 210 true failures are found. In 146 of them the customer asked again, which we cannot prove yet (step 5), so never quote a solved rate alone.
 
-**Do not work on what a stronger model is expected to do** (question wording, missed statuses, causes left open, speed). Of the 626 enquiries still open, a better model can settle 130; our own rule for dates without an hour settles 265, and 231 need more data or a company's answer. The new companies show the same shares. Order from here: `docs/plans/2026-12-29_stage4_whole_system.md`, section 10.
+**Stage 4, step 3 is done (1 Jan 2027):** a date without an hour counts as the whole day (`WholeDay` in `evaluator/stated_times.py`), so its error has a low and a high end. The company says whether its dates are local or UTC (`dates_in`). On the same saved readings 977 of 1,461 and 940 of 1,530 verdicts are right, 28% and 33% stay unknown, and there is no new false alarm. Failures are still hidden: 12 of 210 found, 70 count as solved.
+
+**Do not work on what a stronger model is expected to do** (question wording, missed statuses, causes left open, speed). Of the 626 enquiries still open, a better model can settle 130; our own rule for dates without an hour settles 265, and 231 need more data or a company's answer. The new companies show the same shares. Step 3 has since settled most of the 265. Order from here: `docs/plans/2026-12-29_stage4_whole_system.md`, section 10.
 
 **Realistic data work (added 24 Dec, owner Bahaa, before the C2 work):** a first version is built (`datagen/crm_export.py`, `pilot/salesforce.py`; status in `docs/CRM_DATA_MODEL.md`, section 5). The full scope is to derive `enquiry_type` and reply `purpose` from the messages, make the synthetic messages realistic, add a test set per data level, and make intake ask what tracking times mean. See `docs/COMPANY_DATA_PROFILE.md`, section 5, and `docs/CRM_DATA_MODEL.md`, section 5. Never commit rows from public support datasets.
 

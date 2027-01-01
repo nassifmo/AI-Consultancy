@@ -117,6 +117,9 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 - 2026-12-30: The company states in its criteria document whether 03/04 means 3 April or March 4 (`day_first`) and which other names its places have in messages (`also`). Without the first answer such a date stays unknown.
 - 2027-01-01: The university funds $150 of credits for hosted models, and we buy them at OpenRouter: one account reaches Claude, GPT and larger open models, and a larger open model could later run on our own or a company's machine. Invented or public data only; the rule for company data does not change.
 - 2027-01-01: We stop improving what a stronger model is expected to do (question wording, missed or misread statuses, causes left open, price conditions in unusual words, speed). Reason: of the 626 enquiries still open, a reader without mistakes settles 130, our own rule for dates without an hour 265, and 231 stay open. The expectation has written marks and is measured once before we rely on it (stage 4 plan, section 10).
+- 2027-01-01: A date without an hour counts as the whole day, from midnight to midnight, so its error has a low and a high end. A limit inside the day stays open. Reason: 265 of 626 open enquiries gave only a date, and no model can add the hour.
+- 2027-01-01: The company states in its criteria document whether such a date means the day at the port or in UTC (`dates_in`). Without the answer, a date is right or wrong only if both give the same result.
+- 2027-01-01: Open, needs the team's decision (stage 4 plan, section 11, step 3c): from how many hours on a wrong arrival time makes an enquiry "failed". Today it has a price only. In four invented companies 86 open enquiries wait for this answer, and all 86 truly failed.
 
 ## Evaluator and pilot demonstration (19 November 2026)
 

@@ -238,6 +238,11 @@ def test_the_reading_is_counted_apart_from_the_verdict():
     assert company_files.reading(analysis, truth, dict.fromkeys("abcde", "2026-03-05T10:00:00+00:00")) == {
         "exact time, fr, open": 2, "exact time, fr, right": 1, "exact time, fr, wrong": 1,
         "status, fr, open": 1, "status, fr, right": 1, "status, fr, wrong": 2}
+    known["eta_precision"] = "date_only"  # only the day was sent, so only the day can be read
+    for result, day in zip(analysis["enquiries"], ("2026-03-03", None, "2026-03-04", "2026-03-03", None)):
+        result["criteria"]["eta_accuracy"] = {"stated_day": day} if day else {}
+    dates = {name: count for name, count in company_files.reading(analysis, truth, dict.fromkeys("abcde", "2026-03-05T10:00:00+00:00")).items() if "status" not in name}
+    assert dates == {"date, fr, open": 2, "date, fr, right": 1, "date, fr, wrong": 1}
 
 
 def test_a_solved_enquiry_shows_which_stated_facts_were_never_checked():

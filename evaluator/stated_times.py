@@ -4,6 +4,8 @@ This module knows calendars and no field: ISO dates, dates with a month name in 
 Arabic, and dates in digits. It never guesses. A date without an hour, an hour without a time zone, "around
 noon" and 03/04 without the company's day order each keep their own reason, so that a person or a later
 rule can settle them.
+
+``WholeDay`` is that later rule for a date without an hour: it stands for the whole day.
 """
 
 from dataclasses import dataclass
@@ -64,6 +66,7 @@ _ROUGH_BEFORE = re.compile(
 _ROUGH_AFTER = re.compile(
     r"\s*[,(]?\s*(?:or\b|ou\b|أو|and\s+\d|et\s+\d|to\s+\d|at\s+the\s+(?:latest|earliest)|au\s+plus\s+t|approx|environ|تقريبا"
     r"|\+\s*/?\s*-|±|[-–]\s*\d)", re.IGNORECASE)
+ANYWHERE = (timezone(timedelta(hours=14)), UTC, timezone(timedelta(hours=-12)))  # the first, a middle and the last place to start a day
 _DIGITS = {ord(digit): str(index % 10) for index, digit in enumerate("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹")}
 _CLOCK_ONLY = re.compile(r"(?<![\w:.+-])" + _CLOCK + _ZONE + r"(?![\w:])", re.IGNORECASE)
 
@@ -79,6 +82,55 @@ class StatedTime:
 
     def __str__(self):
         return self.instant.isoformat() if self.instant else self.problem
+
+
+@dataclass(frozen=True)
+class WholeDay:
+    """A date without an hour. It stands for the whole day, in each time zone that the writer can have meant.
+
+    Compared with a recorded moment it is right if that moment lies inside the day. Otherwise the error is
+    at least the distance to the near end of the day and at most the distance to its far end.
+    """
+
+    day: date
+    spans: tuple[tuple[datetime, datetime], ...]  # the start and the end in UTC, for each time zone
+
+    @classmethod
+    def of(cls, day, zones):
+        """``zones`` are names or time zones. The day starts and ends at their midnight, also when the clocks change."""
+        ends = []
+        for zone in zones:
+            zone = ZoneInfo(zone) if isinstance(zone, str) else zone
+            ends.append(tuple(datetime(one.year, one.month, one.day, tzinfo=zone).astimezone(UTC) for one in (day, day + timedelta(days=1))))
+        return cls(day, tuple(dict.fromkeys(ends)))
+
+    def isoformat(self):
+        return self.day.isoformat()
+
+    def error(self, moment):
+        """The smallest and the largest error in seconds, later than ``moment`` as plus."""
+        ends = []
+        for start, end in self.spans:
+            if start <= moment < end:
+                ends += [0.0, 0.0]
+            else:
+                ends += [(start - moment).total_seconds(), (end - moment).total_seconds()]
+        return min(ends, key=abs), max(ends, key=abs)
+
+    def fits(self, moment):
+        """Whether ``moment`` lies inside the day, or None if it does in one time zone and not in another."""
+        inside = {start <= moment < end for start, end in self.spans}
+        return inside.pop() if len(inside) == 1 else None
+
+    def within(self, moment, tolerance):
+        """Whether the error is at most ``tolerance`` seconds, or None if it depends on the hour or the time zone."""
+        near, far = self.error(moment)
+        return True if abs(far) <= tolerance else False if abs(near) > tolerance else None
+
+    def before(self, limit):
+        """Whether the whole day lies up to ``limit``, or None if the limit falls inside the day."""
+        sides = {moment <= limit for start, end in self.spans for moment in (start, end - timedelta(seconds=1))}
+        return sides.pop() if len(sides) == 1 else None
 
 
 def _days(match, sent, day_first):

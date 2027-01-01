@@ -94,6 +94,8 @@ def _settings(policy):
         raise ValueError("verification.port_other_names needs a list of names for each place.")
     if settings.get("day_first") is not None and type(settings["day_first"]) is not bool:
         raise ValueError("verification.day_first must be true, false or absent.")
+    if settings.get("dates_in") not in {None, "local", "UTC"}:
+        raise ValueError("verification.dates_in must be local, UTC or absent.")
     for key in (
         "delay_hours", "escalation_hours", "followup_hours", "repeat_window_days",
         "routine_eta_minor_seconds", "deadline_minor_seconds",
@@ -580,7 +582,8 @@ class Verifier:
                 "reason": review.reason,
                 "critical_failure": graded["initial_failure"],
                 "criteria": {name: {key: value for key, value in finding.items() if key in {
-                    "status", "severity", "passed", "eta_error_seconds", "crosses_decision_cutoff", "score", "reason", "refs"}}
+                    "status", "severity", "passed", "eta_error_seconds", "eta_error_range_seconds", "stated_day", "crosses_decision_cutoff", "score",
+                    "reason", "refs"}}
                     for name, finding in graded["criteria"].items() if finding["status"] != "not_applicable"},
                 "references": {
                     "structured_shipment": reply.get("shipment_reference") or None,

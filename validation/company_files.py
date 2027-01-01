@@ -175,7 +175,8 @@ def write_criteria(path):
     entries = yaml.safe_load((ROOT / "fields" / "shipping" / "criteria.example.yaml").read_text(encoding="utf-8"))
     entries["places"] = {code: {"name": crm_export.PORTS[code][0], "timezone": zone, "also": list(crm_export.PORTS[code][1:])}
                          for code, zone in zones.items()}
-    entries["day_first"] = True  # the question that a company has to answer before 03/04 can be read
+    entries["day_first"] = True  # the two questions that a company has to answer about its dates: before 03/04 can be read,
+    entries["dates_in"] = "UTC"  # and what a date without an hour means. The invented replies use the date in UTC
     path.write_text(yaml.safe_dump(entries, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
@@ -402,6 +403,9 @@ def reading(analysis, truth, sent_at):
                 time = result["criteria"].get("eta_accuracy", {}).get("observed_at")
                 found["exact time", known["language"], "open" if time is None else "right" if datetime.fromisoformat(time).replace(second=0)
                       == datetime.fromisoformat(known["claimed_eta"]).replace(second=0) else "wrong"] += 1
+            elif known["eta_precision"] == "date_only" and reply["response_id"] == checked["initial_reply"]["response_id"]:
+                day = result["criteria"].get("eta_accuracy", {}).get("stated_day")
+                found["date", known["language"], "open" if day is None else "right" if day == known["claimed_eta"][:10] else "wrong"] += 1
     return {", ".join(key): count for key, count in sorted(found.items())}
 
 

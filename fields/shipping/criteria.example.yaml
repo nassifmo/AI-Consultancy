@@ -18,6 +18,7 @@ places:                           # needed to read "local time" in a reply. Othe
   NLRTM: {name: Rotterdam, timezone: Europe/Amsterdam}
 
 day_first:                        # how messages write 03/04: true for 3 April, false for March 4. Empty means not stated.
+dates_in:                         # a date without an hour, as in "arrives 15 February": local (the time of that place) or UTC. Empty means not stated.
 
 reference_formats: []             # extra booking formats, as regular expressions
 

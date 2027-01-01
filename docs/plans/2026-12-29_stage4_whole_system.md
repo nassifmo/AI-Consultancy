@@ -305,10 +305,61 @@ The order of section 8 already aims at what no model can fix, so it stays. Two t
 
 | Step | What | Settles |
 |---|---|---|
-| **3. Dates without an hour** | As planned | 265 enquiries |
+| **3. Dates without an hour** (built, section 11) | As planned | 265 enquiries expected, 221 settled |
 | **3b. Hosted comparison** (as soon as the credits are there) | Connect OpenRouter, ask the same short questions, first on the 104 test sentences, then on the two companies. Models: one small and one strong closed model, one large open model. Expected cost about $1 to $30 per model; the limit is agreed before the first call | Whether the 130 can be left to the model |
 | **4. Contacts that cannot be linked, cases without a recorded end** | As planned | 127 enquiries and every result in money |
 | **5. Customers who ask again** | As planned | 46 of 50 missed failures |
 | **6. Mistyped numbers, several containers** | As planned | 63 enquiries |
 | **6b. Several measures at once** | The report settles it: one main measure, and wider intervals for the others. This is not in the code yet | False differences: 3 of 20 trials with identical agents |
 | **7. Measure again** | New seeds, second set of wordings, local and hosted reader side by side | |
+
+## 11. Step 3: dates without an hour (built 1 Jan 2027)
+
+**The rule.** "She arrives on 16 March" counts as the whole day, from midnight to midnight. So the error has a low and a high end, as every other unknown:
+
+| The reply says | The record says | Result |
+|---|---|---|
+| 16 March | 16 March, 10:00 | Right |
+| 17 March | 16 March, 10:00 | Wrong by 14 to 38 hours |
+| 15 March | 16 March, 10:00 | Wrong by 10 to 34 hours |
+
+- **Which midnight?** A date can mean the day at the port or the day in UTC. The company says which, in its criteria document (`dates_in: local` or `UTC`). Until it does, a date is right or wrong only if both give the same answer. Otherwise it stays unknown, and the reason names the question. Without the answer, the ends of an error cover both days (in the second row, for Rotterdam: 13 to 38 hours).
+- **A limit inside the day stays open.** If the customer needs to know "before or after 11:00", a date cannot tell. If the whole day is after the limit, it can.
+- **Prices use both ends.** With 6 accepted hours, "10 to 34 hours" is priced as 4 to 28 hours, up to the company's cap.
+- **Past events** ("the ship arrived on 5 March") follow the same rule. A date and an exact time on that day are one statement, not two.
+- A person may answer an open check with a date alone.
+- "Around 16 March", "early March" and "next week" stay unknown.
+
+### Results
+
+The same four companies and the same saved readings as in step 2, so nothing but the rule changed. The rule was written after we had seen the counts of these companies, so this is not a test on unseen data. That is step 7.
+
+| | Seed 20000, before | Now | Seed 21000, before | **Now** |
+|---|---|---|---|---|
+| Enquiries judged | 1,461 | 1,461 | 1,530 | **1,530** |
+| Right verdict | 769 (53%) | 977 (67%) | 708 (46%) | **940 (61%)** |
+| Unknown | 626 (43%) | 405 (28%) | 757 (49%) | **504 (33%)** |
+| False alarms | 16 | 16 | 16 | **16** |
+| Missed failures | 50 | 63 | 49 | **70** |
+| "Solved" with a fact that nobody checked | 0 | 0 | 0 | **0** |
+| Right, if the company does not say which day it means | | 942 | | **911** |
+| Right, for a reader without mistakes | 897 | 1,142 (78%) | 851 | **1,128 (74%)** |
+
+- **The dates were read well.** Of 699 dates in first replies, 682 were read right, 17 were left open (all Arabic) and none was wrong.
+- **The rule made no false alarm.** All 474 enquiries that changed went from unknown to "solved": 440 rightly, 34 wrongly.
+- **The 34 wrong ones are not wrong dates.** In 29 the customer asked again (step 5). In 3 a wrong first reply was corrected later, in 1 the reply is about another shipment (step 6), and in 1 the day is right and only the hour, which the customer never saw, is wrong.
+- **Corrected replies:** our evaluator judges the last answer, the answer key the first one. Corrections with an exact time get the same verdict (8 of 11 count as solved), so this is not about dates. The wrong first reply still counts as a wrong reply in C3.
+- **Old results:** all 119 files are the same, apart from the fingerprint of the program.
+
+### What we found on the way: one answer of the company would find most failures
+
+Step 3 found no new failure, although 16 replies give a date that is wrong by more than 20 hours. The reason is older than this step: **a proven wrong arrival time has a price, but it never makes an enquiry "failed".** Nobody has told us from how many hours on it should.
+
+| Open enquiries whose last reply is wrong by more than 6 hours | Seed 20000 | Seed 21000 |
+|---|---|---|
+| Number | 38 | 48 |
+| Truly failed | 38 | 48 |
+| Failures found now | 11 of 162 | 12 of 210 |
+| Failures found with the company's limit, at most | **49 of 162** | **60 of 210** |
+
+**Proposal, step 3c:** one new entry in the criteria document, "a reply whose arrival time is wrong by more than … hours counts as failed". Empty means not stated, and then nothing changes. It needs no AI and no new data. It decides what "failed" means, so the company must answer it, and we must agree before we build it.

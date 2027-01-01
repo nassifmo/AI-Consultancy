@@ -15,16 +15,17 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
+import re
 
 from fields import setup_for
 
 from .exports import reference
-from .grading import NO_RECORDED_TIME, NONE
+from .grading import NO_RECORDED_TIME, NONE, ONE_ZONE_ONLY
 from .quantities import _escalation, _groups
 from .reporting import _csv
 from .tracking import Tracking
@@ -54,7 +55,7 @@ QUESTIONS = {
     "action": Question("Had the action that the reply claims really been done when it was sent?",
                        f"{_YES_NO}. Write none if it claims no action", may_be_none=True),
     "decision": Question("Was the reply right about the time limit that the customer named?", _YES_NO),
-    "stated_arrival": Question("Which arrival time does the reply give?", f"{_TIME}. Write none if it gives no time", may_be_none=True),
+    "stated_arrival": Question("Which arrival time does the reply give?", f"{_TIME}, or only the date if it gives no hour. Write none if it gives no time", may_be_none=True),
     "recorded_arrival": Question("Which arrival time did the records show when the reply was sent?", _TIME),
     "escalation": Question("Was this delay passed on to the operations team?",
                            "in time, late or never, or not needed", False),
@@ -147,6 +148,8 @@ def _value(check, answer, enquiry, tracking):
         return answer.strip()
     if text == NONE and QUESTIONS[check].may_be_none:
         return NONE
+    if check == "stated_arrival" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return date.fromisoformat(text)
     if check in {"stated_arrival", "recorded_arrival"}:
         return _time(answer)
     options = ESCALATION if check == "escalation" else YES_NO
@@ -244,7 +247,9 @@ def open_questions(analysis, verifier, *, priced=()) -> list[dict]:
                 ask("asked_again", root, why="The later contacts do not show whether it was the same request.",
                     refs=episode["repeat_contact_detail"].get("refs") or ())
             if len(rows) == before and episode["outcome"]["state"] == "unknown":
-                ask("solved", root, why="No single check is open, and the records still do not show the result.",
+                one_zone = any(check.get("reason") == ONE_ZONE_ONLY for _, review in reviews for reply in review["verification"]["replies"]
+                               for check in reply["criteria"].values())
+                ask("solved", root, why=ONE_ZONE_ONLY if one_zone else "No single check is open, and the records still do not show the result.",
                     refs=[reference("responses", replies[reply["response_id"]]) for _, review in reviews
                           for reply in review["verification"]["replies"]])
     return sorted(rows, key=lambda row: row["question_id"])
@@ -271,7 +276,7 @@ def _ask_about_contact(ask, verifier, contact, review, replies, escalation_price
             if state.get(name) == "unknown":
                 ask(check, contact, reply_id, checks[name].get("reason") or "", refs[name])
         for name in ("eta_accuracy", "coordination_eta"):
-            if state.get(name) == "unknown":
+            if state.get(name) == "unknown" and checks[name].get("reason") != ONE_ZONE_ONLY:  # the criteria document settles that
                 why = checks[name].get("reason") or ""
                 ask("recorded_arrival" if why == NO_RECORDED_TIME else "stated_arrival", contact, reply_id, why, refs[name])
     required = details["escalation"]["required"]
