@@ -177,6 +177,7 @@ def write_criteria(path):
                          for code, zone in zones.items()}
     entries["day_first"] = True  # the two questions that a company has to answer about its dates: before 03/04 can be read,
     entries["dates_in"] = "UTC"  # and what a date without an hour means. The invented replies use the date in UTC
+    entries["limits"]["eta_failed_after_hours"] = 6  # the hours from which the same company's price sentence counts an error
     path.write_text(yaml.safe_dump(entries, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 

@@ -25,7 +25,7 @@ import re
 from fields import setup_for
 
 from .exports import reference
-from .grading import NO_RECORDED_TIME, NONE, ONE_ZONE_ONLY
+from .grading import ETA_NOT_SETTLED, NO_RECORDED_TIME, NONE, ONE_ZONE_ONLY
 from .quantities import _escalation, _groups
 from .reporting import _csv
 from .tracking import Tracking
@@ -249,10 +249,23 @@ def open_questions(analysis, verifier, *, priced=()) -> list[dict]:
             if len(rows) == before and episode["outcome"]["state"] == "unknown":
                 one_zone = any(check.get("reason") == ONE_ZONE_ONLY for _, review in reviews for reply in review["verification"]["replies"]
                                for check in reply["criteria"].values())
-                ask("solved", root, why=ONE_ZONE_ONLY if one_zone else "No single check is open, and the records still do not show the result.",
+                ask("solved", root, why=ONE_ZONE_ONLY if one_zone else ETA_NOT_SETTLED if any(_wrong_time(review) for _, review in reviews)
+                    else "No single check is open, and the records still do not show the result.",
                     refs=[reference("responses", replies[reply["response_id"]]) for _, review in reviews
                           for reply in review["verification"]["replies"]])
     return sorted(rows, key=lambda row: row["question_id"])
+
+
+def _wrong_time(review) -> bool:
+    """Whether the last reply is open only because nobody has said if its wrong arrival time makes it a failed one."""
+    return (review["verification"]["last_reply"] or {}).get("reason") == ETA_NOT_SETTLED
+
+
+def wrong_times_without_a_limit(analysis) -> int:
+    """How many compared enquiries stay open with such a reply."""
+    results = {row["enquiry_id"]: row.get("checkpoint_result") for row in analysis["enquiries"]}
+    return sum(episode["outcome"]["state"] == "unknown" and any(results.get(contact) and _wrong_time(results[contact]) for contact in episode["all_contacts"])
+               for episodes in _groups(analysis)[0].values() for episode in episodes)
 
 
 def _ask_about_contact(ask, verifier, contact, review, replies, escalation_priced):

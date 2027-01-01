@@ -98,7 +98,7 @@ def _settings(policy):
         raise ValueError("verification.dates_in must be local, UTC or absent.")
     for key in (
         "delay_hours", "escalation_hours", "followup_hours", "repeat_window_days",
-        "routine_eta_minor_seconds", "deadline_minor_seconds",
+        "routine_eta_minor_seconds", "deadline_minor_seconds", *(["eta_failed_after_hours"] if "eta_failed_after_hours" in settings else []),
     ):
         value = settings.get(key)
         if type(value) not in (int, float) or not isfinite(value) or value < 0:
@@ -582,7 +582,8 @@ class Verifier:
                 "reason": review.reason,
                 "critical_failure": graded["initial_failure"],
                 "criteria": {name: {key: value for key, value in finding.items() if key in {
-                    "status", "severity", "passed", "eta_error_seconds", "eta_error_range_seconds", "stated_day", "crosses_decision_cutoff", "score",
+                    "status", "severity", "passed", "eta_error_seconds", "eta_error_range_seconds", "stated_day", "failed_after_hours",
+                    "crosses_decision_cutoff", "score",
                     "reason", "refs"}}
                     for name, finding in graded["criteria"].items() if finding["status"] != "not_applicable"},
                 "references": {

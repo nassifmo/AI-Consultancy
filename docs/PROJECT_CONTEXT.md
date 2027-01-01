@@ -119,7 +119,7 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 - 2027-01-01: We stop improving what a stronger model is expected to do (question wording, missed or misread statuses, causes left open, price conditions in unusual words, speed). Reason: of the 626 enquiries still open, a reader without mistakes settles 130, our own rule for dates without an hour 265, and 231 stay open. The expectation has written marks and is measured once before we rely on it (stage 4 plan, section 10).
 - 2027-01-01: A date without an hour counts as the whole day, from midnight to midnight, so its error has a low and a high end. A limit inside the day stays open. Reason: 265 of 626 open enquiries gave only a date, and no model can add the hour.
 - 2027-01-01: The company states in its criteria document whether such a date means the day at the port or in UTC (`dates_in`). Without the answer, a date is right or wrong only if both give the same result.
-- 2027-01-01: Open, needs the team's decision (stage 4 plan, section 11, step 3c): from how many hours on a wrong arrival time makes an enquiry "failed". Today it has a price only. In four invented companies 86 open enquiries wait for this answer, and all 86 truly failed.
+- 2027-01-01: The company states from how many hours on a wrong arrival time makes a reply a failed one (`eta_failed_after_hours`). Empty means not stated, and the result stays unknown. Reason: 86 open enquiries in four invented companies waited only for this answer, and we must not choose the number for the company. Our answer key counts every wrong time as a failure, so it cannot tell us the right limit.
 
 ## Evaluator and pilot demonstration (19 November 2026)
 

@@ -11,6 +11,8 @@ OUTCOME_STATES = {
 }
 IMPACTS = ("minor", "material", "critical")
 NO_RECORDED_TIME = "The matching reference timestamp at reply time is unverified."
+ETA_NOT_SETTLED = ("The arrival time in the reply is wrong. The criteria document does not say whether a difference of this size makes the reply "
+                   "a failed one (eta_failed_after_hours).")
 ONE_ZONE_ONLY = ("The date in the reply is right in one time zone and wrong in another. The criteria document can settle this: "
                  "the time zone of each place, and which one dates use (dates_in).")
 NONE = "none"  # a person read the reply, and it says nothing of the kind
@@ -89,6 +91,15 @@ def _day_distance(specification: dict, record: dict, day: WholeDay, reference: d
 
 
 def _distance(specification: dict, record: dict) -> dict:
+    """The difference in time. Beyond the company's own limit it is a failure, whatever the score says."""
+    finding, hours = _measured(specification, record), record.get("failed_after_hours")
+    if hours is None:
+        return finding
+    limit = f"The company counts more than {hours:g} hours as failed."
+    return {**finding, "status": "unmet", "failed_after_hours": hours, "reason": " ".join(filter(None, [finding.get("reason"), limit]))}
+
+
+def _measured(specification: dict, record: dict) -> dict:
     observed, reference = _instant(record.get("observed_at")), _instant(record.get("reference_at"))
     claim = {key: record[key] for key in ("eta_claim_basis", "eta_display_precision_seconds",
                                          "structured_eta_disagrees", "structured_eta_at") if key in record}
