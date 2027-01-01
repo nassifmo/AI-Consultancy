@@ -34,7 +34,7 @@ def main() -> int:
     parser.add_argument("--analysis-config", type=Path, help="Optional JSON analysis settings.")
     parser.add_argument("--output-dir", type=Path, help="Parent directory for the immutable analysis bundle.")
     parser.add_argument("--ollama-model", metavar="MODEL", help="Use an installed local model to read questions and replies.")
-    parser.add_argument("--max-claim-reads", type=int, help="Limit interpretation and extraction calls (default: 25).")
+    parser.add_argument("--max-claim-reads", type=int, help="Limit the questions to the AI (default: 25). One reply needs about ten.")
     advice = parser.add_argument_group("recommendation (--recommend, needs --exports, --criteria, --today and --output-dir)")
     advice.add_argument("--recommend", action="store_true",
                         help="Run every step to a ranked proposal on one page. With --ollama-model the AI reads prices, causes and "

@@ -16,6 +16,8 @@ from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter
 
 from fields import get_field
 
+from .sentence_reader import PROMPT_VERSION as SENTENCES_VERSION, Questions
+
 
 Action = Literal["opened_case", "routed_to_operations"]
 ReaderState = Literal["extracted", "needs_review", "unavailable"]
@@ -313,6 +315,8 @@ class OllamaClaimReader(BoundedClaimReader):
         self._model_ready: bool | None = None
         self._session = requests.Session()
         self._session.trust_env = False
+        if not self.setup.status_meanings:
+            self.short_answer = None  # the field does not describe its statuses, so only whole replies can be read
 
     def _ready(self) -> bool:
         return self._local_model_is_ready()
@@ -334,6 +338,28 @@ class OllamaClaimReader(BoundedClaimReader):
             return f"The model {self.model} cannot generate text. Choose a chat model such as qwen2.5:7b-instruct."
         self._model_ready = True
         return None
+
+    def short_answer(self, question, sentence: str, original: str | None = None) -> str | None:
+        """One answer from the fixed list of a ``sentence_reader`` question, or None if there is no usable answer."""
+        def read(*_):
+            schema = {"type": "object", "properties": {"answer": {"enum": list(question.choices)}}, "required": ["answer"],
+                      "additionalProperties": False}
+            answer = json.loads(self._structured_chat(sentence, question.prompt, schema, num_predict=20)).get("answer")
+            if answer not in question.choices:
+                raise ValueError("The answer is not in the list.")
+            return answer
+
+        if not sentence.strip() or len(sentence) > _MAX_MESSAGE_CHARS:
+            return None
+        return self._read_cached((question.prompt, sentence), read, lambda state: None)
+
+    def run_record(self) -> dict:
+        if self.short_answer is None:
+            return super().run_record()
+        asked = Questions(self.setup)
+        prompts = [asked.status.prompt, asked.time.prompt, *(asked.confirm_status(name).prompt for name in self.setup.statuses)]
+        return {**super().run_record(), "sentence_prompt_version": SENTENCES_VERSION,
+                "sentence_prompts_sha256": sha256(json.dumps(prompts, ensure_ascii=False).encode("utf-8")).hexdigest()}
 
     def _transport_failed(self) -> None:
         self._model_ready = False

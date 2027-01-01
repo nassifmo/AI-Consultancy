@@ -1,6 +1,6 @@
 # Plan: stage 4, the whole system on files like a company's
 
-Status: **approved 29 Dec 2026. Step 1 is done (30 Dec 2026); its results are in section 7 and change the order of the other steps (section 8, waiting for approval).** It builds on stages 1 to 3. All numbers are synthetic.
+Status: **approved 29 Dec 2026. Step 1 is done; its results are in section 7. The new order of the other steps (section 8) was approved on 30 Dec 2026. Step 2 is built; its results are in section 9. What we leave to a stronger model, and the order from here, is in section 10.** It builds on stages 1 to 3. All numbers are synthetic.
 
 **Goal:** know how well the whole system works on files that look like a company's, at each data level, and fix the largest weaknesses first.
 
@@ -93,7 +93,7 @@ Money and logs do not change what can be checked. The tracking history does. Thi
 ## 6. Decisions we need
 
 1. **Mistyped numbers:** suggestion for a person unless the company accepts the rule (our proposal), or counted by default?
-2. **A stronger hosted model** on the same synthetic cases, to see whether the local model is the limit: do we want it, and with which spending cap? Our proposal is to decide after step 1. If the local AI is not the cause of the unknowns, we do not need it.
+2. **A stronger hosted model** on the same synthetic cases, to see whether the local model is the limit. *Decided 1 Jan 2027: yes, through OpenRouter with the $150 of the university (section 10). The spending limit is agreed before the first call.*
 3. **Several measures at once** (section 14 of the stage 3 plan): a question for the advisor. It does not block any step.
 
 ## 7. Results of step 1 (30 Dec 2026, written before any fix)
@@ -177,7 +177,7 @@ In both companies no option gets a value in money, not even with our own columns
 
 The wordings, the shares of the languages (70% English, 15% French, 15% Arabic) and the 25% of dates without an hour are our assumptions. The sizes above depend on them; the causes do not. Two companies and one seed are enough to find large weaknesses, not to measure small ones.
 
-## 8. Proposed new order
+## 8. New order (approved 30 Dec 2026)
 
 | Step | Build | Size here | Before |
 |---|---|---|---|
@@ -188,4 +188,127 @@ The wordings, the shares of the languages (70% English, 15% French, 15% Arabic) 
 | **6. Mistyped numbers, bookings with several containers** | As planned | 16 and 47 enquiries; more in the value | 2 and 3 |
 | **7. Measure again** | New seeds and the second set of wordings, which nobody has used | | 6 |
 
-**A hosted model** (decision 2): not yet. First step 2 asks the local AI smaller questions. If it still misses many statuses then, a hosted model on the same synthetic replies shows whether the model is the limit.
+**A hosted model** (decision 2, see section 10 for what was decided later): not yet. First step 2 asks the local AI smaller questions. If it still misses many statuses then, a hosted model on the same synthetic replies shows whether the model is the limit.
+
+## 9. Step 2: every wording, and nothing unchecked (built 30 Dec 2026)
+
+### How a reply is read now
+
+Example: "Your shipment BKG000101234 sailed from Beirut. We expect it in Rotterdam on 16 March 2026 at 10:00 UTC."
+
+1. **Code finds the times** and reads their digits and month names, in English, French and Arabic (`evaluator/stated_times.py`). It gives an exact moment, or the reason why there is none: no hour, no time zone, day and month could be swapped, "around", a weekday that does not fit.
+2. **Code hides what it knows.** The first sentence becomes "Your shipment [shipment] sailed from [port of loading]." The AI needs no geography and cannot mix up numbers.
+3. **The AI answers short questions about each sentence** (`evaluator/sentence_reader.py`): which step does it report? What does [time] stand for?
+4. **A second question asks to confirm.** "Does the sentence say that the ship has sailed from the port of loading or is at sea?" Only two equal answers count. Every other sentence stays open and goes to a person.
+5. **Rules compare with the records**, as before. A past event is compared with its own record.
+
+A new field needs one line of description for each status (`status_meanings`). No word list.
+
+### What an exact word is still good for
+
+The model sometimes gives another answer to the same question in another run. "Has been unloaded in Rotterdam" was once *unloaded* and once *arrived*, and it confirmed both. So an exact word for another status in the sentence still blocks the reading. This caught all 10 such replies of one company in a trial run.
+
+### Results
+
+We used the two companies of step 1 (seed 20000) while building. **The fair test is two new companies** (seed 21000), read once after the code was finished. Every file of level 3:
+
+| | Step 1 | Now, same companies | **Now, new companies** |
+|---|---|---|---|
+| Enquiries judged | 1,461 | 1,461 | **1,530** |
+| Right verdict | 212 (15%) | 769 (53%) | **708 (46%)** |
+| Unknown | 1,208 (83%) | 626 (43%) | **757 (49%)** |
+| "Solved" with a fact that nobody checked | 120 | 0 | **0** |
+| False alarms | 25 | 16 | **16** |
+| Missed failures | 16 | 50 | **49** |
+| A reader without mistakes, right verdict | 137 | 897 (61%) | **851 (56%)** |
+
+- **The new companies are harder, not read worse.** A reader without mistakes also gets fewer verdicts there: more replies give a date without an hour, and more records leave open whether a case was passed on. The distance between the local AI and that reader is nearly the same (9% of the enquiries in both).
+- **Missed failures** rise against step 1 because more enquiries now get a verdict. A reader without mistakes misses them as well. 46 of the 50 and 41 of the 49 are customers who asked again (step 5).
+- **Most failures are not found yet.** The new companies have 210 true failures: 12 are found, 49 count as solved and 149 are unknown. In 146 of the 210 the customer asked again. Dates without an hour (step 3) will turn more of the unknown ones into "solved", so a solved rate must not be quoted alone before step 5 is built.
+
+**Causes of the 16 false alarms in the new companies:** in 10 the customer gave another booking number than the shipment they meant (step 6), in 2 the containers of one booking are in different states (step 6), in 2 a correction was filed as a case update, so the earlier wrong reply was judged, and 2 are the Arabic misreading below. In the companies of step 1 that misreading caused 9 of 16.
+
+**What the AI and its checks made of each statement** (first and last reply of each enquiry; right / left open / wrong):
+
+| | Same companies | **New companies** |
+|---|---|---|
+| Status, English | 1,057 / 36 / 0 | **1,078 / 42 / 0** |
+| Status, French | 165 / 55 / 0 | **192 / 63 / 0** |
+| Status, Arabic | 151 / 57 / 14 | **165 / 81 / 6** |
+| Exact arrival time, all languages | 1,086 / 19 / 0 | **1,095 / 16 / 0** |
+
+- All wrong ones are one Arabic misreading: "has left the terminal" or "has left the port" was read as arrived or unloaded.
+- The table leaves out replies that are not about the shipment of the enquiry, or where that is unclear: 32 and 53. Two of them, both English, were read wrong ("has left the terminal" as the departure of the ship).
+- The first version of this count showed 6 wrong Arabic statuses instead of 14. It took "arrived" for right whenever the reply also stated an arrival. Now "arrived" must come from that sentence.
+
+**Sentences written by hand** (`validation/reply_sentences.json`), harder than the generated ones. While building: 118 of 132 right, 12 open, 2 wrong. The test part was read once, after the questions were fixed: **68 of 104 right, 31 open, 5 wrong.** So on wording that we did not prepare for, the local AI leaves about 30% open. The checks turn most of its errors into open cases, not all.
+
+**Old results.** 4 of 119 result files changed, all as intended: a reply with a time that nobody had checked is now unknown (scenarios S15, S21, S24 and S27).
+
+## 10. What we leave to a stronger model, and what we build ourselves (1 Jan 2027)
+
+**Decision.** The university funds $150 of credits for hosted models, and we buy them at **OpenRouter**: one account reaches Claude, GPT and larger open models. We stop improving what such a model is expected to do. We keep building what no model can do.
+
+### Who can settle the enquiries that are still open
+
+We took the two companies of step 1 again (seed 20000, 1,461 enquiries). 626 stay unknown after step 2. We compared the local AI with a reader that makes no mistakes, and then with one that also knows what to do with a date without an hour.
+
+| The enquiry would be settled by | Enquiries | Share |
+|---|---|---|
+| **A better model** | **130** | 21% |
+| **Our own rule for dates without an hour** | **265** | 42% |
+| **Neither:** the records, the company's rules or the message leave it open | **231** | 37% |
+
+- Of the 130, 54 are Arabic, 42 English and 34 French. Arabic and French together are 30% of the enquiries.
+- Of the 231, 127 wait for the records of a passed-on case, 47 ask about containers in different states, 41 need the company's limit for a time difference, and 16 do not show which shipment is meant.
+- A better model would also remove 9 of our 16 false alarms, all from one Arabic misreading. It would not find the 50 failures that we miss: in 46 of them the customer asked again later.
+
+**The new companies confirm the shares** (seed 21000, 757 of 1,530 still open): a better model 154 (20%), dates without an hour 310 (41%), neither 293 (39%). **They do not confirm the gain in false alarms:** there a better model removes 2 of 16, because the other 14 have other causes (section 9).
+
+### What we expect from a stronger model
+
+| Evidence | Result | What it says for us |
+|---|---|---|
+| Arabic knowledge test, [Qwen2.5 report](https://arxiv.org/abs/2412.15115), tables 13 and 14 | Qwen2.5-7B (ours) 59.8, 14B 66.8, 32B 70.4, 72B 72.4 | Size alone closes much of the gap in Arabic |
+| Following instructions in several languages, same tables | 7B 74.9, 72B 87.0 | Fewer answers that our checks refuse |
+| [Claude documentation](https://platform.claude.com/docs/en/build-with-claude/multilingual-support): score in a language as a share of the English score | Haiku 5.5: Arabic 96.6%, French 97.7%. Opus 5.6: 99.2% in both | Arabic and French should be nearly as good as English |
+
+These are general knowledge tests by the makers of the models, not our task. So this is an **expectation, and we measure it once before we rely on it.** We write down now what would confirm it, on the same two companies:
+
+1. At least 110 of the 130 enquiries get settled.
+2. No more wrong readings than the local AI has (14 of 1,535 statuses, 0 of 1,105 exact times).
+3. At least 7 of the 9 false alarms disappear.
+
+If a model misses these marks, the work it was meant to replace comes back on the list.
+
+### What we stop, and what we keep
+
+| We stop working on | Because a stronger model should do it |
+|---|---|
+| The wording of our questions about a status or a time | 130 open enquiries, 9 false alarms |
+| Causes that the AI leaves open | 10 of 18 answerable texts |
+| Prices with conditions in unusual words | 28 of 39 prices complete |
+| Sarcasm, and complaints without a question | Seen in the stage 2 trial |
+| The speed of reading | 7 seconds per enquiry on our laptop |
+
+**The checks stay.** Two equal answers, exact quotes, digits read by code, rules for the verdict: a stronger model makes fewer mistakes, not none, and a company must be able to follow each verdict.
+
+**Company data does not change.** Hosted models see invented or public data only. For a company's own messages there are three ways, and the company decides together with us:
+
+1. The local model that we have, with more enquiries left open.
+2. A larger open model on a stronger machine of the university or the company. This is why the comparison includes open models.
+3. A hosted model, only if the company allows it in writing. This would change rule 1 of `AGENTS.md`, so the team and the advisor must agree first.
+
+### New order
+
+The order of section 8 already aims at what no model can fix, so it stays. Two things are added.
+
+| Step | What | Settles |
+|---|---|---|
+| **3. Dates without an hour** | As planned | 265 enquiries |
+| **3b. Hosted comparison** (as soon as the credits are there) | Connect OpenRouter, ask the same short questions, first on the 104 test sentences, then on the two companies. Models: one small and one strong closed model, one large open model. Expected cost about $1 to $30 per model; the limit is agreed before the first call | Whether the 130 can be left to the model |
+| **4. Contacts that cannot be linked, cases without a recorded end** | As planned | 127 enquiries and every result in money |
+| **5. Customers who ask again** | As planned | 46 of 50 missed failures |
+| **6. Mistyped numbers, several containers** | As planned | 63 enquiries |
+| **6b. Several measures at once** | The report settles it: one main measure, and wider intervals for the others. This is not in the code yet | False differences: 3 of 20 trials with identical agents |
+| **7. Measure again** | New seeds, second set of wordings, local and hosted reader side by side | |

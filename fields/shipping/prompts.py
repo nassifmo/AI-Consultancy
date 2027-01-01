@@ -83,3 +83,14 @@ _ETA_PROMPT = (
     '-> other, unknown, request_quote "Has the vessel left?", reply_quote null.\n'
 )
 PROMPT_VERSION = "2026-11-29.1"
+
+STATUS_MEANINGS = {
+    "booked": ("the shipment is booked or its booking is confirmed", "nothing has moved yet"),
+    "gated_in": ("the container was received at, or entered, the terminal or port where the voyage starts", "it waits for the ship"),
+    "loaded": ("the container was loaded onto the ship or is on board", "the ship has not left yet"),
+    "departed": ("the ship has sailed from the port of loading or is at sea", "the shipment is on its way to the destination"),
+    "arrived": ("the ship has reached the port of destination or lies there", "the container may still wait to be unloaded"),
+    "discharged": ("the container has been taken off the ship", "it stands in the terminal of the destination"),
+    "released": ("the shipment is cleared or ready, so that the customer can collect it", "it has not been collected yet"),
+    "gated_out": ("the container or cargo was picked up, or has left the terminal or port by road", "the terminal of the destination no longer has it"),
+}

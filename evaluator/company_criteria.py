@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_serializer
 import yaml
 
 from fields import AVAILABLE
@@ -41,9 +41,18 @@ class Limits(_Strict):
     deadline_tolerance_seconds: Hours
 
 
-class Place(_Strict):
+class _Quiet(_Strict):
+    """Leaves later additions out of the record while they are empty, so an approved document keeps its fingerprint."""
+
+    @model_serializer(mode="wrap")
+    def _without_empty_additions(self, serialize):
+        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first"} or entry not in (None, [])}
+
+
+class Place(_Quiet):
     name: Text
     timezone: Text
+    also: Annotated[list[Text], Field(max_length=20)] = []  # its other names in messages, in every language that is used
 
     @field_validator("timezone")
     @classmethod
@@ -71,7 +80,7 @@ class Rate(_Strict):
     source: Text  # an invoice, contract or approval; never an individual's salary
 
 
-class CompanyCriteria(_Strict):
+class CompanyCriteria(_Quiet):
     schema_version: Literal[1]
     company: Text
     field: Literal[AVAILABLE]
@@ -80,6 +89,7 @@ class CompanyCriteria(_Strict):
     limits: Limits
     places: dict[Text, Place] = {}
     reference_formats: list[Text] = []
+    day_first: bool | None = None  # how messages write 03/04: true for 3 April, false for March 4. Empty: not stated
     critical_failures: list[Text]
     outcome: Literal["verified_resolution", "first_answer_accuracy"] = "verified_resolution"
     service_limits: ServiceLimits = ServiceLimits()
@@ -144,6 +154,8 @@ def policy_for(criteria: CompanyCriteria, base: dict) -> dict:
         "port_timezones": {code: place.timezone for code, place in criteria.places.items()},
         "port_names": {code: place.name for code, place in criteria.places.items()},
         "reference_patterns": list(criteria.reference_formats),
+        **({"port_other_names": other} if (other := {code: place.also for code, place in criteria.places.items() if place.also}) else {}),
+        **({} if criteria.day_first is None else {"day_first": criteria.day_first}),
     }
     allowed = {name for name, item in policy["criteria"].items() if item["method"] in {"binary", "checklist"}}
     if unknown := set(criteria.critical_failures) - allowed:

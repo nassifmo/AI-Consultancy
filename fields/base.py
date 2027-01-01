@@ -81,6 +81,10 @@ class FieldSetup:
     claims_prompt: str
     eta_prompt: str
     prompt_version: str
+    # For short questions about one sentence (``evaluator.sentence_reader``). Each status: what a sentence must say, and a
+    # note that helps to tell it from its neighbours. Without these entries a field is read as a whole reply only.
+    status_meanings: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    place_roles: tuple[str, str] = ("place of departure", "destination")
 
     # Optional exact-statement check: (data, tracking, target, question, message, sent, port, port_name)
     # -> None, or (passed, evidence references)
@@ -94,6 +98,8 @@ class FieldSetup:
         for name in ("status_terms", "status_support"):
             if set(getattr(self, name)) != statuses:
                 raise ValueError(f"{self.name}: {name} must cover exactly the statuses of its events.")
+        if self.status_meanings and tuple(self.status_meanings) != self.statuses:
+            raise ValueError(f"{self.name}: status_meanings must cover the statuses of its events, in their order.")
         if not self.origin_statuses | self.unit_excluded_statuses <= statuses:
             raise ValueError(f"{self.name}: a listed status has no event.")
         if "other" not in self.topics:

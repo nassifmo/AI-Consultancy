@@ -14,9 +14,11 @@ limits:
   eta_tolerance_seconds: 300      # smaller differences in an ETA are minor
   deadline_tolerance_seconds: 1
 
-places:                           # needed to read "local time" in a reply
+places:                           # needed to read "local time" in a reply. Other names in messages: also: [...]
   LAX: {name: Los Angeles, timezone: America/Los_Angeles}
   JFK: {name: New York, timezone: America/New_York}
+
+day_first:                        # how messages write 03/04: true for 3 April, false for March 4. Empty means not stated.
 
 reference_formats: []             # extra flight or booking formats, as regular expressions
 

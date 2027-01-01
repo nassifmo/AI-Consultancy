@@ -9,7 +9,7 @@ from who performed it.
 
 import re
 
-from .claim_reader import MAX_MESSAGE_CHARS, read_span_end
+from .claim_reader import MAX_MESSAGE_CHARS, StatusClaim, read_span_end
 from fields import setup_for
 
 from .exports import reference
@@ -96,7 +96,7 @@ def historical_benchmark(data):
 
 def status_terms(message, setup):
     return {label for label, term in setup.status_terms.items()
-            if re.search(rf"\b{term}\b", message or "", re.IGNORECASE)}
+            if re.search(rf"(?<!\bto be )\b{term}\b", message or "", re.IGNORECASE)}  # "is still to be done" does not say that it was done
 
 
 def status_disagreements(claims, missed, message, setup):
@@ -133,24 +133,30 @@ def _finding(kind, value, quote, passed, reason, refs=(), **fields):
             "refs": list(dict.fromkeys(refs)), "reason": reason, **fields}
 
 
-def _check_status(tracking, target, claim, sent, settings, clause, setup):
+def _check_status(tracking, target, claim, sent, settings, clause, setup, *, confirmed=False, past=False, time=None):
+    """Compare one stated status with the records.
+
+    ``confirmed``: a second question to the AI confirmed the meaning of the sentence, so our word lists need not know
+    it. ``past``: the reply states a later status or a date as well, so this one only has to be recorded. ``time`` is
+    that date.
+    """
     status, subject, quote = claim.status, claim.subject, claim.quote
     fields = {"subject": subject, "reference": claim.reference, "clause": clause}
     head = _head(clause, quote)
-    if is_courtesy(clause) or not _status_supported(clause, status, setup):
+    if is_courtesy(clause) or not (confirmed or _status_supported(clause, status, setup)):
         return _finding("status", status, quote, None, "The original clause does not state this milestone.",
                         review=True, differs=True, **fields)
-    if setup.other_event.search(clause):
+    if not confirmed and setup.other_event.search(clause):
         return _finding("status", status, quote, None,
                         f"The clause describes an appointment or pickup, not a {setup.item} milestone.",
                         review=True, differs=True, **fields)
-    if target is None or _NONFACT.search(head):
+    if target is None or (not confirmed and _NONFACT.search(head)):
         return _finding("status", status, quote, None, "The stated milestone could not be scoped.", **fields)
     if status_terms(quote, setup).difference({status}):
         return _finding("status", status, quote, None, "The extracted status does not match the words in the quote.",
                         review=True, differs=True, **fields)
     named_subjects = {name for name, term in setup.subject_terms.items() if re.search(rf"\b{term}\b", head, re.IGNORECASE)}
-    if len(named_subjects) == 1 and subject not in named_subjects:
+    if not confirmed and len(named_subjects) == 1 and subject not in named_subjects:
         return _finding("status", status, quote, None, "The extracted subject does not match the words in the clause.",
                         review=True, differs=True, **fields)
     shipment_ref = reference("shipments", target.shipment)
@@ -170,7 +176,7 @@ def _check_status(tracking, target, claim, sent, settings, clause, setup):
         if match.container and not target.container:
             return _finding("status", status, quote, None, f"The request did not identify the quoted {setup.unit}.",
                             [shipment_ref], **fields)
-    port = setup.place_phrase.search(clause)
+    port = None if confirmed else setup.place_phrase.search(clause)  # a confirmed sentence was read with the roles of its places
     if port:
         port_code = target.shipment.get("origin" if status in setup.origin_statuses else "destination") or ""
         port_name = settings.get("port_names", {}).get(port_code, "")
@@ -184,6 +190,24 @@ def _check_status(tracking, target, claim, sent, settings, clause, setup):
         return _finding("status", status, quote, None, f"The request did not identify a single {setup.unit}.",
                         [shipment_ref], **fields)
 
+    if past:
+        known, times, refs = tracking.happened(target, sent, status)
+        refs = [shipment_ref, *refs]
+        if not known or (time is not None and time.instant is None):
+            reason = time.problem if known else f"The records do not clearly show whether and when this {setup.item} was {status}."
+            return _finding("status", status, quote, None, reason, refs, **fields)
+        if not times:
+            now, order = tracking.snapshot(target, sent, status_subject="unspecified"), setup.statuses.index
+            if now.status is not None and order(now.status) > order(status):  # it must have happened, but its record is missing
+                return _finding("status", status, quote, None, f"The records show {now.status}, but no record of when this {setup.item} was {status}.",
+                                [*refs, *now.status_refs], **fields)
+            return _finding("status", status, quote, False, f"No {status} event was recorded at the reply time.", refs, **fields)
+        if time is None:
+            return _finding("status", status, quote, True, f"The records show that this {setup.item} was {status} before the reply.", refs, **fields)
+        near = {abs((time.instant - at.replace(second=0, microsecond=0) if time.precision == 60 else time.instant - at).total_seconds())
+                <= settings["routine_eta_minor_seconds"] for at in times}
+        return _finding("status", status, quote, near.pop() if len(near) == 1 else None,
+                        f"The {status} event was recorded for {', '.join(at.isoformat() for at in times)}.", refs, **fields)
     snapshot = tracking.snapshot(target, sent, status_subject=subject)
     refs = [shipment_ref, *snapshot.status_refs]
     if snapshot.status is None:
@@ -379,7 +403,34 @@ def _check_action(data, enquiry, reply, claim, sent, cases, histories, clause):
     return verdict(True, reason, refs, attribution=attribution, actors=actors)
 
 
-def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings, cases, histories):
+def _sentence_findings(tracking, target, reading, sent, settings, setup):
+    """Check every status that the sentences of a reply state. A sentence without two equal answers stays open."""
+    order = {status: index for index, status in enumerate(setup.statuses)}
+    times = {(one.sentence, one.status): one.time for one in reading.of("time") if one.agreed and one.status}
+    stated, findings = reading.of("status"), []
+    latest = max((order[one.value] for one in stated if one.agreed), default=None)
+    for one in dict.fromkeys(stated):
+        if not one.agreed:
+            findings.append(_finding(
+                "status", one.value or "unclear", one.sentence, None, "The AI is not sure what this sentence says about the status."
+                if one.value is None else "The two answers of the AI about this sentence differ.", review=True))
+            continue
+        kind = next(event.kind for event in setup.events if event.status == one.value)
+        named = {name for name, term in setup.subject_terms.items() if re.search(rf"\b{term}\b", one.sentence, re.IGNORECASE)
+                 and setup.subject_kinds.get(name) == kind}  # "waits for the ship" says nothing about the ship
+        if setup.unit and named == {setup.unit} and not target.container:
+            named = set()  # "your container" of a request about the whole booking: the status has to hold for every unit
+        time = times.get((one.sentence, one.value))
+        # The arrival time itself is checked with the arrival estimates, against the newest recorded arrival.
+        findings.append(_check_status(
+            tracking, target, StatusClaim(one.value, named.pop() if len(named) == 1 else "unspecified", one.sentence), sent, settings,
+            one.sentence, setup, confirmed=True, past=time is not None or order[one.value] < latest,
+            time=None if one.value == setup.arrival_status else time))
+    return findings
+
+
+def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings, cases, histories, sentences=None):
+    """``sentences`` is the reading of ``sentence_reader``. It replaces the statuses that the whole-reply reading found."""
     setup = setup_for(data)
     message = reply.get("message_text") or ""
     if not message.strip():
@@ -402,6 +453,14 @@ def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings
         return {"state": "unavailable", "findings": [], **({"read_span": span} if span else {})}
     findings = []
     review_reasons = []
+    if sentences is not None:
+        statuses = ()
+        findings = _sentence_findings(tracking, target, sentences, sent, settings, setup)
+        if not sentences.available:
+            state = "unavailable"
+        elif any(finding.get("review") for finding in findings):
+            state = "needs_review"
+            review_reasons.append("unclear_sentence")
     for claim in statuses:
         clause, problem = locate_clause(message, claim.quote or "")
         if not problem and claim.quote not in read_text:

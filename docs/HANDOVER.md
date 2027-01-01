@@ -2,7 +2,7 @@
 
 For a person or a coding agent who starts without our earlier conversations. Read `AGENTS.md` first (rules and file map), then this file, then the plan of the step you work on.
 
-Last updated: 30 Dec 2026. All results are on **synthetic data** unless a line says otherwise.
+Last updated: 1 Jan 2027. All results are on **synthetic data** unless a line says otherwise.
 
 **Contents:** 1 The idea · 2 How the evaluator works · 3 What happened so far · 4 Where we are now · 5 What comes next · 6 Designs that are already agreed · 7 What we learned from tests · 8 Known weak points · 9 Open questions · 10 How we work · 11 Tried and rejected · 12 Words we use
 
@@ -42,7 +42,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | Field setups | `fields/base.py`, `fields/shipping/`, `fields/airline/` | the `field` entry of `export_metadata.json` selects one |
 | Criteria document | `evaluator/company_criteria.py`, `fields/*/criteria.example.yaml` | `--criteria <file>` |
 | C1 Intake | `pilot/` (mapping, approval, audit, Salesforce converter, first mapping of an unknown format), `evaluator/data_level.py`, `evaluator/input_quality.py` | `python -m pilot --help` |
-| C2 Verification | `evaluator/verification.py`, `replies.py`, `tracking.py`, `claim_reader.py`, `claim_checks.py`, `eta_claims.py`, `casework.py`, `senders.py` | `python -m evaluator --exports <folder>/exports --analyze` |
+| C2 Verification | `evaluator/verification.py`, `replies.py`, `tracking.py`, `claim_reader.py`, `sentence_reader.py` (short questions about one sentence), `stated_times.py` (reads dates and clock times), `claim_checks.py`, `eta_claims.py`, `casework.py`, `senders.py` | `python -m evaluator --exports <folder>/exports --analyze` |
 | C2 Whole conversations | `evaluator/conversations.py`, `conversation_reader.py`, `conversation_rules.py`, `conversation_results.py` | `--conversations --ollama-model qwen2.5:7b-instruct` |
 | C3 Metrics | `evaluator/metrics.py`, `cohorts.py` | part of `--analyze` |
 | C4 Comparison | `evaluator/comparisons.py`, `attribution.py`, `coverage.py` (warnings when missing records can explain a difference), `replay/` | part of `--analyze`; `docs/REPLAY_QUICKSTART.md` |
@@ -71,6 +71,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | 29 Dec | The ranking of C6 built: limits, reference ranking, five checked AI runs. Then one command for C1 to C6, with a page, a way back for people's answers, and the stored decision |
 | 29 Dec | Stage 3 finished with its measures: a second calculation of every cost, 140 datasets of seven invented companies with a known answer, and people who answer wrongly. One weakness found and fixed: missing amounts now get a limit from the records |
 | 30 Dec | Stage 4, step 1: the whole system measured on files that look like a company's, read by the local AI. 83% of the enquiries stay unknown, mostly because our own checks refuse correct readings |
+| 1 Jan 2027 | Stage 4, step 2: short questions to the local AI about each sentence, and no stated fact passes unchecked. Right verdicts on the same files: 212 before, 769 now; on two new companies 708 of 1,530. The university funds $150 of hosted credits (OpenRouter) |
 
 Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
 
@@ -83,7 +84,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
 | **3. C5 and C6** | **Done, 8 steps.** C1 to C6 run end to end with one command, and the result is measured against known answers (section 14 of the plan). Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
-| **4. Test the whole system** | Step 1 done: the test on files like a company's. Its results change the order of the next steps (sections 7 and 8 of `docs/plans/2026-12-29_stage4_whole_system.md`); the new order waits for approval |
+| **4. Test the whole system** | Steps 1 and 2 done: the test on files like a company's, and the reading of any wording. Results and the order from here: sections 7, 9 and 10 of `docs/plans/2026-12-29_stage4_whole_system.md` |
 | **5. Decide about data** | Not started |
 
 Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026, and 20 to 22 (coverage warnings, ranking, one command) on 29 Dec 2026. Run `gh pr list` for the current state.
@@ -92,13 +93,14 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 ### Stage 4: test the whole system, then fix the largest weakness first
 
-The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
+The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1, section 9 those of step 2, section 10 the order from here. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
 
-- **Next (proposed step 2):** accept every wording of a status and a time, but let no stated fact pass unchecked. Today even a reader without mistakes leaves 88% unknown, and 120 of 216 "solved" enquiries hold a fact that nobody checked.
-- Then: dates without an hour; contacts that cannot be linked (a few of them block every comparison); customers who ask again; mistyped numbers and bookings with several containers; and the same measure again.
-- A hosted model for comparison waits until step 2 is built: today our checks hide what the model can do.
+- **Step 2 is built:** 769 right verdicts on the same files and 626 unknown (43%). On two new companies, the fair test: 708 of 1,530 right (46%) and 757 unknown (49%). They are harder for a reader without mistakes as well (851 right).
+- **Next (step 3):** dates without an hour. A rule of ours settles 265 of the 626; no model can.
+- **As soon as the credits are there (step 3b):** connect OpenRouter and compare a few hosted models with the local one, on invented replies only. A better model can settle at most 130 of the 626. Until this is measured, do not tune questions or prompts for the local model.
+- Then: contacts that cannot be linked (a few of them block every comparison) and cases without a recorded end; customers who ask again; mistyped numbers and bookings with several containers; the report's rule for several measures; and the same measure again.
 - Use two scripts for every change. `validation/whole_system.py` is fast and tests the calculation. `validation/company_files.py` tests the reading: keep its `--readings` file, and a second run takes three minutes instead of three hours.
-- Use new seeds for final figures (5000 to 5011, 7000 to 7019, 9001 to 9003, 17000 to 17039 and 20000 are used). The wordings called `second` in `datagen/phrases/replies.json` are for the last step only.
+- Use new seeds for final figures (5000 to 5011, 7000 to 7019, 9001 to 9003, 17000 to 17039, 20000 and 21000 are used). The wordings called `second` in `datagen/phrases/replies.json` are for the last step only.
 - Known candidates to fix: section 8 below.
 
 ### Stage 5: decide about data
@@ -132,6 +134,9 @@ These were decided with their reasons. Change one only with a new entry in the d
 - Two passes: fixed rules first, then the AI reader for what the rules miss. Each AI claim needs a word-for-word quote, which code checks.
 - The AI only reads. Verdicts come from rules and records.
 - If rules and AI read a fact differently, neither wins: the check is unknown and a person decides.
+- The AI gets short questions about one sentence. A statement counts only if two separate answers agree. References, places and times are hidden behind roles first, and code reads the digits of a time.
+- Every status and time in a reply needs a settled check. One open sentence keeps the enquiry unknown.
+- A past event is compared with its own record. A missing record of an earlier step is unknown, not wrong.
 - The sender (AI or person) comes from the account, then from a direct statement in the message, otherwise unknown. A signature proves nothing.
 - Asking for details, or moving to a private channel, is neither an answer nor a failure.
 - A booking has a status only when all its containers share it.
@@ -163,7 +168,7 @@ These were decided with their reasons. Change one only with a new entry in the d
 - The company's decision is stored with the exact result, whether it follows the proposal or not.
 
 **Privacy**
-- Company data is read only by a local model on our machines (Ollama, `qwen2.5:7b-instruct`). Hosted models see synthetic or public data only.
+- Company data is read only by a local model on our machines (Ollama, `qwen2.5:7b-instruct`). Hosted models see synthetic or public data only. The credits are at OpenRouter; the key stays in the environment of the person who runs the test.
 
 ## 7. What we learned from tests
 
@@ -190,6 +195,9 @@ These were decided with their reasons. Change one only with a new entry in the d
 | Hand-written cases find what generated data cannot | They showed two wrong cause rules after 217 of 221 generated failures were right | Test on both |
 | Tidy test data hid the largest weakness | The same system: 1,151 of 1,461 right verdicts with our own column, 212 on files like a company's | Test on files as a company would send them, before building more |
 | A right verdict can rest on nothing | 120 of 216 "solved" enquiries held a stated fact that no check settled. Totals looked better with the AI than with a reader without mistakes, and that led us to it | Count what was never checked, not only what was wrong |
+| A better model is not the largest lever | Of 626 enquiries still open, a reader without mistakes settles 130, a rule for dates without an hour 265, and 231 stay open | Build what no model can do; measure the model once |
+| Short questions about one sentence, asked twice, rarely go wrong | Generated replies of two new companies: 6 of 1,627 statuses (all Arabic) and 0 of 1,111 exact times wrong. Hand-written test sentences, read once: 5 of 104 wrong, 31 open | Two equal answers, and code reads the digits |
+| New companies change some conclusions | A better model would remove 9 of 16 false alarms in the companies that we built on, and only 2 of 16 in two new ones | Use new seeds before writing down a cause |
 | Unknown file formats can be mapped | A German format kept aside: 61 of 65 columns right, 0 wrong, 4 left open | Questions to a person instead of guesses |
 
 Details and more numbers: section 6 of `AGENTS.md`, `docs/CRM_DATA_MODEL.md`, and the result sections of each plan in `docs/plans/`.
@@ -203,15 +211,17 @@ Listed by where we expect to fix them.
 | Repeat contacts are not proven | 0 of 78 real ones proven in the demo, 48 marked possible. First messages have no text there | Stage 4: customer messages in the test data |
 | Wide ranges in counts and value | Example: agent v2 has 5 to 33 wrong replies, and saves between −$6.47 and +$7.45 per enquiry | Stage 4, by reducing unknowns |
 | We do not know how often real people answer the open checks wrongly, and the range does not contain their mistakes | Simulated, two companies: 11% wrong gave no wrong conclusion in 80 results; 25% gave 1 | Stage 4: a second person on a sample |
-| "Solved" is too optimistic | 89 of about 1,290 per trial truly failed; in 71 the customer asked again | Stage 4, customers who ask again |
-| **Our checks know few wordings of a status or a time** | 1,208 of 1,461 enquiries unknown with the AI. French and Arabic: 2 right verdicts in 433 | Stage 4, step 2 |
-| **A stated fact can pass unchecked** | 120 of 216 "solved" enquiries (94 arrival times, 26 statuses) | Stage 4, step 2 |
-| A past event is read as today's status | "Unloading is finished. It arrived on 22 January." counts as an error: about 17 false alarms in 1,461 | Stage 4, step 2 |
-| The local AI misses statuses in varied wordings | 1,591 replies: 65% right, 26% missed, 4% refused, 5% wrong | Stage 4, step 2: smaller questions |
+| "Solved" is too optimistic | 89 of about 1,290 per trial truly failed; in 71 the customer asked again | Stage 4, step 5 |
+| **Most failures are not found** | New companies: 12 of 210 found, 49 count as solved, 149 unknown. In 146 the customer asked again | Stage 4, steps 4 and 5 |
+| **A date without an hour cannot be checked** | 265 of the 626 enquiries still open; 310 of 757 in the new companies | Stage 4, step 3 |
+| The records do not show whether a case was passed on in time, or how it ended | 127 of the 626 | Stage 4, step 4, and a question to the company |
+| The local AI leaves statuses open | 186 of 1,627 statuses in the new companies, mostly French and Arabic, and 31 of 104 hand-written sentences | A stronger model (stage 4, step 3b). Not by tuning |
+| In Arabic, "has left the terminal" or "the port" is read as arrived or unloaded | 9 of 16 false alarms, 2 of 16 in the new companies | A stronger model (step 3b) |
+| Customers give another booking number than the shipment they mean | 10 of 16 false alarms in the new companies | Stage 4, step 6 |
 | A few contacts that cannot be linked block every comparison | 2 and 3 contacts were enough in two companies | Stage 4, step 4 |
 | An enquiry without staff or AI records shows a cost of 0 | Only on its own page; the total of the group is right | Stage 4 |
 | Without groups (level 1), `--recommend` stops | It should show the checks and say what is missing | Stage 4 |
-| Several measures are tested at once | 3 of 20 trials of identical agents show one false difference | Stage 4, with the advisor |
+| Several measures are tested at once | 3 of 20 trials of identical agents show one false difference | Stage 4, step 6b: the report's rule (one main measure, wider intervals for the others) |
 | The invented companies come from one generator | Tidy logs, simple customers | Stage 5, a pilot |
 | Customer gives another booking number than the one they meant | 15 of the 18 false failures that remain | Stage 4; the records cannot show it |
 | "Not solved" is the least reliable line | Of 19 proven, 7 really failed; 9 were solved after the 7 days | Read with care; stage 4 |
@@ -220,9 +230,9 @@ Listed by where we expect to fix them.
 | Status words with an underscore (`gated_in`) are not recognised in replies | 2 replies in `tiny` | Stage 4 |
 | Memory while writing large outputs | 1.7 GiB peak, target 1 GiB | T1, Mohamad |
 | Defects that sit across files | 78.9% found, target 99% | T1, Mohamad |
-| Price conditions in unusual words, such as "on Fridays" | Not noticed; Finance sees the sentence | Stage 4 |
+| Price conditions in unusual words, such as "on Fridays" | Not noticed; Finance sees the sentence | A stronger model (step 3b) |
 | A tool that gives the status of the whole booking when one container was asked about | Reported as "old data": 1 of 1,525 planted failures | Stage 4, if a company's logs show it |
-| The AI leaves many conversations open when it looks for a cause | 10 of 18 answerable ones in the second unseen set | Stage 4 |
+| The AI leaves many conversations open when it looks for a cause | 10 of 18 answerable ones in the second unseen set | A stronger model (step 3b) |
 | App screens | Causes are shown. No screen for conversation results, criteria document, quantities, prices, value or ranking; the page of `--recommend` shows them | After stage 3 |
 | The airline setup | Status and arrival only; not tested on real messages; no departure estimates | T6 |
 
@@ -234,6 +244,7 @@ Listed by where we expect to fix them.
 3. Can you send the complete container list of each booking?
 4. If a delay becomes known only after the first reply, must the agent still escalate it? Until we know, it counts only as "possible".
 5. What does each kind of error cost you, and who in Finance can approve those numbers?
+6. How do your messages write 03/04: 3 April or March 4? Which other names do your ports have in messages, in every language?
 
 **For the team**
 1. Bahaa and Mohamad label the conversations **separately**, first the 60 for improving, then the 140 for the final test. The pages hold real public messages, so they stay on our machines and outside this repository. Order of work: `docs/plans/2026-12-26_stage2_intake_and_verification.md`, section 15.
@@ -250,7 +261,7 @@ Listed by where we expect to fix them.
 5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
 6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
 7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
-8. **Tests.** The full suite has 1,463 tests (30 Dec 2026). Split over ten processes it takes two to six minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
+8. **Tests.** The full suite has 1,534 tests (1 Jan 2027). Split over ten processes it takes two to six minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
 9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
 10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
 

@@ -4,6 +4,8 @@ from datetime import UTC, datetime, timedelta
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .sentence_reader import EXPECTED, HAPPENED, OTHER_TIME
+
 
 CLAIM_PREFIX = re.compile(r"\s*(?:(?:is|was|moved to|changed to|of|on)\b\s*)?[:=]?\s*", re.IGNORECASE)
 ISO_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?P<seconds>:\d{2})?(?:Z|[+-]\d{2}:\d{2})(?![\w:])")
@@ -27,7 +29,7 @@ MONTHS = {name: index for index, month in enumerate(
 
 def requested_eta_response(message, basis, setup):
     """Distinguish a known omission from wording an assessor still needs to read."""
-    if basis in {"sent_message", "ai_quote"}:
+    if basis in {"sent_message", "ai_quote", "ai_sentence"}:
         return "provided"
     text = (message or "").strip()
     if basis == "no_eta_in_sent_message" and setup.status_only.fullmatch(text):
@@ -94,7 +96,7 @@ def _parse_time(timestamp, *, explicit, sent, message, port_name, port_timezone)
     return (value, 60) if value is not None else None
 
 
-def _in_the_same_passage(quote, observed, message, sent, port_name, port_timezone):
+def _in_the_same_passage(quote, observed, message, sent, port_name, port_timezone, times):
     """Whether the quote touches the words that state this time."""
     spans = []
     for pattern in (ISO_TIME, WRITTEN_TIME):
@@ -106,11 +108,12 @@ def _in_the_same_passage(quote, observed, message, sent, port_name, port_timezon
                 continue
             if parsed is not None and parsed[0] == observed:
                 spans.append(match.span())
+    spans += [(time.start, time.end) for time in times if time.instant == observed]
     quoted = [match.span() for match in re.finditer(re.escape(quote), message)] if quote else []
     return any(start < stop and begin < end for start, end in spans for begin, stop in quoted)
 
 
-def eta_disagreement(rules, observed, reading, message, sent, port_name, port_timezone):
+def eta_disagreement(rules, observed, reading, message, sent, port_name, port_timezone, times=()):
     """How the AI reads the arrival answer differently from the fixed rules, or None.
 
     Only two opposite readings count. A side that found nothing or is unsure does not disagree.
@@ -119,7 +122,7 @@ def eta_disagreement(rules, observed, reading, message, sent, port_name, port_ti
         return None
     ai = reading.response
     if rules == ai:
-        if ai != "provided" or _in_the_same_passage(reading.reply_quote, observed, message, sent, port_name, port_timezone):
+        if ai != "provided" or _in_the_same_passage(reading.reply_quote, observed, message, sent, port_name, port_timezone, times):
             return None
         ai = "another_passage"
     return {"fact": "arrival_estimate", "rules": rules, "rules_value": observed.isoformat() if observed else None,
@@ -158,6 +161,39 @@ def sent_eta(message, sent, port_name, port_timezone, setup):
         return None, None, "sent_eta_needs_review"
     value, precision = values.pop()
     return value, precision, "sent_message"
+
+
+def arrival_from_sentences(reading, by_rules, port_name, setup):
+    """The arrival time of a reply that was read sentence by sentence. Returns (value, precision, basis, why it is open).
+
+    Every date and clock time in the reply needs an agreed meaning. A time that no check covers, such as a deadline,
+    keeps the reply open, because nobody has checked it. A time that is not about the item is left aside.
+    """
+    observed, precision, basis = by_rules
+    arrivals, why = set(), None
+    for one in reading.of("time"):
+        same = observed is not None and one.time.instant == observed
+        if one.value == EXPECTED or (one.value == HAPPENED and one.status == setup.arrival_status):
+            if same:
+                arrivals.add((observed, precision))
+            elif not one.agreed:
+                why = why or "The two answers of the AI about a time in the reply differ."
+            elif one.time.instant is None:
+                why = why or one.time.problem
+            elif AMBIGUOUS_TIMING.search(one.sentence) or conflicting_eta_passage(one.sentence, port_name, setup):
+                why = why or "The sentence gives the arrival time with a condition or for another place."
+            else:
+                arrivals.add((one.time.instant, one.time.precision))
+        elif one.agreed and (one.value == OTHER_TIME or one.status):
+            if same:
+                return None, None, "readers_disagree", "The fixed rules and the AI read this time differently."
+        elif not same:
+            why = why or "The reply gives a time that is not checked: the AI cannot say what it stands for, or no record covers it."
+    if why or len(arrivals) > 1:
+        return None, None, "sent_eta_needs_review", why or "The reply gives several arrival times."
+    if arrivals:
+        return (*arrivals.pop(), "sent_message" if basis == "sent_message" else "ai_sentence", None)
+    return observed, precision, basis, None
 
 
 def quoted_eta(quote, message, sent, port_name, port_timezone, setup):
