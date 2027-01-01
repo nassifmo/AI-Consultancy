@@ -146,7 +146,24 @@ def test_the_company_says_which_files_are_complete(company, tmp_path):
 def test_level_3_files_reach_a_comparison(loaded):
     analysis = analyze_loaded(loaded, POLICY)
     first = next(row for row in analysis["comparison_records"] if row["comparator"] == "human_baseline")
-    assert first["counts"]["eligible"][first["candidate"]] > 100 and first["allocation"]["problems"]["missing_allocation"] <= 2
+    assert first["counts"]["eligible"][first["candidate"]] > 100 and first["allocation"]["problems"]["missing_allocation"] == 0
+
+
+def test_a_list_of_groups_with_only_first_contacts_gives_the_same_enquiries(company, tmp_path):
+    folder, _ = company
+    before, source = rows(folder / "exports" / "enquiries.csv"), tmp_path / "source"
+    later = {row["enquiry_id"] for row in before if row["contact_relation"] == "continuation"}
+    source.mkdir()
+    for path in (folder / "source").iterdir():
+        (source / path.name).write_bytes(path.read_bytes())
+    groups = rows(source / "case_routing.csv")
+    with (source / "case_routing.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, groups[0].keys())
+        writer.writeheader()
+        writer.writerows(row for row in groups if row["enquiry_id"] not in later)
+    report = convert(source, tmp_path / "exports")
+    assert len(later) > 50 and report["later_contacts_with_the_group_of_the_first"] == len(later)
+    assert rows(tmp_path / "exports" / "enquiries.csv") == before
 
 
 # ---------------------------------------------------------------- the measuring script

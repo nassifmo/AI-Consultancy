@@ -34,6 +34,14 @@ The model also extracts quoted shipment status and completed action claims. The 
 
 **The company says from how many hours on a wrong arrival time counts as failed** (`eta_failed_after_hours` in the criteria document). Beyond it the check is unmet and the reply fails, whatever the timing score says. For a date without an hour only the low end of the error counts. Without this entry, and for differences between the accepted one and the limit, the result stays unknown and the reason names the entry.
 
+**The company explains the words in its case records** (`cases` in the criteria document: `passed_on`, `solved`, `not_solved`). Until then an unfamiliar status, queue or closing code keeps the check open, also as proof that nothing happened, and the result page names the words. Once words for passing on are named, every other word means something else (`evaluator/case_words.py`).
+
+**An enquiry is done with its last right answer and its last closed case.** A delay that is recorded only after that asks for no escalation. If the answer was wrong, or a case was still open, it does.
+
+**A reply that only asks the customer for something states nothing**, so nothing in it can be wrong, and it has no possible price. It needs the label "clarification", no number, time, status or action that the fixed rules see, and for each sentence two answers of the local AI that it only greets, thanks or asks (`states_nothing` in `evaluator/sentence_reader.py`). Without the AI it stays open.
+
+**A contact that is missing from the list of groups may follow up on an earlier enquiry of the same customer.** It is never linked by a guess. It adds a possible repeat, possible errors and possible costs to each enquiry that it may belong to (`possible_follow_ups` in `evaluator/cohorts.py`).
+
 **A past event is compared with the record of that event.** "Unloading is finished. The ship arrived on 7 February at 10:00 UTC." states two things. The unloading is compared with the present status, and the arrival with its own record.
 
 The reader is opt-in and uses the local Ollama service. One reply needs about eight short questions besides the two readings of the whole reply. Equal sentences are asked only once. Duplicate question and reply pairs reuse their interpretation within a run. Identical replies also reuse their shipment and action extraction. Both tasks share the model-call budget, which defaults to 25 calls, which is enough for a few replies. A local reader has no upper limit; a hosted one stops at 500. Unclear or unavailable model results leave unsupported findings unknown. Use a reviewed set of replies to measure missed, misread and unsupported claims before relying on the results for a pilot. Saved analysis runs record the model and the findings used. A new local inference may produce different findings. [Ollama structured output documentation](https://docs.ollama.com/capabilities/structured-outputs)

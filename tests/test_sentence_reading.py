@@ -40,7 +40,7 @@ class Listed:
         self.asked.append((question.kind, sentence))
         words = next((words for words in self.known if words in original), None)
         status, time = self.known.get(words, (NONE, OTHER_TIME))
-        if question.kind == "nothing":
+        if question.kind in {"nothing", "only_asks"}:
             return "yes" if words in self.empty else "no"
         if question.kind.startswith("confirm"):
             return "no" if words in self.refuses else "yes"

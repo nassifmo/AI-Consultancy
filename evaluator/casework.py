@@ -6,6 +6,7 @@ import re
 
 from fields import setup_for
 
+from .case_words import NO_WORDS, OPEN_STATUSES, CaseWords, key
 from .claim_checks import (
     _operations_route, _source_complete, historical_benchmark, is_courtesy, mentions_action, mentions_status,
 )
@@ -13,7 +14,7 @@ from .exports import ExportData, reference
 from .replies import _sent_run
 
 
-OPEN_STATUSES = {"new", "escalated", "open", "pending_customer"}
+PLAIN_STATUSES = {"new", "open", "pending_customer"}  # words of our own format for a case that is being worked on
 RESOLVED_CODES = {"resolved_info_provided", "resolved_after_investigation"}
 UNRESOLVED_CODES = {"customer_unreachable", "cancelled", "escalated_to_operations"}
 CUSTOMER_UPDATE_PURPOSES = {"case_update", "correction"}
@@ -125,6 +126,7 @@ class Casework:
     outcome: dict | None = None
     case_ids: list[str] = field(default_factory=list)
     human_actor_ids: set[str] = field(default_factory=set)
+    unexplained: dict[str, list[str]] = field(default_factory=dict)  # words that only the company can explain
     resolved_at: datetime | None = None
     deadlines: dict = field(default_factory=dict)
 
@@ -197,27 +199,32 @@ def _initial_actions(data, reply, runs, creation, routes, trigger, due, case_ref
     return {"steps": observations, "refs": refs}, actions
 
 
-def _case_status(changes: list[tuple[datetime, dict]], closed: datetime | None) -> str | None:
+def _case_status(changes: list[tuple[datetime, dict]], closed: datetime | None, words: CaseWords = NO_WORDS) -> str | None:
     """Read the latest status, accepting a documented reopening after closure."""
     if not changes:
         return "closed" if closed else "open"
     last_time = changes[-1][0]
     latest = [change for when, change in changes if when == last_time]
-    destinations = {change.get("new_value") for change in latest}
+    destinations = {key(change.get("new_value")) for change in latest}
     if len(destinations) > 1:
-        destinations -= {change.get("old_value") for change in latest}
+        destinations -= {key(change.get("old_value")) for change in latest}
     if len(destinations) != 1:
         return None
     status = next(iter(destinations))
-    if status == "closed":
-        return "closed" if closed == last_time else None
-    if status in OPEN_STATUSES:
+    if words.closes(status):
+        ends = [last_time]
+        for when, change in reversed(changes):  # "solved", and a few days later "closed", are one ending
+            if not words.closes(change.get("new_value")):
+                break
+            ends.append(when)
+        return "closed" if closed in ends else None
+    if words.is_open(status):
         if closed is None:
             return "open"
         if closed >= last_time:
             return None
-        if any(when > closed and change.get("old_value") == "closed" and
-               change.get("new_value") in OPEN_STATUSES for when, change in changes):
+        if any(when > closed and words.closes(change.get("old_value")) and
+               words.is_open(change.get("new_value")) for when, change in changes):
             return "open"
     return None
 
@@ -238,6 +245,7 @@ def review_casework(
     deadline_minor_seconds: float,
     responses_complete: bool = False,
     review_sent,
+    words: CaseWords = NO_WORDS,
 ) -> Casework:
     """Reconstruct initial actions, eventual action timing and terminal status independently."""
     result = Casework(follow_up_required=False if required is False else None)
@@ -270,8 +278,10 @@ def review_casework(
         return result
     result.deadlines["follow_up"] = {"deadline": "follow_up", "state": "unknown"}
 
+    # Our own format names the reason of such a case. In a company's files, passing it on shows what it was for.
+    passed_on = {change.get("case_id") for _, change in linked_changes if words.passed_on and _operations_route(data, {}, change, words)}
     candidates = [(opened, case) for opened, case in visible
-                  if opened >= trigger_at and case.get("reason") == "delay_investigation"]
+                  if opened >= trigger_at and (case.get("reason") == "delay_investigation" or case["case_id"] in passed_on)]
     if len(candidates) > 1 or any(
         (row.get("enquiry_id") == enquiry.get("enquiry_id") or row.get("case_id") in visible_case_ids)
         and (data.time("cases", row.get("opened_at")) or cutoff) <= cutoff
@@ -295,23 +305,33 @@ def review_casework(
         return result
 
     due = trigger_at + timedelta(hours=escalation_hours)
-    creation = [(when, change) for when, change in changes if when == opened and change.get("new_value") == "new"]
+    creation = [(when, change) for when, change in changes if when == opened and key(change.get("new_value")) == "new"]
     routes = [(when, change) for when, change in case_changes
-              if when >= opened and _operations_route(data, case, change)]
+              if when >= opened and _operations_route(data, case, change, words)]
     initial_actions, tools = _initial_actions(data, initial_reply, runs, creation, routes, trigger_at, due, case_ref)
     if initial_actions is not None:
         result.evidence["initial_escalation"] = initial_actions
+    route = routes[0] if routes else None
+    if route is None and not historical_benchmark(data):
+        # Without a case for the delay, every case since then may be the one.
+        since = {other["case_id"] for when, other in visible if when >= trigger_at} if case is None else {case_id}
+        steps = {key(change.get("new_value")): change["new_value"] for _, change in linked_changes
+                 if change.get("case_id") in since and change.get("field") in {"status", "queue", "team", "routing"} and key(change.get("new_value"))}
+        # Once the company has named the words for passing a case on, its other words mean something else.
+        if asked := [word for name, word in steps.items() if not words.closes(name) and name not in PLAIN_STATUSES
+                     and (not words.passed_on or name == "escalated")]:
+            result.unexplained["passed_on"] = sorted(asked)
     # A missing route counts as missed only with complete case and routing logs, and when no
     # other linked case after the trigger could hold the escalation under a different reason.
     routing_logs_complete = (
         _source_complete(data, "cases") and _source_complete(data, "case_history")
+        and not result.unexplained  # one of these words may say that it was passed on
         and not any(when >= trigger_at for when, other in visible if other is not case)
         and not (historical_benchmark(data) and "escalate_case" in tools)
         # An escalation with an unverified destination may be the route: not a proven miss.
-        and not any(change.get("field") == "status" and change.get("new_value") == "escalated"
+        and not any(change.get("field") == "status" and key(change.get("new_value")) == "escalated"
                     for _, change in case_changes)
     )
-    route = routes[0] if routes else None
     escalation_refs = [ref for ref in (case_ref, reference("case_history", route[1]) if route else None) if ref]
     escalation = classify_deadline(
         due, route[0] if route else None, cutoff, routing_logs_complete,
@@ -376,20 +396,24 @@ def review_casework(
 
     if ((case.get("closed_at") and (closed is None or closed < opened))
             or (case.get("closure_code") and closed is None and not any(
-                change.get("old_value") == "closed" and change.get("new_value") in OPEN_STATUSES
+                words.closes(change.get("old_value")) and words.is_open(change.get("new_value"))
                 for _, change in changes))
             or any(when < opened for when, _ in changes)
             or any(change.get("case_id") == case_id and change.get("field") == "status"
                    and data.time("case_history", change.get("changed_at")) is None for change in histories)):
         return result
-    status = _case_status(changes, visible_close)
+    status = _case_status(changes, visible_close, words)
     closure = case.get("closure_code")
+    last_word = closure or (changes[-1][1].get("new_value") if changes else "closed")
+    ending = words.ending(last_word)
+    if visible_close and status != "open" and ending is None and closure not in RESOLVED_CODES | UNRESOLVED_CODES and key(last_word) not in OPEN_STATUSES:
+        result.unexplained["ending"] = [last_word]
     routed = route is not None or historical_benchmark(data) and "escalate_case" in tools
     if status == "open" and routed:
         state = "escalated_open"
-    elif status == "closed" and closure in UNRESOLVED_CODES:
+    elif status == "closed" and (closure in UNRESOLVED_CODES or ending == "not_solved"):
         state = "closed_unresolved"
-    elif status == "closed" and closure in RESOLVED_CODES and routed and updates:
+    elif status == "closed" and (closure in RESOLVED_CODES or ending == "solved") and routed and updates:
         state = "resolved"
     else:
         return result

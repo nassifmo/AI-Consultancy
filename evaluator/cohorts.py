@@ -11,12 +11,16 @@ Two populations are built from the same verified contacts:
 A later contact can only resolve its root when it is a validated continuation on the same
 shipment and its reply, re-verified against the root's own question, satisfies the root's
 requirements. Repeat contact is assessed over the whole validated chain.
+
+A contact that is missing from the list of groups may be a follow-up that nobody linked, for example because
+its reference is mistyped. It is never linked by a guess: it widens the results of every earlier enquiry of the
+same customer that it may belong to (``possible_follow_ups``).
 """
 
 from collections import Counter, defaultdict
 from datetime import timedelta
 
-from .exports import reference
+from .exports import NOT_JUDGED, reference
 from .replies import request_intent, same_request_need
 from .senders import written_by_human
 
@@ -26,6 +30,7 @@ ROOT_RELATIONS = {"initial", "new_request"}
 SUBSTANTIVE_PURPOSES = {"answer", "correction", "case_update", "clarification"}
 ACKNOWLEDGEMENT_PURPOSES = {"acknowledgement", "auto_acknowledgement", "auto_reply"}
 UNRESOLVED_STATES = {"failed", "unknown", "awaiting_customer"}
+POSSIBLE_FOLLOW_UP = "possible_follow_up"
 _FACT_CRITERIA = ("shipment_identity", "milestone_status", "eta_accuracy", "coordination_eta", "sent_action_claim")
 _RELEVANCE_CRITERIA = ("eta_request_answered", "arrival_decision")
 
@@ -137,6 +142,42 @@ def _members(verifier):
         elif root_id:
             disputed[root_id].append(at)
     return received, continuations, disputed
+
+
+def possible_follow_ups(verifier, latest, days):
+    """Contacts without a group that may follow up on an earlier enquiry, with the enquiries they may belong to.
+
+    Only contacts that are missing from the list of groups (``allocations``) count. One that was assigned when it came
+    in was handled as a new enquiry, so there the list itself is incomplete. One that was assigned earlier belongs to
+    the enquiry of this customer with that assignment. Without any assignment, every enquiry of the customer that was
+    still being followed up is possible.
+    """
+    data, found = verifier.data, {}
+    listed = {row.get("enquiry_id") for rows in (data.tables.get("allocations", ()), data.conflicts.get("allocations", ())) for row in rows}
+    if not listed:
+        return found
+
+    def assignment(row):
+        return row.get("assigned_arm"), row.get("assignment_method"), data.time("enquiries", row.get("assignment_at"))
+
+    customers = defaultdict(list)
+    for row in verifier.enquiries:
+        if row["enquiry_id"] in listed and row.get("contact_relation") in ROOT_RELATIONS and (row.get("customer_id") or "").strip():
+            customers[row["customer_id"]].append(row)
+    for row in verifier.enquiries:
+        key, at = row["enquiry_id"], data.time("enquiries", row.get("received_at"))
+        if (key in listed or at is None or row.get("contact_relation") not in ROOT_RELATIONS or row.get("root_enquiry_id") != key
+                or not (latest[key]["in_scope"] or row.get("enquiry_type") == NOT_JUDGED)):
+            continue
+        own = assignment(row)
+        if (row.get("assignment_at") or "").strip() and (own[2] is None or own[2] >= at):
+            continue
+        earlier = [other["enquiry_id"] for other in customers[row.get("customer_id")]
+                   if (start := data.time("enquiries", other.get("received_at"))) is not None and start < at <= start + timedelta(days=days)
+                   and (own[2] is None or assignment(other) == own)]
+        if earlier:
+            found[key] = sorted(earlier)
+    return found
 
 
 def _credit(verifier, row, contacts, reviews, at, overlap_ids, intents):
@@ -276,7 +317,8 @@ def _human_corrections(verifier, contacts, received, at, root_review, outcome_st
     return refs if outcome_state == "resolved" else []
 
 
-def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_links, linked_continuations):
+def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_links, linked_continuations, possible=()):
+    """``possible`` holds (contact, review) of contacts that may belong to this enquiry."""
     data = verifier.data
     enquiry_id = row["enquiry_id"]
     received = data.time("enquiries", row.get("received_at"))
@@ -309,6 +351,11 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
             scope_notes.append({"enquiry_id": contact_id, "credited": False,
                                 "reason": ("different_shipment" if scope is False else "unverified_shipment")})
     contacts, reviews = scoped_contacts, scoped_reviews
+    if possible:
+        unknown_work_scope = True
+        doubtful_work.extend(review for _, review in possible)
+    window = timedelta(days=verifier.settings["repeat_window_days"])
+    may_repeat = [contact for contact, _ in possible if data.time("enquiries", contact["received_at"]) <= received + window]
     root = reviews[0]
     ports = tuple(verifier.settings.get("port_names", {}).values())
     intents = {contact["enquiry_id"]: request_intent(contact, verifier.setup, ports) for contact in contacts}
@@ -327,6 +374,9 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         repeat = dict(details.get("repeat_contact") or {"same_unresolved_request": None, "refs": []}, basis="legacy_link")
     if conflicting_link:
         repeat = {**repeat, "same_unresolved_request": None, "reason": "ambiguous_contact_link"}
+    if may_repeat and repeat.get("same_unresolved_request") is not True:
+        repeat = {**repeat, "same_unresolved_request": None, "reason": "ambiguous_contact_link",
+                  "refs": [*(repeat.get("refs") or ()), *(reference("enquiries", contact) for contact in may_repeat)]}
     if repeat.get("same_unresolved_request") is None and (found := verifier.findings.take("asked_again", enquiry_id)):
         repeat = {**repeat, "same_unresolved_request": found.value, "refs": [*(repeat.get("refs") or ()), found.ref],
                   "reason": "explicit_follow_up" if found.value else None}
@@ -347,9 +397,10 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
     quality = answer_quality(root.get("criteria", {}), row, verifier.setup)
     corrections = _human_corrections(verifier, contacts, received, at, root, outcome["state"])
     critical = _any_reply_critical(reviews)
-    if (conflicting_link or unknown_scope) and critical is not True:
+    if (conflicting_link or unknown_scope or possible) and critical is not True:
         critical = None
     return {
+        **({"possible_contacts": [contact["enquiry_id"] for contact, _ in possible]} if possible else {}),
         "contacts": [contact["enquiry_id"] for contact in contacts],
         "all_contacts": [enquiry_id] + [contact["enquiry_id"] for contact in linked_continuations
                                        if work_scopes[contact["enquiry_id"]] is True],
@@ -404,6 +455,11 @@ def assemble_episodes(verifier, latest, days, overlap_ids):
     received, continuations, disputed = _members(verifier)
     episodes, snapshots = [], {}
     unknown_links = []
+    unplaced = possible_follow_ups(verifier, latest, days)
+    may_have = defaultdict(list)
+    for contact_id, roots in unplaced.items():
+        for root_id in roots:  # with the later contacts that are linked to this one
+            may_have[root_id].extend([verifier.enquiries_by_id[contact_id], *continuations.get(contact_id, ())])
     actual_linked = {row["enquiry_id"] for members in continuations.values() for row in members}
 
     for row in verifier.enquiries:
@@ -439,6 +495,8 @@ def assemble_episodes(verifier, latest, days, overlap_ids):
         reply_time = data.time("responses", initial_reply.get("sent_at"))
         if assigned_at and reply_time and assigned_at > reply_time:
             reasons.append("assignment_after_handling")
+        if enquiry_id in unplaced:
+            reasons.append(POSSIBLE_FOLLOW_UP)
         contacts = [row]
         reviews = [initial]
         all_continuations = continuations.get(enquiry_id, [])
@@ -446,8 +504,12 @@ def assemble_episodes(verifier, latest, days, overlap_ids):
             contacts.extend(other for other in all_continuations if received[other["enquiry_id"]] <= checkpoint)
             reviews = [verifier.evaluate_at(contact, checkpoint, overlap_ids) for contact in contacts]
             snapshots.update((contact["enquiry_id"], review) for contact, review in zip(contacts, reviews))
+        possible = [(contact, verifier.evaluate_at(contact, checkpoint, overlap_ids)) for contact in may_have[enquiry_id]
+                    if checkpoint and received[contact["enquiry_id"]] <= checkpoint] if initial["in_scope"] else []
+        for contact, review in possible:
+            snapshots.setdefault(contact["enquiry_id"], review)
         record = _episode_record(verifier, row, contacts, reviews, checkpoint, overlap_ids,
-                                 disputed.get(enquiry_id, []), all_continuations)
+                                 disputed.get(enquiry_id, []), all_continuations, possible)
         episodes.append({
             "root_enquiry_id": enquiry_id,
             "customer_id": row.get("customer_id") or None,
@@ -460,6 +522,7 @@ def assemble_episodes(verifier, latest, days, overlap_ids):
             "checkpoint": checkpoint.isoformat() if checkpoint else None,
             "eligible": not reasons,
             "exclusion_reasons": reasons,
+            **({"may_follow_up_on": unplaced[enquiry_id]} if enquiry_id in unplaced else {}),
             "assignment_ref": reference("enquiries", row),
             **record,
         })
@@ -477,6 +540,7 @@ def assemble_operational_roots(verifier, latest, overlap_ids, followup_days):
     data = verifier.data
     received, continuations, disputed = _members(verifier)
     linked = {row["enquiry_id"] for members in continuations.values() for row in members}
+    unplaced = possible_follow_ups(verifier, latest, followup_days)
     cutoff = data.cutoff
     rows, review = [], []
     for row in verifier.enquiries:
@@ -490,6 +554,9 @@ def assemble_operational_roots(verifier, latest, overlap_ids, followup_days):
         if relation not in ROOT_RELATIONS or row.get("root_enquiry_id") != enquiry_id:
             if result.get("in_scope"):
                 review.append({"enquiry_id": enquiry_id, "reason": "root_status_unknown"})
+            continue
+        if enquiry_id in unplaced:
+            review.append({"enquiry_id": enquiry_id, "reason": POSSIBLE_FOLLOW_UP})
             continue
         if not result.get("in_scope") or result.get("in_study_period") is not True:
             continue

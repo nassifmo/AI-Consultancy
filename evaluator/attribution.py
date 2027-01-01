@@ -44,6 +44,7 @@ import numpy as np
 from scipy import stats
 
 from . import coverage
+from .cohorts import POSSIBLE_FOLLOW_UP
 from .comparisons import BOOTSTRAP_METHOD, interval_from_samples, resample_totals
 from .exports import reference
 
@@ -253,6 +254,18 @@ def reconcile_allocations(data, verifier, experiment, enquiries_by_id):
     if gaps:
         problems["roster_period_gap"] = len(gaps)
     return allocations, roster, problems, missing, gaps
+
+
+def _could_unbalance(experiment, roster, blocks, number):
+    """Whether this many more enquiries in a single group would fail the check of the planned probabilities."""
+    flagged = {row["block"] for row in blocks if row["flagged"]}
+    for block in experiment.get("blocks") or ():
+        name = block.get("block_id")
+        for arm in block.get("probabilities") or ():
+            more = {**roster, name: roster.get(name, Counter()) + Counter({arm: number})}
+            if any(row["flagged"] and row["block"] not in flagged for row in allocation_blocks(experiment, more)):
+                return True
+    return False
 
 
 GAP_ALPHA = 0.001
@@ -574,7 +587,7 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
     design_valid = False
     blocks, allocations, roster, problems, missing_ids, period_gaps = [], {}, {}, Counter(), [], []
     window = None
-    refs = []
+    refs, follow_ups = [], []
 
     if experiment is None:
         reason(missing, {
@@ -624,7 +637,18 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
 
         allocations, roster, problems, missing_ids, period_gaps = reconcile_allocations(
             data, verifier, experiment, enquiries_by_id)
+        # A contact that may follow up on an earlier enquiry needs no group of its own. It widens the results instead.
+        unplaced = {row["root_enquiry_id"]: row["assignment_at"] for row in episodes if POSSIBLE_FOLLOW_UP in row["exclusion_reasons"]}
+        follow_ups = [enquiry_id for enquiry_id in missing_ids if enquiry_id in unplaced]
+        missing_ids = [enquiry_id for enquiry_id in missing_ids if enquiry_id not in unplaced]
+        problems["missing_allocation"] = len(missing_ids)
         blocks = allocation_blocks(experiment, roster)
+        # Without any assignment such a contact could also be an enquiry that the list of groups forgot.
+        forgotten = sum(unplaced[enquiry_id] is None for enquiry_id in follow_ups)
+        if forgotten and _could_unbalance(experiment, roster, blocks, forgotten):
+            reason("too_many_contacts_without_a_group",
+                   f"{forgotten} contacts have no group. They may follow up on earlier enquiries. If the list of groups "
+                   "forgot them instead, the groups would no longer fit the planned probabilities.")
         for row in blocks:
             if row["test"] == "invalid_probabilities":
                 reason("incomplete_probabilities", f"Block {row['block']} probabilities do not sum to one.")
@@ -721,7 +745,8 @@ def build_comparison_record(verifier, episodes, config, comparator, candidate, *
                        and not problems.get("conflicting_assignment")
                        and not problems.get("allocation_outside_window") and not period_gaps,
                        "period_gaps": period_gaps,
-                       "problems": dict(problems), "missing_allocation_ids": sorted(missing_ids)[:200]},
+                       "problems": dict(problems), "missing_allocation_ids": sorted(missing_ids)[:200],
+                       **({"possible_follow_up_ids": sorted(follow_ups)} if follow_ups else {})},
         "counts": {"assigned": dict(assigned), "eligible": {comparator: len(left), candidate: len(right)},
                    "excluded": dict(excluded), "crossovers": crossovers["overrides"],
                    "independent_customers": {comparator: clusters[0], candidate: clusters[1]}},

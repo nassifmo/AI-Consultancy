@@ -120,6 +120,10 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 - 2027-01-01: A date without an hour counts as the whole day, from midnight to midnight, so its error has a low and a high end. A limit inside the day stays open. Reason: 265 of 626 open enquiries gave only a date, and no model can add the hour.
 - 2027-01-01: The company states in its criteria document whether such a date means the day at the port or in UTC (`dates_in`). Without the answer, a date is right or wrong only if both give the same result.
 - 2027-01-01: The company states from how many hours on a wrong arrival time makes a reply a failed one (`eta_failed_after_hours`). Empty means not stated, and the result stays unknown. Reason: 86 open enquiries in four invented companies waited only for this answer, and we must not choose the number for the company. Our answer key counts every wrong time as a failure, so it cannot tell us the right limit.
+- 2027-01-01: The company explains the words of its case records in its criteria document (`cases`: passed on, solved, not solved). An unexplained word keeps the check open, also as proof that a case was never passed on. Reason: "closed" also stands for cases that ended because the customer could not be reached.
+- 2027-01-01: An enquiry is done with its last right answer and its last closed case. A delay recorded later asks for no escalation of this enquiry. Reason: about 50 rightly answered enquiries waited for a case that nobody had a reason to open.
+- 2027-01-01: A contact that is missing from the list of groups and may follow up on an earlier enquiry of the same customer no longer blocks the comparison. It adds possible, never proven, amounts to each enquiry that it may belong to. It still blocks if it had its own assignment, if it has no earlier enquiry, or if there are so many that the planned split could be wrong.
+- 2027-01-01: A reply that only asks the customer for something states nothing and has no possible price. It needs the fixed rules to see no fact in it, and two answers of the local AI for each sentence.
 
 ## Evaluator and pilot demonstration (19 November 2026)
 

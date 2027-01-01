@@ -201,9 +201,11 @@ def _link_contacts(contacts, routing, references):
     """Link a later contact about the same shipment to the first one. The CRM does not do this.
 
     ``contacts`` holds (row of enquiries.csv, topic). A contact with its own, different assignment stays a new
-    enquiry: it was handled as one. A contact without a known shipment is never linked.
+    enquiry: it was handled as one. Without an assignment of its own it gets the one of the first contact, because
+    many companies list only first contacts. A contact without a known shipment is never linked. Returns how many
+    contacts got their group this way.
     """
-    latest = {}
+    latest, taken_over = {}, 0
     for row, topic in sorted(contacts, key=lambda item: (datetime.fromisoformat(item[0]["received_at"]), item[0]["enquiry_id"])):
         given = routing.get(row["enquiry_id"], {})
         row.update({key: given.get(key, "") for key in ROUTING}, root_enquiry_id=row["enquiry_id"], related_enquiry_id="",
@@ -215,10 +217,14 @@ def _link_contacts(contacts, routing, references):
         if key in latest and received - latest[key][0] <= REPEAT_WINDOW:
             before = latest[key][1]
             row["related_enquiry_id"] = before["enquiry_id"]
+            if not given and before["assigned_arm"]:
+                row.update({name: before[name] for name in ROUTING})
+                taken_over += 1
             if all(row[name] == before[name] for name in ROUTING):
                 row.update(contact_relation="continuation", root_enquiry_id=before["root_enquiry_id"],
                            assignment_unit_id=before["assignment_unit_id"])
         latest[key] = (received, row)
+    return taken_over
 
 
 def convert(source, out, topic_reader=None):
@@ -328,7 +334,7 @@ def convert(source, out, topic_reader=None):
                 answered, by_ai = True, writer.kind == "ai_agent"
 
     routing = {row["enquiry_id"]: row for row in _optional(source, "case_routing.csv", ("enquiry_id", *ROUTING))}
-    _link_contacts(contacts, routing, references)
+    taken_over = _link_contacts(contacts, routing, references)
     enquiries = [row for row, _ in contacts]
     parent = {row["Id"]: row["ParentId"] for row in tables["Case"]}
     work = [{"work_id": row["Id"], "enquiry_id": parent.get(row["WorkItemId"]) or row["WorkItemId"],
@@ -382,6 +388,7 @@ def convert(source, out, topic_reader=None):
         "source_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(source.iterdir()) if path.is_file()},
         "customer_cases": total, "converted": len(enquiries) - len(review), "needs_review": len(review),
         "later_contacts": sum(row["contact_relation"] == "continuation" for row in enquiries),
+        **({"later_contacts_with_the_group_of_the_first": taken_over} if taken_over else {}),
         "messages": len(messages), "conversations": len({row["conversation_id"] for row in messages}),
         "conversations_set_aside": sorted(messages_set_aside),
         "needs_review_by_reason": dict(sorted(Counter(row["reason"].split(":")[0] for row in review).items())),
