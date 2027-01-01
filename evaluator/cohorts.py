@@ -20,8 +20,9 @@ same customer that it may belong to (``possible_follow_ups``).
 from collections import Counter, defaultdict
 from datetime import timedelta
 
+from .asked_again import NOT_SETTLED, judge, same_request
 from .exports import NOT_JUDGED, reference
-from .replies import request_intent, same_request_need
+from .replies import request_intent
 from .senders import written_by_human
 
 ARMS = ("human_baseline", "agent_v1", "agent_v2")
@@ -180,7 +181,7 @@ def possible_follow_ups(verifier, latest, days):
     return found
 
 
-def _credit(verifier, row, contacts, reviews, at, overlap_ids, intents):
+def _credit(verifier, row, contacts, reviews, at, overlap_ids):
     """Decide which later contacts may resolve the root, re-verifying them against its question."""
     root, *later = reviews
     root_reply_reviews = [root]
@@ -189,7 +190,7 @@ def _credit(verifier, row, contacts, reviews, at, overlap_ids, intents):
     for contact, assessment in zip(contacts[1:], later):
         contact_id = contact["enquiry_id"]
         note = {"enquiry_id": contact_id, "credited": False, "reason": None}
-        need = same_request_need(intents[row["enquiry_id"]], intents[contact_id])
+        need = same_request(verifier, row, contact)
         if need is not True:
             note["reason"] = "different_request_intent" if need is False else "unknown_request_intent"
         elif not assessment.get("verification", {}).get("replies"):
@@ -214,15 +215,17 @@ def _credit(verifier, row, contacts, reviews, at, overlap_ids, intents):
     return credited, notes, root_reply_reviews
 
 
-def _chain_repeat(verifier, row, contacts, root_review, at, disputed_links, intents):
-    """Repeat contact over the validated same-root chain within the inclusive policy window."""
+def _chain_repeat(verifier, row, contacts, root_review, at, disputed_links):
+    """Repeat contact over the validated same-root chain within the inclusive policy window.
+
+    ``contacts`` holds (later contact, whether it is about the same item).
+    """
     data = verifier.data
     received = data.time("enquiries", row.get("received_at"))
     window = verifier.settings["repeat_window_days"]
     if received is None or at is None:
         return {"same_unresolved_request": None, "refs": [], "basis": "chain", "reason": "unknown_timing"}
     end = received + timedelta(days=window)
-    root_intent = intents[row["enquiry_id"]]
     unknown_reason = None
     if at < end:
         unknown_reason = "window_not_observed"
@@ -230,33 +233,12 @@ def _chain_repeat(verifier, row, contacts, root_review, at, disputed_links, inte
         unknown_reason = "incomplete_contact_coverage"
     elif disputed_links:
         unknown_reason = "ambiguous_contact_link"
-    refs = []
-    for contact in contacts[1:]:
-        when = data.time("enquiries", contact.get("received_at"))
-        if when is None:
-            unknown_reason = unknown_reason or "unknown_timing"
-            continue
-        if not received < when <= min(end, at):
-            continue
-        later_intent = intents[contact["enquiry_id"]]
-        need = same_request_need(root_intent, later_intent)
-        if need is False:
-            continue
-        refs.append(reference("enquiries", contact))
-        if need is True and later_intent["repeat"]:
-            return {"same_unresolved_request": True, "refs": refs, "basis": "chain", "reason": "explicit_follow_up"}
-        if need is True:
-            resolved = data.time("responses", root_review.get("verification", {}).get("resolved_at"))
-            if (root_review["outcome"]["state"] in {"failed", "awaiting_customer", "escalated_open", "closed_unresolved"}
-                    or (resolved is not None and when < resolved)):
-                return {"same_unresolved_request": True, "refs": refs, "basis": "chain",
-                        "reason": "same_request_while_unresolved"}
-            if resolved is None:
-                unknown_reason = unknown_reason or "prior_outcome_uncertain"
-        elif need is None:
-            unknown_reason = unknown_reason or "request_intent_unavailable"
-    return {"same_unresolved_request": None if unknown_reason else False, "refs": refs, "basis": "chain",
-            "reason": unknown_reason}
+    details = root_review.get("verification", {})
+    before = (details.get("repeat_contact") or {}).get("without_it") or {
+        "state": root_review["outcome"]["state"], "resolved_at": details.get("resolved_at")}
+    again, rows, reason = judge(verifier, row, contacts, received, at, before)
+    return {"same_unresolved_request": None if again is False and unknown_reason else again,
+            "refs": [reference("enquiries", contact) for contact in rows], "basis": "chain", "reason": reason or unknown_reason}
 
 
 def _timing(verifier, contacts, reviews, root_reply_reviews, received, at, complete):
@@ -325,11 +307,12 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
     scopes, work_scopes = {}, {}
     for contact in linked_continuations:
         contact_id = contact["enquiry_id"]
-        contact_at = data.time("enquiries", contact.get("received_at"))
-        scope = verifier.tracking.same_request_target(row, contact, contact_at)
+        # Looking back from the checkpoint, a reference that staff confirmed after the message also counts.
+        known_at = at if data.time("enquiries", contact.get("received_at")) is not None else None
+        scope = verifier.tracking.same_request_target(row, contact, known_at)
         scopes[contact_id] = scope
         work_scopes[contact_id] = scope if scope is not None else verifier.tracking.same_request_target(
-            row, contact, contact_at, require_same_container=False)
+            row, contact, known_at, require_same_container=False)
     scope_notes = []
     scoped_contacts, scoped_reviews = [row], reviews[:1]
     work_reviews = reviews[:1]
@@ -355,12 +338,11 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         unknown_work_scope = True
         doubtful_work.extend(review for _, review in possible)
     window = timedelta(days=verifier.settings["repeat_window_days"])
-    may_repeat = [contact for contact, _ in possible if data.time("enquiries", contact["received_at"]) <= received + window]
+    may_repeat = [contact for contact, _ in possible if data.time("enquiries", contact["received_at"]) <= received + window
+                  and same_request(verifier, row, contact) is not False]
     root = reviews[0]
-    ports = tuple(verifier.settings.get("port_names", {}).values())
-    intents = {contact["enquiry_id"]: request_intent(contact, verifier.setup, ports) for contact in contacts}
     credited, notes, root_reply_reviews = (
-        _credit(verifier, row, contacts, reviews, at, overlap_ids, intents) if at else ([], [], [root]))
+        _credit(verifier, row, contacts, reviews, at, overlap_ids) if at else ([], [], [root]))
     outcome, resolved_at, recovered = _outcome(root, credited)
     conflicting_link = any(when is None or at is None or when <= at for when in disputed_links)
     unknown_scope = any(note["reason"] == "unverified_shipment" for note in scope_notes)
@@ -369,7 +351,8 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         resolved_at, recovered = None, None
     details = root.get("verification", {})
     if row.get("contact_relation") in ROOT_RELATIONS:
-        repeat = _chain_repeat(verifier, row, contacts, root, at, conflicting_link or unknown_scope, intents)
+        repeat = _chain_repeat(verifier, row, [(contact, scopes[contact["enquiry_id"]]) for contact in linked_continuations], root, at,
+                               conflicting_link)
     else:
         repeat = dict(details.get("repeat_contact") or {"same_unresolved_request": None, "refs": []}, basis="legacy_link")
     if conflicting_link:
@@ -379,13 +362,13 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
                   "refs": [*(repeat.get("refs") or ()), *(reference("enquiries", contact) for contact in may_repeat)]}
     if repeat.get("same_unresolved_request") is None and (found := verifier.findings.take("asked_again", enquiry_id)):
         repeat = {**repeat, "same_unresolved_request": found.value, "refs": [*(repeat.get("refs") or ()), found.ref],
-                  "reason": "explicit_follow_up" if found.value else None}
-    if not conflicting_link and (outcome["state"] == "resolved" and not credited and repeat.get("same_unresolved_request") is True
-          and repeat.get("reason") == "explicit_follow_up"):
-        # A confirmed recurrence of the same need changes a previously verified resolution.
-        outcome = {"state": "failed", "refs": list(dict.fromkeys(outcome["refs"] + repeat.get("refs", []))),
-                   "reason": "Confirmed recurrence of the same request"}
-        resolved_at, recovered = None, recovered
+                  "reason": "answer_of_a_person"}
+    if not conflicting_link and outcome["state"] == "resolved" and repeat.get("refs") and repeat["same_unresolved_request"] is not False:
+        # Solved means that the customer did not have to ask again, also when a later reply was right in the end.
+        again = repeat["same_unresolved_request"] is True
+        outcome = {"state": "failed" if again else "unknown", "refs": list(dict.fromkeys(outcome["refs"] + repeat["refs"])),
+                   "reason": "The customer asked for the same thing again." if again else NOT_SETTLED}
+        resolved_at, recovered = None, recovered if again else None
     records = [review.get("verification", {}).get("human_work", {}) for review in work_reviews]
     total = [record.get("active_seconds") for record in records]
     known = [record["recorded_seconds"] for record in records if record.get("recorded_seconds") is not None]

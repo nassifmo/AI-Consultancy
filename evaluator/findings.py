@@ -24,6 +24,7 @@ import re
 
 from fields import setup_for
 
+from .asked_again import AFTER_NEWS, NEWS_UNKNOWN, NOT_SETTLED
 from .exports import reference
 from .grading import ETA_NOT_SETTLED, NO_RECORDED_TIME, NONE, ONE_ZONE_ONLY
 from .quantities import _escalation, _groups
@@ -59,7 +60,7 @@ QUESTIONS = {
     "recorded_arrival": Question("Which arrival time did the records show when the reply was sent?", _TIME),
     "escalation": Question("Was this delay passed on to the operations team?",
                            "in time, late or never, or not needed", False),
-    "asked_again": Question("Did the customer have to ask again about the same open request?", _YES_NO, False),
+    "asked_again": Question("Did the customer ask for the same thing again in a later contact?", _YES_NO, False),
     "solved": Question("Was the customer's request solved within {days} days?", _YES_NO, False),
 }
 REPLY_CHECKS = {"milestone_status": "status", "sent_action_claim": "action", "arrival_decision": "decision"}
@@ -243,7 +244,8 @@ def open_questions(analysis, verifier, *, priced=()) -> list[dict]:
             reviews = [(contact, results[contact]) for contact in episode["all_contacts"] if results.get(contact)]
             for contact, review in reviews:
                 _ask_about_contact(ask, verifier, contact, review, replies, "late_escalations" in priced)
-            if episode["repeat_contact"] is None and "repeat_contacts" in priced:
+            if episode["repeat_contact"] is None and ("repeat_contacts" in priced or (
+                    episode["repeat_contact_detail"].get("refs") and episode["outcome"]["state"] == "unknown")):
                 ask("asked_again", root, why="Another contact of this customer may belong to this enquiry. No record links them."
                     if episode.get("possible_contacts") else "The later contacts do not show whether it was the same request.",
                     refs=episode["repeat_contact_detail"].get("refs") or ())
@@ -265,7 +267,14 @@ def _wrong_time(review) -> bool:
 def wrong_times_without_a_limit(analysis) -> int:
     """How many compared enquiries stay open with such a reply."""
     results = {row["enquiry_id"]: row.get("checkpoint_result") for row in analysis["enquiries"]}
-    return sum(episode["outcome"]["state"] == "unknown" and any(results.get(contact) and _wrong_time(results[contact]) for contact in episode["all_contacts"])
+    return sum(episode["outcome"]["state"] == "unknown" and episode["outcome"].get("reason") != NOT_SETTLED
+               and any(results.get(contact) and _wrong_time(results[contact]) for contact in episode["all_contacts"])
+               for episodes in _groups(analysis)[0].values() for episode in episodes)
+
+
+def repeats_after_news(analysis) -> int:
+    """How many compared enquiries wait for the company's answer whether asking again after news counts."""
+    return sum(episode.get("repeat_contact") is None and (episode.get("repeat_contact_detail") or {}).get("reason") in {AFTER_NEWS, NEWS_UNKNOWN}
                for episodes in _groups(analysis)[0].values() for episode in episodes)
 
 

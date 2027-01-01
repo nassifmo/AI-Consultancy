@@ -39,7 +39,7 @@ class _Quiet(_Strict):
 
     @model_serializer(mode="wrap")
     def _without_empty_additions(self, serialize):
-        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in", "eta_failed_after_hours", "cases"} or entry not in (None, [])}
+        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in", "eta_failed_after_hours", "repeat_counts_after_news", "cases"} or entry not in (None, [])}
 
 
 class Limits(_Quiet):
@@ -47,6 +47,7 @@ class Limits(_Quiet):
     escalation_hours: Hours
     follow_up_hours: Hours
     repeat_window_days: Hours
+    repeat_counts_after_news: bool | None = None  # the customer got a right answer, there was news, and asks the same again. Empty: not stated
     eta_tolerance_seconds: Hours
     eta_failed_after_hours: Hours | None = None  # an arrival time off by more than this makes the reply a failed one. Empty: not stated
     deadline_tolerance_seconds: Hours
@@ -185,6 +186,7 @@ def policy_for(criteria: CompanyCriteria, base: dict) -> dict:
         "escalation_hours": limits.escalation_hours,
         "followup_hours": limits.follow_up_hours,
         "repeat_window_days": limits.repeat_window_days,
+        **({} if limits.repeat_counts_after_news is None else {"repeat_counts_after_news": limits.repeat_counts_after_news}),
         "routine_eta_minor_seconds": limits.eta_tolerance_seconds,
         **({} if limits.eta_failed_after_hours is None else {"eta_failed_after_hours": limits.eta_failed_after_hours}),
         "deadline_minor_seconds": limits.deadline_tolerance_seconds,

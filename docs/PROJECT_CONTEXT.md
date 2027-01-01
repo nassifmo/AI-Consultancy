@@ -124,6 +124,9 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 - 2027-01-01: An enquiry is done with its last right answer and its last closed case. A delay recorded later asks for no escalation of this enquiry. Reason: about 50 rightly answered enquiries waited for a case that nobody had a reason to open.
 - 2027-01-01: A contact that is missing from the list of groups and may follow up on an earlier enquiry of the same customer no longer blocks the comparison. It adds possible, never proven, amounts to each enquiry that it may belong to. It still blocks if it had its own assignment, if it has no earlier enquiry, or if there are so many that the planned split could be wrong.
 - 2027-01-01: A reply that only asks the customer for something states nothing and has no possible price. It needs the fixed rules to see no fact in it, and two answers of the local AI for each sentence.
+- 2027-01-01: An enquiry counts as solved only if the customer did not ask for the same thing again inside seven days, also when a later reply was right (`evaluator/asked_again.py`). This is the definition of the Fall report (Chapter 3); the code used to keep such an enquiry as solved. If nobody can judge a later contact, the enquiry is unknown, not solved.
+- 2027-01-01: Asking the same again counts if the records held nothing new since the answer, because then the answer did not settle the request. After news the company decides (`repeat_counts_after_news`); empty means not stated, and the result stays unknown. This refines the agreement of 16 November, which left such a contact open.
+- 2027-01-01: Whether two messages ask for the same thing is read by the local AI next to the word rules. It needs two separate answers that agree. It may not contradict the rules, and it may not deny a request that the topic label of the contact names.
 
 ## Evaluator and pilot demonstration (19 November 2026)
 

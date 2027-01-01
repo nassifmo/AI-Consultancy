@@ -85,6 +85,7 @@ class FieldSetup:
     # note that helps to tell it from its neighbours. Without these entries a field is read as a whole reply only.
     status_meanings: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     place_roles: tuple[str, str] = ("place of departure", "destination")
+    one_request: str = ""         # what customers ask in different words but is one request, in one sentence for the AI
 
     # Optional exact-statement check: (data, tracking, target, question, message, sent, port, port_name)
     # -> None, or (passed, evidence references)

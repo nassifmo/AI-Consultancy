@@ -46,6 +46,7 @@ STATUS_WORDS = {"booked": "is booked", "gated_in": "has gated in at the terminal
                 "departed": "has departed", "arrived": "has arrived", "discharged": "has been discharged",
                 "released": "has been released", "gated_out": "has gated out"}
 MISSING_REFERENCE_SHARE = 0.25
+FOLLOW_UP_SHARES = {"again": 0.7, "something_else": 0.2, "nothing": 0.1}
 DATE_ONLY_SHARE = 0.10
 DATE_ONLY_SHARE_VARIED = 0.25  # an assumption: we do not know how often a company gives a date without an hour
 PORTS = {"LBBEY": ("Beirut", "Beyrouth", "بيروت"), "AEJEA": ("Jebel Ali", "Jebel Ali", "جبل علي"), "SAJED": ("Jeddah", "Djeddah", "جدة"),
@@ -80,6 +81,29 @@ def write_table(path: Path, rows: list[dict], fields: list[str]) -> None:
 
 def load_phrases(name: str) -> dict:
     return json.loads((PHRASES / f"{name}.json").read_text(encoding="utf-8"))["customer"]
+
+
+def follow_up(rng: random.Random, bank: dict, language: str, usual: str) -> tuple[str, str]:
+    """What a customer writes who contacts again. Returns the kind of the message and its words.
+
+    The shares are an assumption: nobody has published how often a later contact asks for something else.
+    """
+    kind = rng.choices(list(FOLLOW_UP_SHARES), FOLLOW_UP_SHARES.values())[0]
+    return kind, usual if kind == "again" and rng.random() < 0.5 else rng.choice(bank[kind][language])
+
+
+def truth_of_repeats(enquiries: list[dict], truth: dict, kinds: dict) -> dict:
+    """Who really asked again: another contact about the same shipment inside 7 days that asks for news about it too."""
+    asked, by_shipment = {}, {}
+    for row in enquiries:
+        if row["enquiry_type"] in {"status", "delay"} and kinds.get(row["enquiry_id"], "again") == "again":
+            by_shipment.setdefault((row["customer_id"], truth[row["enquiry_id"]]["true_booking_ref"]), []).append(datetime.fromisoformat(row["received_at"]))
+    for row in enquiries:
+        known, at = truth[row["enquiry_id"]], datetime.fromisoformat(row["received_at"])
+        again = any(timedelta(0) < later - at <= timedelta(days=7) for later in by_shipment.get((row["customer_id"], known["true_booking_ref"]), ()))
+        asked[row["enquiry_id"]] = again, ("failed" if again and known["outcome_without_repeats"] in {"resolved", "escalated_open"}
+                                           else known["outcome_without_repeats"])
+    return asked
 
 
 def without_reference(text: str) -> str:
@@ -140,8 +164,11 @@ def reply_text(rng: random.Random, row: dict) -> tuple[str, str, str, str]:
     return f"{lead}{stated} {arrival}", precision, stated, arrival
 
 
-def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, replies: str | None = None, platform: bool = False) -> dict:
+def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, replies: str | None = None, follow_ups: str | None = None,
+          platform: bool = False) -> dict:
     rng, bank = random.Random(f"{seed}:{phrases}"), load_phrases(phrases)
+    follow_up_bank = json.loads((PHRASES / "followups.json").read_text(encoding="utf-8"))[follow_ups] if follow_ups else None
+    kinds = {}  # later contact -> what it really asks for
     reply_bank = json.loads((PHRASES / "replies.json").read_text(encoding="utf-8"))[replies] if replies else None
     exports = dataset / "exports"
     tables = {name: read_table(exports / name) for name in
@@ -162,6 +189,8 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, repl
         sent = sorted(answers.get(key, []), key=lambda row: row["sent_at"])
         repeated = bool(truth_rows[key]["repeat_of"])
         wording = rng.choice(REPEAT[language] if repeated and rng.random() < 0.5 else bank[kind][language])
+        if follow_up_bank and repeated:  # its own random numbers, so that every other message stays the same
+            kinds[key], wording = follow_up(random.Random(f"{seed}:{follow_ups}:{key}"), follow_up_bank, language, wording)
         gap, facts = datetime.fromisoformat(sent[0]["sent_at"]) - received if sent else timedelta(0), {}
         # A reference loop needs room before the first real answer, and a written channel.
         asks = channel != "voice" and gap > timedelta(minutes=3) and rng.random() < MISSING_REFERENCE_SHARE
@@ -229,6 +258,10 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, repl
                               "repeat_wording": "{ref}" in wording and wording in REPEAT[language],
                               "true_outcome": truth_rows[key]["true_outcome"]})
 
+    if follow_up_bank:
+        asked = truth_of_repeats(tables["enquiries.csv"], truth_rows, kinds)
+        for row in enquiry_truth:
+            row["follow_up"], (row["repeat_contact"], row["true_outcome"]) = kinds.get(row["enquiry_id"], ""), asked[row["enquiry_id"]]
     by_enquiry = {row["enquiry_id"]: row for row in enquiry_truth}
     children = {row["case_id"]: "501" + row["case_id"].split("-")[1].zfill(12) for row in tables["cases.csv"]}
     for number, row in enumerate(tables["cases.csv"], start=len(cases) + 1):

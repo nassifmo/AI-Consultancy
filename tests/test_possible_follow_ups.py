@@ -90,7 +90,7 @@ def test_what_the_contact_cost_is_possible_and_never_proven(analyzed):
     result, episodes, _ = analyzed(replies=wrong)
     line = count_quantities(result)["groups"]["agent_v1"]["lines"]["wrong_replies"]
     assert (line["low"], line["high"]) == ("0", "1")
-    assert episodes[FIRST]["outcome"]["state"] == "resolved"  # the result of the first enquiry itself stays
+    assert episodes[FIRST]["outcome"]["state"] == "unknown"   # the customer may have asked for the same thing again
     assert episodes[FIRST]["initial_failure"] is False        # and its first reply was right
 
 

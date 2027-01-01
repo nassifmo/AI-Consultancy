@@ -314,6 +314,7 @@ ground_truth:
       - {name: arm, type: string, required: true, description: "human_baseline or agent version"}
       - {name: scenario_id, type: string, required: true, description: "S1-S12 scenario planted"}
       - {name: true_outcome, type: enum, required: true, values: [resolved, escalated_open, failed, out_of_scope], description: "True outcome"}
+      - {name: outcome_without_repeats, type: enum, required: false, values: [resolved, escalated_open, failed, out_of_scope], description: "True outcome if the customer had not contacted again"}
       - {name: true_status_at_handling, type: string, required: false, description: "Latest recorded status at handling time"}
       - {name: true_eta_at_handling, type: datetime, required: false, description: "Latest recorded ETA at handling time"}
       - {name: linked_correct_shipment, type: boolean, required: false, description: "First handler linked the right shipment"}

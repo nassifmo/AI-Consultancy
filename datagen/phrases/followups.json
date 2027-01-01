@@ -1,0 +1,136 @@
+{
+  "written_by": "team",
+  "use": "What a customer writes in a later contact about the same shipment. 'again' asks for the same thing, in new words. 'first' is for building. 'second' is only for the last measurement of stage 4: never read or tune anything on it.",
+  "first": {
+    "again": {
+      "en": [
+        "You told me {ref} would be here on Friday. It is Monday and nobody has called. Where is it?",
+        "I wrote to you about {ref} the other day. Your answer did not help me much. Can you look again and tell me when it gets in?",
+        "Second time I am asking: what is happening with {ref}?",
+        "Any movement on {ref}? I asked earlier this week and I still cannot plan the delivery.",
+        "Sorry to bother you again about {ref}. Is there any change, and when can we expect it?",
+        "My warehouse keeps calling me about {ref}. I need to know where it is right now.",
+        "The tracking page still shows the same thing for {ref}. Is it on its way or not?",
+        "We spoke about {ref} two days ago. Please give me an update today."
+      ],
+      "fr": [
+        "Je reviens vers vous au sujet de {ref}. Où en est-on aujourd'hui ?",
+        "Vous m'aviez répondu pour {ref}, mais je ne sais toujours pas quand la marchandise sera là.",
+        "C'est la deuxième fois que je vous écris pour {ref}. Où se trouve-t-elle exactement ?",
+        "Y a-t-il du nouveau pour {ref} ? Mon client s'impatiente."
+      ],
+      "ar": [
+        "تواصلت معكم قبل يومين بخصوص {ref} ولم أعرف بعد متى ستصل. ما الجديد؟",
+        "هذه المرة الثانية التي أسأل فيها عن {ref}. أين هي الآن؟",
+        "هل من جديد بخصوص {ref}؟ العميل ينتظر.",
+        "أخبرتموني أن {ref} في الطريق، لكن لم يصلني شيء حتى الآن. أين وصلت؟"
+      ]
+    },
+    "something_else": {
+      "en": [
+        "Thanks for the update on {ref}. Could you also send me the commercial invoice for it?",
+        "For {ref} I need to change the consignee. What do I have to send you?",
+        "How many free days do we have for {ref} at the terminal, and what does each extra day cost?",
+        "Got your message about {ref}. Who do I contact to book the truck for the pickup?",
+        "One more question on {ref}: which papers does customs need from us?",
+        "Please add our new billing address to {ref}.",
+        "We found water damage on goods from {ref}. How do we open a claim?",
+        "Can you quote us the same route as {ref} for next month?"
+      ],
+      "fr": [
+        "Merci pour votre réponse sur {ref}. Pouvez-vous m'envoyer la facture ?",
+        "Pour {ref}, comment modifier l'adresse de livraison ?",
+        "Combien de jours de franchise avons-nous pour {ref} ?",
+        "Quels documents faut-il pour dédouaner {ref} ?"
+      ],
+      "ar": [
+        "شكرا على الرد بخصوص {ref}. هل يمكنكم إرسال الفاتورة؟",
+        "أريد تغيير اسم المستلم في {ref}. ما المطلوب مني؟",
+        "كم عدد أيام السماح للحاوية {ref} في الميناء؟",
+        "ما هي المستندات المطلوبة لتخليص {ref} من الجمارك؟"
+      ]
+    },
+    "nothing": {
+      "en": [
+        "Thanks, that is all I needed for {ref}.",
+        "Just to let you know that we have received {ref}. Everything is fine.",
+        "Perfect, thank you for the quick answer about {ref}.",
+        "For your information, our truck for {ref} is booked."
+      ],
+      "fr": [
+        "Merci beaucoup pour votre réponse concernant {ref}, c'est noté.",
+        "Nous avons bien reçu {ref}. Tout est en ordre, merci."
+      ],
+      "ar": [
+        "شكرا لكم على المعلومات حول {ref}.",
+        "للعلم فقط، استلمنا {ref} وكل شيء بخير."
+      ]
+    }
+  },
+  "second": {
+    "again": {
+      "en": [
+        "Still in the dark about {ref}. Could somebody finally tell me its position?",
+        "Your colleague promised me news on {ref}. None came. So when will it land?",
+        "Me again. {ref}, please. What is the latest?",
+        "I got a reply on {ref} but it is already out of date, I think. Has the vessel made it?",
+        "Checking in once more on {ref}, the customer is pushing us for a date.",
+        "Nothing has changed for me since my last mail on {ref}. Where do we stand?",
+        "I have to tell my boss today when {ref} comes in. You could not say last time.",
+        "We are still missing {ref}. Is it late or lost?"
+      ],
+      "fr": [
+        "Je me permets de vous relancer pour {ref}. Avez-vous une date ?",
+        "Encore moi pour {ref}. Est-elle enfin arrivée au port ?",
+        "Votre dernière réponse sur {ref} ne me dit pas où elle est. Merci de préciser.",
+        "Toujours rien reçu pour {ref}. Que se passe-t-il ?"
+      ],
+      "ar": [
+        "أعود إليكم مجددا بشأن {ref}. ما هو آخر وضع لها؟",
+        "لم أفهم من ردكم السابق أين توجد {ref}. أرجو التوضيح.",
+        "ما زالت {ref} غير موجودة عندنا. هل تأخرت؟",
+        "أحتاج اليوم إلى موعد وصول {ref}، فقد سألت عنه من قبل."
+      ]
+    },
+    "something_else": {
+      "en": [
+        "Understood on {ref}. Separately, can the box be delivered to our other warehouse instead?",
+        "Is {ref} insured, and for which amount?",
+        "Please resend the bill of lading of {ref}, the PDF does not open.",
+        "What are your opening hours at the office that hands out {ref}?",
+        "You charged us twice for {ref}. Please correct the bill.",
+        "Can I return the empty container of {ref} at another depot?",
+        "I need the HS code you used for {ref}.",
+        "Please take my name off the notifications for {ref}."
+      ],
+      "fr": [
+        "Le connaissement de {ref} contient une erreur de nom. Comment la corriger ?",
+        "Où devons-nous rendre le conteneur vide de {ref} ?",
+        "Quel est le prix d'une livraison à domicile pour {ref} ?",
+        "Nous voulons annuler l'assurance de {ref}."
+      ],
+      "ar": [
+        "يوجد خطأ في فاتورة {ref}. كيف نصححه؟",
+        "أين نعيد الحاوية الفارغة الخاصة بـ {ref}؟",
+        "كم تكلفة التوصيل إلى المستودع للشحنة {ref}؟",
+        "أرجو إرسال نسخة من بوليصة الشحن {ref}."
+      ]
+    },
+    "nothing": {
+      "en": [
+        "All clear on {ref}, have a nice weekend.",
+        "Noted for {ref}, cheers.",
+        "We picked up {ref} this morning. Thanks to the team.",
+        "No need to answer, I found the information on {ref} myself."
+      ],
+      "fr": [
+        "Parfait pour {ref}, bonne journée.",
+        "Pas besoin de répondre, {ref} est chez nous."
+      ],
+      "ar": [
+        "وصلتنا المعلومة عن {ref}، يعطيكم العافية.",
+        "استلمنا {ref} صباح اليوم، شكرا."
+      ]
+    }
+  }
+}

@@ -75,6 +75,7 @@ Limits: these are short public posts about parcels, mostly in English. They are 
 | 5 Conversion, message splitting, reference search, labels | `pilot/salesforce.py`, `pilot/crm_labels.py`, `pilot/topic_reader.py` |
 | Whole conversations (`messages.csv`, 26 Dec 2026) | `evaluator/conversations.py`, `pilot/salesforce.py`, `validation/public_conversations.py` |
 | Varied replies in the customer's language, and the files of levels 2 and 3 (29 Dec 2026) | `datagen/crm_export.py` (`--replies first --platform`), `datagen/phrases/replies.json` |
+| Later messages that ask the same again, ask for something else, or ask nothing (1 Jan 2027) | `build(..., follow_ups="first")` in `datagen/crm_export.py`, `datagen/phrases/followups.json` |
 | Scores | `validation/crm_conversion.py`; the whole system on these files: `validation/company_files.py` |
 
 ```

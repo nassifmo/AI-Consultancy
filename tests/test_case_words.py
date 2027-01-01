@@ -193,7 +193,7 @@ def test_the_page_asks_the_company_about_its_words():
              enquiry("E4", None), enquiry("E5", {"ending": ["Archived"]}, eligible=False)]
     analysis = {"enquiries": [row for row, _ in found], "episodes": [episode for _, episode in found], "data_readiness": {}}
     assert unexplained_case_words(analysis) == (3, {"ending": ["Closed", "Done"], "passed_on": ["Forwarded"]})
-    stated = SimpleNamespace(limits=SimpleNamespace(eta_failed_after_hours=6))
+    stated = SimpleNamespace(limits=SimpleNamespace(eta_failed_after_hours=6), field="shipping")
     note, = missing_answers(analysis, stated)
     assert note == ("In 3 enquiries the case records use words that only the company can explain. Was the request settled when a case ended with these "
                     "words: Closed, Done? Which of these words mean that a case was passed on to the team that solves it: Forwarded? "

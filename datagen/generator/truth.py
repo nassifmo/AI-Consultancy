@@ -33,6 +33,7 @@ def true_outcome_rows(world: World, h: Handled) -> list[dict]:
                 "arm": t.arm,
                 "scenario_id": t.scenario_id,
                 "true_outcome": t.true_outcome,
+                "outcome_without_repeats": t.service_outcome,
                 "true_status_at_handling": k.status if k else None,
                 "true_eta_at_handling": _iso(k.eta) if k else None,
                 "linked_correct_shipment": (fa.linked is not None and fa.linked.booking_ref == q.true_booking_ref)

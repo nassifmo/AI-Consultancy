@@ -93,9 +93,14 @@ def test_the_sheet_does_not_name_the_group(case):
     assert "agent_v1" not in text and "assigned_arm" not in text
 
 
-def test_checks_without_a_price_are_not_asked_only_for_their_price(case):
-    found = case("B9")
-    assert open_questions(found.before, Verifier(found.data, POLICY)) == []
+@pytest.mark.parametrize(("name", "expected"), [
+    ("B7", []),                # the late escalation changes only a price
+    ("B9", ["asked_again"]),   # asking again also decides whether the first enquiry was solved
+])
+def test_checks_without_a_price_are_not_asked_only_for_their_price(case, name, expected):
+    found = case(name)
+    assert [row["check"] for row in found.questions] == (expected or ["escalation"])
+    assert [row["check"] for row in open_questions(found.before, Verifier(found.data, POLICY))] == expected
 
 
 # ---------------------------------------------------------------- the answers in the next run
@@ -161,10 +166,18 @@ def test_an_escalation_that_the_records_do_not_show(case, answer, count):
     assert (str(line["low"]), str(line["high"])) == (count, count)
 
 
-@pytest.mark.parametrize(("answer", "expected"), [("yes", True), ("no", False)])
-def test_a_contact_about_the_same_request(case, answer, expected):
-    result = case("B9").run(asked_again=answer)
-    assert _episode(result)["repeat_contact"] is expected
+@pytest.mark.parametrize("complete", [True, False])
+@pytest.mark.parametrize(("answer", "expected", "state"), [("yes", True, "failed"), ("no", False, "resolved")])
+def test_a_contact_about_the_same_request(case, answer, expected, state, complete):
+    """The answer also counts while the list of contacts is incomplete. Otherwise the same question would come back."""
+    found = case("B9")
+    if not complete:
+        found.data.metadata["source_completeness"] = {"enquiries": "partial", "responses": "complete", "tracking_events": "complete"}
+    result = found.run(asked_again=answer)
+    episode = _episode(result)
+    enquiry = next(row for row in result["enquiries"] if row["enquiry_id"] == episode["root_enquiry_id"])
+    assert (episode["repeat_contact"], episode["outcome"]["state"]) == (expected, state)
+    assert (enquiry["verification"]["repeat_contact"]["same_unresolved_request"], enquiry["outcome"]["state"]) == (expected, state)
 
 
 @pytest.mark.parametrize(("answer", "state"), [("yes", "resolved"), ("no", "failed")])

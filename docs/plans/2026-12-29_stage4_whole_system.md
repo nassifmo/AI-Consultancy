@@ -1,6 +1,6 @@
 # Plan: stage 4, the whole system on files like a company's
 
-Status: **approved 29 Dec 2026. Step 1 is done; its results are in section 7. The new order of the other steps (section 8) was approved on 30 Dec 2026. Step 2 is built; its results are in section 9. What we leave to a stronger model, and the order from here, is in section 10. Steps 3, 3c and 4 are built (sections 11 to 13).** It builds on stages 1 to 3. All numbers are synthetic.
+Status: **approved 29 Dec 2026. Step 1 is done; its results are in section 7. The new order of the other steps (section 8) was approved on 30 Dec 2026. Step 2 is built; its results are in section 9. What we leave to a stronger model, and the order from here, is in section 10. Steps 3, 3c, 4 and 5 are built (sections 11 to 14).** It builds on stages 1 to 3. All numbers are synthetic.
 
 **Goal:** know how well the whole system works on files that look like a company's, at each data level, and fix the largest weaknesses first.
 
@@ -309,8 +309,8 @@ The order of section 8 already aims at what no model can fix, so it stays. Two t
 | **3c. Limit for wrong arrival times** (built, section 12) | The company states from how many hours on a wrong time counts as failed | 86 enquiries, all failures that we did not find before |
 | **3b. Hosted comparison** (as soon as the credits are there) | Connect OpenRouter, ask the same short questions, first on the 104 test sentences, then on the two companies. Models: one small and one strong closed model, one large open model. Expected cost about $1 to $30 per model; the limit is agreed before the first call | Whether the 130 can be left to the model |
 | **4. Contacts that cannot be linked, cases without a recorded end** (built, section 13) | As planned | 127 enquiries expected, 103 and 132 settled; every option now has a value |
-| **5. Customers who ask again** | As planned | 46 of 50 missed failures |
-| **6. Mistyped numbers, several containers** | As planned | 63 enquiries |
+| **5. Customers who ask again** (built, section 14) | As planned | 46 of 50 missed failures expected. On the new files 195 of 326 failures are found instead of 104, and 44 count as solved instead of 138 |
+| **6. Mistyped numbers, several containers** | As planned. Also: is a question about the whole booking the same as one about its container? | 63 enquiries, and 45 of the 56 repeats that are still missed |
 | **6b. Several measures at once** | The report settles it: one main measure, and wider intervals for the others. This is not in the code yet | False differences: 3 of 20 trials with identical agents |
 | **7. Measure again** | New seeds, second set of wordings, local and hosted reader side by side | |
 
@@ -464,3 +464,72 @@ The same four companies and saved readings, with the limit of 6 hours. "Words ex
 
 - We wrote the companies and also their answer to the question about the words. A real company may use ten statuses and different ones per team.
 - The companies use only four texts that ask for a number. In each new wording the local AI has to answer two short questions per sentence.
+
+## 14. Step 5: customers who ask again (built 1 Jan 2027)
+
+The Fall report counts an enquiry as solved only if the customer made no repeat contact on the same issue inside seven days. Our code knew the later contacts, but it could rarely tell whether they ask for the same thing, and then it kept "solved".
+
+### The rules
+
+For each later contact of the same customer about the same shipment inside seven days (`evaluator/asked_again.py`):
+
+1. **Does it ask for the same thing?** The word rules and the local AI compare both messages. The AI needs two separate answers that agree. If it contradicts the rules, or if it denies a request that the topic label of the contact names, the question stays open.
+2. **Did the records hold anything new since the answer?** Code compares the status and the expected arrival at both moments. If nothing changed, the answer did not settle the request, and the contact counts.
+3. **After news the company decides** (`repeat_counts_after_news` in the criteria document). Empty means not stated: the result stays unknown, and the page says how many enquiries wait for it.
+
+"I am still waiting", or asking again before a right answer came, always counts. **If nobody can judge a later contact, the enquiry is now unknown, not solved.** A person can answer it in the sheet of open checks.
+
+### The test files
+
+Until now every later message in our invented companies asked the same again. Now about 70% do, 20% ask for something else (a document, a price) and 10% only thank or inform. These shares are our assumption. The answer key follows: a contact that asks for something else is no repeat. The companies, seeds and replies are the same as before, but the later messages are new. **So the numbers below cannot be compared with section 13.** We ran the code of step 4 on the new files to get a fair comparison.
+
+### Results
+
+Local AI, words of the cases explained, limit of 6 hours, asking again after news counts.
+
+| | Seed 20000, before | **After** | Seed 21000, before | **After** |
+|---|---|---|---|---|
+| Right verdict | 1,084 of 1,435 (76%) | **1,117 (78%)** | 1,057 of 1,492 (71%) | **1,107 (74%)** |
+| Unknown | 260 (18%) | **271 (19%)** | 316 (21%) | **316 (21%)** |
+| Failures found | 46 of 138 | **85** | 58 of 188 | **110** |
+| Failures counted as solved | 62 | **18** | 76 | **26** |
+| Failures shown as still open | 10 | **10** | 19 | **19** |
+| False alarms | 16 | **16** | 16 | **16** |
+
+**How many repeats are found.** We aimed for at least 80% found and at most 5% false.
+
+| True repeats in the four companies | 188 | |
+|---|---|---|
+| **Found** | **132 (70%)** | The aim of 80% is **not** reached |
+| Open: one message names a container, the other the whole booking | 27 | Step 6 |
+| Not seen: the customer gave another number than the shipment they meant, or none | 18 | Step 6 |
+| Open: the two messages could not be compared with certainty | 10 | A stronger model finds 7 |
+| Not seen for another reason | 1 | |
+
+- **Found but false: 2 of 134 (1.5%).** In both, the customer had given the number of another of their own shipments (step 6).
+- **Where the records show that both messages are about the same shipment, 132 of 143 are found (92%).** The other 45 need step 6, not better reading.
+- **A reader without mistakes finds 139.** So a stronger model adds little here.
+
+**What the company's answer about news changes** (all four companies together):
+
+| Answer | Failures found, of 326 | Counted as solved | Unknown |
+|---|---|---|---|
+| It counts | 195 | 44 | 587 |
+| Empty | 163 | 44 | 619 |
+| It does not count | 163 | 65 | 598 |
+
+Our answer key counts every repeat, also after news, so "it counts" looks best here by design. A company may see it differently.
+
+**Money.** All 8 true savings still lie inside their range, and the ranges keep their width (about 30 dollars per enquiry, 16 with a reader without mistakes). A possible repeat already had a possible price, so this step improves the verdicts and not the value.
+
+**No accident elsewhere.** 35 trials with a known answer (`validation/whole_system.py`, seeds 7000 to 7004) give exactly the same results. Of the 119 old result files 112 are the same. In the demo 60 enquiries changed from solved to unknown, and the answer key calls all 60 failed. There the first messages have no text, so nobody can compare them. **So the demo now shows a coverage warning:** 13.2% of the human group and 10.7% of agent v2 are unknown, above our limit of 10%, and the decision view asks for the missing records first. In the scenarios S17 and S18 only the reason of a repeat is described in more detail.
+
+### What we found on the way
+
+Our first measurement found 119 repeats. In many of the others both contacts named the right shipment. For some of them staff had noted the shipment only minutes after the message, and our code looked at the moment of the message. That is right when we judge a reply, because staff could not know more at that time. It is wrong when we decide afterwards what two messages were about. Now the link uses everything that is known at the evaluation date, and 13 more repeats are found.
+
+### Limits of this test
+
+- The later messages are short texts that we wrote ourselves, and we built the questions for the AI on the same set of wordings. **The fair test comes in step 7**, with new seeds and the second set, which we have not used.
+- "Nothing new" means that the tracking records show no other status and no other arrival time. A company may know more, for example from a phone call.
+- An impatient customer who asks again after a right answer makes the enquiry a failed one. This follows the report's definition. It holds for staff and AI alike, so it does not favour a group.

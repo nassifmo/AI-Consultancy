@@ -22,7 +22,7 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 | **Full handover** (state, next steps, designs, lessons, open questions) | `docs/HANDOVER.md` |
 | Code | repository root (`evaluator/` common core, `fields/` one setup per field, `datagen/`, `pilot/`, `replay/`, `app.py`, `tests/`) |
 | **Current work plan** (architecture first, five stages) | `docs/plans/2026-12-26_architecture_first.md` |
-| **Plan of stage 4**, the whole system on files like a company's (steps 1 to 4 done, with results; section 10: what we leave to a stronger model, and the order from here) | `docs/plans/2026-12-29_stage4_whole_system.md` |
+| **Plan of stage 4**, the whole system on files like a company's (steps 1 to 5 done, with results; section 10: what we leave to a stronger model, and the order from here) | `docs/plans/2026-12-29_stage4_whole_system.md` |
 | Plans with results: stage 2 (C1, C2), stage 3 (C5, C6), container rules | `docs/plans/2026-12-26_stage2_intake_and_verification.md`, `..._stage3_value_and_recommendation.md`, `..._container_matching.md` |
 | Fall final report (PDF, 108 pp.) — **the authoritative design** | `docs/reports/2026-12-08_FYP78_Final_Report_Fall_2026.pdf` |
 | Report LaTeX source, figures, meeting minutes (9 records) | `docs/reports/2026-12_final_report_latex/` |
@@ -68,6 +68,8 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 
 **Stage 4, step 4 is done (1 Jan 2027):** the company explains the words of its case records (`cases` in the criteria document, `evaluator/case_words.py`), and an unexplained word never proves anything. An enquiry that was answered rightly does not wait for a delay recorded later. Contacts without a group widen the result instead of blocking the comparison (`possible_follow_ups` in `evaluator/cohorts.py`). A reply that only asks for a number has no possible price. 1,087 of 1,461 and 1,073 of 1,530 verdicts are right, 18% and 21% stay unknown. All 8 options have a value with the true saving inside its range, but the ranges are still too wide to decide. 90 of 210 failures count as solved, 71 of them because the customer asked again.
 
+**Stage 4, step 5 is done (1 Jan 2027):** an enquiry is solved only if the customer did not ask for the same thing again inside seven days (`evaluator/asked_again.py`). The word rules and two agreeing answers of the local AI compare both messages. If the records held nothing new since the answer, asking again counts; after news the company decides (`repeat_counts_after_news`). A later contact that nobody can judge makes the enquiry unknown, not solved. On new files with realistic later messages, 195 of 326 failures are found instead of 104, 44 count as solved instead of 138, and no false alarm is added. 132 of 188 true repeats are found (70%, aim 80%); 45 of the other 56 need step 6.
+
 **Do not work on what a stronger model is expected to do** (question wording, missed statuses, causes left open, speed). Of the 626 enquiries still open, a better model can settle 130; our own rule for dates without an hour settles 265, and 231 need more data or a company's answer. The new companies show the same shares. Step 3 has since settled most of the 265. Order from here: `docs/plans/2026-12-29_stage4_whole_system.md`, section 10.
 
 **Realistic data work (added 24 Dec, owner Bahaa, before the C2 work):** a first version is built (`datagen/crm_export.py`, `pilot/salesforce.py`; status in `docs/CRM_DATA_MODEL.md`, section 5). The full scope is to derive `enquiry_type` and reply `purpose` from the messages, make the synthetic messages realistic, add a test set per data level, and make intake ask what tracking times mean. See `docs/COMPANY_DATA_PROFILE.md`, section 5, and `docs/CRM_DATA_MODEL.md`, section 5. Never commit rows from public support datasets.
@@ -100,7 +102,7 @@ python -m streamlit run app.py --server.address 127.0.0.1
 
 ## 6. Key Fall results (synthetic data, report Section 5.4.4)
 
-- **Ground truth:** the verified gain was +8.9 points against a true +0.7, because evidence coverage differed (72.7% vs 82.2%). This is the reason for the I7 changes above. *After Fall:* with the container fix of 26 Dec 2026, the same data gives +3.4 points (95% interval −1.3 to 8.0) with 9.6% and 5.2% unknown; since stage 4, step 4 it is +3.8 points with 9.1% and 4.3% unknown. The Fall figures stay as the Fall record.
+- **Ground truth:** the verified gain was +8.9 points against a true +0.7, because evidence coverage differed (72.7% vs 82.2%). This is the reason for the I7 changes above. *After Fall:* with the container fix of 26 Dec 2026, the same data gives +3.4 points (95% interval −1.3 to 8.0) with 9.6% and 5.2% unknown; since stage 4, step 5 it is +3.3 points with 13.2% and 8.9% unknown, because a later contact without a text now keeps an enquiry open. The Fall figures stay as the Fall record.
 - **Seeded-defect recall:** 78.9%, against a 99% target.
 - **Local reader:** 48 labelled pairs, Wilson interval 81–98%, about 0.06 Wh of GPU energy per read.
 - **Scale:** a 10,656-enquiry dataset was analyzed on a laptop. Memory peaked at about 0.7 GiB during analysis and 1.7 GiB while writing the output.
