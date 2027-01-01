@@ -1,7 +1,9 @@
 """Deterministic grading of normalized, source-linked enquiry evidence."""
 
-from datetime import datetime
+from datetime import date, datetime
 from math import isfinite
+
+from .stated_times import WholeDay
 
 OUTCOME_STATES = {
     "resolved", "escalated_open", "awaiting_customer", "closed_unresolved",
@@ -9,6 +11,8 @@ OUTCOME_STATES = {
 }
 IMPACTS = ("minor", "material", "critical")
 NO_RECORDED_TIME = "The matching reference timestamp at reply time is unverified."
+ONE_ZONE_ONLY = ("The date in the reply is right in one time zone and wrong in another. The criteria document can settle this: "
+                 "the time zone of each place, and which one dates use (dates_in).")
 NONE = "none"  # a person read the reply, and it says nothing of the kind
 SPECIFICATION_FIELDS = {
     "method", "applies_when", "default_applicability", "critical", "steps", "critical_steps",
@@ -58,10 +62,40 @@ def _binary(specification: dict, record: dict) -> dict:
     return {"status": "met" if passed else "unmet", "severity": severity, "passed": passed, **level}
 
 
+def _day_distance(specification: dict, record: dict, day: WholeDay, reference: datetime) -> dict:
+    """A date without an hour: right if the record lies inside the day, otherwise an error with a low and a high end."""
+    near, far = day.error(reference)
+    right = day.fits(reference)
+    known = {"stated_day": day.isoformat(), "reference_at": reference.isoformat()}
+    if right is None:
+        return {**_unknown(ONE_ZONE_ONLY), **known, "eta_error_range_seconds": [near, far]}
+    cutoff = _instant(record.get("decision_cutoff_at"))
+    side = None if cutoff is None else day.before(cutoff)
+    crosses = None if side is None else side != (reference <= cutoff)
+    penalty = bool(crosses and specification.get("zero_score_on_cutoff_crossing"))
+    limit = specification.get("zero_score_early_seconds" if far < 0 else "zero_score_late_seconds")
+    scores = {0.0 if penalty else _linear_score(abs(end), limit) for end in (near, far)}
+    score = scores.pop() if len(scores) == 1 else None
+    severity = "none" if right else _impact(record)
+    if crosses and severity != "critical":
+        severity = "material"
+    return {
+        "status": "met" if right else "unmet" if score == 0 else "measured", "severity": severity, **known,
+        **({"eta_error_seconds": 0.0} if right else {"eta_error_range_seconds": [near, far]}),
+        "crosses_decision_cutoff": crosses, "score": score, "timing_failure_score": None if score is None else 100 - score,
+        **({} if right else {"reason": f"The reply gives a date without an hour. The record is {abs(near) / 3600:.1f} to {abs(far) / 3600:.1f} hours "
+                      f"{'earlier' if far > 0 else 'later'}."}),
+    }
+
+
 def _distance(specification: dict, record: dict) -> dict:
     observed, reference = _instant(record.get("observed_at")), _instant(record.get("reference_at"))
     claim = {key: record[key] for key in ("eta_claim_basis", "eta_display_precision_seconds",
                                          "structured_eta_disagrees", "structured_eta_at") if key in record}
+    day = (WholeDay(date.fromisoformat(record["stated_day"]), tuple(tuple(map(datetime.fromisoformat, span)) for span in record["stated_day_spans"]))
+           if record.get("stated_day") else None)
+    if day is not None and reference is not None:
+        return {**claim, **_day_distance(specification, record, day, reference)}
     if observed is None or reference is None:
         reason = {
             "sent_eta_needs_review": "The ETA in the sent message needs review before a timestamp can be assigned.",
@@ -69,7 +103,7 @@ def _distance(specification: dict, record: dict) -> dict:
             "no_eta_in_sent_message": "The sent message does not supply an identifiable ETA.",
         }.get(record.get("eta_claim_basis"), "The quoted and reference times both need known UTC offsets.")
         reason = record.get("open_because") or reason
-        if observed is not None:
+        if observed is not None or day is not None:
             reason = NO_RECORDED_TIME
         return {**_unknown(reason), **claim}
     deviation = (observed - reference).total_seconds()

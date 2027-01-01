@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -31,7 +31,9 @@ from .finance_package import load_run_bundle
 from .findings import read_findings
 from .prices import private_path
 from .quantities import ETA_CHECKS, UNSOLVED, WRONG_REPLY_CHECKS, _escalation, _groups
+from .eta_claims import stated_day
 from .replies import _sent_run
+from .stated_times import WholeDay
 from .verification import Verifier
 
 SCHEMA_VERSION = "causes-1.0"
@@ -168,12 +170,16 @@ def _complete(run):
 def _same(kind, first, second):
     if first is None or second is None:
         return False
+    if isinstance(second, WholeDay):
+        return second.fits(first) is True
     if kind == "eta":
         return abs((first - second).total_seconds()) < SAME_TIME
     return str(first).lower() == str(second).lower()
 
 
 def _say(kind, value):
+    if isinstance(value, WholeDay):
+        return f"{value.day:%d %b %Y}"
     return f"{value.astimezone(timezone.utc):%d %b %Y %H:%M} UTC" if kind == "eta" else str(value)
 
 
@@ -222,7 +228,7 @@ class Diagnosis:
     def _eta_failed(self, check):
         if check is None or check.get("status") == "not_applicable":
             return False
-        error = check.get("eta_error_seconds")
+        error = (check.get("eta_error_range_seconds") or [check.get("eta_error_seconds")])[0]  # its low end is proven
         if error is None or self.tolerance is None:
             return check.get("status") == "unmet"
         return abs(Decimal(str(error))) > self.tolerance
@@ -274,7 +280,10 @@ class Diagnosis:
             return read.pop().lower() if len(read) == 1 else None
         if row.get("claimed_eta"):
             return self.data.time("responses", row["claimed_eta"])
-        error = (reply["criteria"].get(name) or {}).get("eta_error_seconds")
+        check = reply["criteria"].get(name) or {}
+        if check.get("stated_day"):
+            return stated_day(date.fromisoformat(check["stated_day"]), target.shipment.get("destination"), self.verifier.settings)
+        error = check.get("eta_error_seconds")
         known = self.tracking.snapshot(target, self.data.time("responses", row["sent_at"])).eta
         return known + timedelta(seconds=error) if error is not None and known is not None else None
 
@@ -342,6 +351,8 @@ class Diagnosis:
         if output[kind] is None:
             return Reading("reply_changed_data", f"The tool returned no {noun}, and the reply states one.", refs)
         data = self._data(kind, output[kind], target, run, sent)
+        if isinstance(claimed, WholeDay) and claimed.fits(output[kind]) is None:
+            claimed = None
         if claimed is None and not decision:
             return Reading(None, f"The {noun} in the reply is not certain.", refs)
         if decision and data.cause == "check_evaluator" and (claimed is None or _same(kind, output[kind], claimed)):

@@ -26,10 +26,12 @@ def _check(status, **more):
     return {"status": status, "refs": ["tracking_events.json#E-1"], **more}
 
 
-def _reply(number, *, contact, identity="met", status="met", eta_hours=0, eta="met", action=None, decision=None):
+def _reply(number, *, contact, identity="met", status="met", eta_hours=0, eta="met", eta_range=None, action=None, decision=None):
     checks = {"shipment_identity": _check(identity), "milestone_status": _check(status)}
     if eta is not None:
         checks["eta_accuracy"] = _check(eta) if eta == "unknown" else _check(eta, eta_error_seconds=eta_hours * 3600)
+    if eta_range:  # a date without an hour
+        checks["eta_accuracy"] = _check(eta, eta_error_range_seconds=[hours * 3600 for hours in eta_range])
     if action:
         checks["sent_action_claim"] = _check(action)
     if decision:
@@ -170,6 +172,20 @@ def test_a_cap_limits_the_hours_of_one_shipment_in_sending_order():
     line = _lines(*rows, eta_cap_hours=24)["eta_hours"]
     assert _ends(line) == ("44", "44")  # 20 + 4 for the first shipment, 20 for the second
     assert [row["low"] for row in line["items"]] == ["20", "4", "20"]
+
+
+@pytest.mark.parametrize(("ranges", "cap", "ends"), [
+    ([(10, 34)], None, ("4", "28")),             # each end minus the 6 hours that do not count
+    ([(-10, -34)], None, ("4", "28")),
+    ([(3, 27)], None, ("0", "21")),              # perhaps no error beyond the tolerance
+    ([(10, 34)], 24, ("4", "24")),
+    ([(10, 34), (10, 34)], 24, ("8", "24")),     # the cap holds for the shipment, not for each reply
+    ([(40, 64), (10, 34)], 24, ("24", "24")),
+    ([(0, 28)], None, ("0", "22")),              # right in one time zone, wrong in the other
+])
+def test_a_date_without_an_hour_has_a_low_and_a_high_end(ranges, cap, ends):
+    replies = [{"eta": "measured" if near else "unknown", "eta_range": (near, far)} for near, far in ranges]
+    assert _ends(_lines(_enquiry("A", replies=replies), eta_cap_hours=cap)["eta_hours"]) == ends
 
 
 @pytest.mark.parametrize(("cap", "high"), [(None, None), (24, "24")])

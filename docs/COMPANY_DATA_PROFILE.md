@@ -64,7 +64,7 @@ This shows which inputs matter. It says nothing about accuracy on real messages:
 2. Can one export link a message to its case and to a booking or container?
 3. Can you tell which replies the AI sent?
 4. Who can approve sharing 30-50 de-identified enquiries, and what would they need from us?
-5. How do your messages write 03/04: 3 April or March 4? Which other names do your ports have in messages, in every language that you use? (Both go into the criteria document. Without the first answer such dates stay unknown.)
+5. How do your messages write 03/04: 3 April or March 4? Which other names do your ports have in messages, in every language that you use? (Both go into the criteria document. Without the first answer such dates stay unknown.) When a message gives a date without an hour, is it the day at the port or the day in UTC? (`dates_in`. Without it, dates near midnight stay unknown.)
 6. Which of these would you refuse, and why?
 
 ## 7. Sources

@@ -69,7 +69,7 @@ CATALOGUE = {line.key: line for line in (
          "Sent replies with the wrong shipment, the wrong status or a wrong answer about an arrival decision. "
          "A wrong arrival time and a false action claim have their own lines."),
     Line("eta_hours", "Arrival-time error beyond the tolerance", "hour", "estimate",
-         "For each sent arrival time, the hours of error above the company's tolerance."),
+         "For each sent arrival time, the hours of error above the company's tolerance. A date without an hour has a low and a high end."),
     Line("unkept_actions", "Actions claimed but not done", "reply", "estimate",
          "Sent replies that claim an action the case records contradict. Without the reply text this is unknown."),
     Line("late_escalations", "Late or missed escalations", "enquiry", "estimate",
@@ -133,13 +133,15 @@ def _reply_facts(facts, reply, tolerance, eta_errors, readable):
     excess = None
     if tolerance is not None and eta_name and not wrong_item:  # a reply about another item is one error
         seconds = checks[eta_name].get("eta_error_seconds")
+        ends = checks[eta_name].get("eta_error_range_seconds") or ([] if seconds is None else [seconds])
         finding = f"{reply_id}:{eta_name}"
-        if seconds is not None:
-            excess = max(ZERO, abs(Decimal(str(seconds))) / 3600 - tolerance)
-            if excess:
-                eta_errors.append((reply["sent_at"], finding, excess, refs([eta_name])))
+        if ends:
+            hours = [max(ZERO, abs(Decimal(str(end))) / 3600 - tolerance) for end in ends]
+            excess = min(hours)
+            if max(hours):
+                eta_errors.append((reply["sent_at"], finding, excess, max(hours), refs([eta_name])))
         elif checks[eta_name]["status"] == "unknown":
-            eta_errors.append((reply["sent_at"], finding, None, refs([eta_name])))
+            eta_errors.append((reply["sent_at"], finding, ZERO, None, refs([eta_name])))
 
     if excess:
         states["arrival_decision"] = None  # the wrong decision follows from the arrival time on its own line
@@ -207,21 +209,25 @@ def _facts(episode, reviews, usage, tolerance, eta_errors, readable):
 
 
 def _place_eta_errors(facts, shipment_of, eta_errors, cap):
-    """Add the arrival-time errors in the order they were sent, up to the cap for one shipment."""
+    """Add the arrival-time errors in the order they were sent, up to the cap for one shipment.
+
+    Each error has a low and a high end. The high end is None if nothing is known about the error.
+    """
     by_shipment = defaultdict(list)
     for root, errors in eta_errors.items():
         by_shipment[shipment_of.get(root) or root].extend((*error, root) for error in errors)
     for errors in by_shipment.values():
         errors.sort(key=lambda item: (item[0], item[1]))
         left = NO_LIMIT if cap is None else cap
-        for _, finding, excess, refs, root in errors:
-            if excess is not None and left > 0:
-                facts[root]["eta_hours"].add(min(excess, left), finding, refs)
-                left -= min(excess, left)
-        for _, finding, excess, refs, root in errors:
-            if excess is None and left > 0:
-                facts[root]["eta_hours"].add(ZERO, finding, refs, possible=left)
-                left = left if cap is None else ZERO
+        for _, finding, low, _, refs, root in errors:
+            if low and left > 0:
+                facts[root]["eta_hours"].add(min(low, left), finding, refs)
+                left -= min(low, left)
+        for _, finding, low, high, refs, root in errors:
+            if (high is None or high > low) and left > 0:
+                more = left if high is None else min(high - low, left)
+                facts[root]["eta_hours"].add(ZERO, finding, refs, possible=more)
+                left = left if cap is None else left - more
 
 
 # ---------------------------------------------------------------- overlap rules

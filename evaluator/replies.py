@@ -11,13 +11,13 @@ from fields import setup_for
 from .claim_checks import (action_terms, historical_benchmark, mentions_action, mentions_status, review_claims,
                            status_disagreements, status_terms)
 from .claim_reader import MAX_MESSAGE_CHARS, EtaReading, read_span_end
-from .eta_claims import (arrival_from_sentences, conflicting_eta_passage, eta_disagreement, quoted_eta, requested_eta_response,
-                         sent_eta)
+from .eta_claims import (DAY_SECONDS, arrival_from_sentences, conflicting_eta_passage, eta_disagreement, quoted_eta,
+                         requested_eta_response, sent_eta, stated_day)
 from .exports import reference
 from .grading import NONE
 from .sentence_reader import read_sentences
 from .sources import parse_container_refs
-from .stated_times import stated_times
+from .stated_times import WholeDay, stated_times
 
 
 TIMING_CONSTRAINT = re.compile(r"\b(pickup|deadline|cutoff|appointment|before|after|by \d)\b", re.IGNORECASE)
@@ -273,6 +273,9 @@ def _status_check(target, enquiry: dict, reply: dict, snapshot, settings: dict, 
 
 
 def _matches_display(observed, reference_time, precision):
+    """Whether the reply gives this time as exactly as it is written. None: a date that fits in one time zone only."""
+    if isinstance(observed, WholeDay):
+        return observed.fits(reference_time)
     if precision == 60:
         reference_time = reference_time.replace(second=0, microsecond=0)
     return observed == reference_time
@@ -379,7 +382,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         by_sentence = read_sentences(claim_reader, message, times, setup, references=tracking.references_in_text(message),
                                      places=_place_roles(target.shipment, settings, setup))
         observed, precision, eta_basis, open_time = arrival_from_sentences(
-            by_sentence, (observed, precision, eta_basis), port_name, setup)
+            by_sentence, (observed, precision, eta_basis), port_name, setup, partial(stated_day, place=port, settings=settings))
     elif eta_basis == "no_eta_in_sent_message" and not legacy and times and unit_result is None:
         eta_basis = "sent_eta_needs_review"  # a time that nobody read keeps the reply open
         open_time = times[0].problem or "The reply gives a time that is not checked: no rule knows what it stands for."
@@ -419,6 +422,8 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         no_time_given = given == NONE
         if given is not None and not no_time_given:
             observed, precision, eta_basis = given, 60, "a_person"
+            if not isinstance(given, datetime):
+                observed, precision = stated_day(given, port, settings), DAY_SECONDS
     if observed is not None and snapshot.eta is None:
         snapshot = replace(snapshot, eta=ask_person("recorded_arrival", person_refs))
     status_text = bool(setup.status_request.search(question))
@@ -498,9 +503,12 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                 record_checks.append(passed)
     if result.eta_in_scope:
         disagrees = (eta_basis in {"sent_message", "ai_quote", "ai_sentence"} and structured is not None
-                     and not _matches_display(observed, structured, precision))
+                     and _matches_display(observed, structured, precision) is False)
+        whole_day = isinstance(observed, WholeDay)
         eta_result = {
-            "observed_at": observed.isoformat() if observed is not None else None,
+            "observed_at": observed.isoformat() if observed is not None and not whole_day else None,
+            **({"stated_day": observed.isoformat(), "stated_day_spans": [[end.isoformat() for end in span] for span in observed.spans]}
+               if whole_day else {}),
             "reference_at": snapshot.eta.isoformat() if snapshot.eta is not None else None,
             "refs": result.refs + snapshot.eta_refs + person_refs,
             "eta_claim_basis": eta_basis,
@@ -513,8 +521,10 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         eta_match = None
         exact_eta = None
         if observed is not None and snapshot.eta is not None:
-            deviation = abs((observed - snapshot.eta).total_seconds())
+            deviation = abs(observed.error(snapshot.eta)[1] if whole_day else (observed - snapshot.eta).total_seconds())
             exact_eta = _matches_display(observed, snapshot.eta, precision)
+            if whole_day:
+                eta_result["day_fits_record"] = exact_eta
             if exact_eta:
                 eta_match = True
             elif (not planned and enquiry.get("enquiry_type") == "status"
@@ -531,8 +541,9 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                 if len(decisions) == 1:
                     correct_team = "morning" if snapshot.eta <= cutoff else "afternoon"
                     decision_pass = next(iter(decisions)) == correct_team
-                if observed is not None:
-                    eta_match = (observed <= cutoff) == (snapshot.eta <= cutoff)
+                side = observed.before(cutoff) if whole_day else observed <= cutoff if observed is not None else None
+                if side is not None:  # a limit inside the stated day leaves only the date itself to check
+                    eta_match = side == (snapshot.eta <= cutoff)
             if decision_pass is None:
                 decision_pass = ask_person("decision", eta_result["refs"])
             result.evidence["arrival_decision"] = {

@@ -168,9 +168,9 @@ def test_a_time_that_is_not_about_the_shipment_is_left_aside(tmp_path):
     assert result["outcome"]["state"] == "resolved"
 
 
-def test_a_date_without_an_hour_names_its_reason(tmp_path):
-    result = _checked(tmp_path, f"{GONE} Look out for her on 16 March.", Listed({GONE: ("departed", None), "Look out": (NONE, EXPECTED)}))
-    assert _state(result, "eta_accuracy") == "unknown" and result["criteria"]["eta_accuracy"]["reason"] == "It gives a date without an hour."
+def test_a_rough_time_names_its_reason(tmp_path):
+    result = _checked(tmp_path, f"{GONE} Look out for her around 16 March.", Listed({GONE: ("departed", None), "Look out": (NONE, EXPECTED)}))
+    assert _state(result, "eta_accuracy") == "unknown" and result["criteria"]["eta_accuracy"]["reason"] == "It gives a range or a rough time."
 
 
 def test_two_arrival_times_stay_open(tmp_path):
@@ -209,7 +209,8 @@ def test_a_past_event_is_compared_with_the_record_of_that_event(tmp_path):
     assert (_state(result, "milestone_status"), _state(result, "eta_accuracy")) == ("met", "met"), result["verification"]["last_reply"]
 
 
-@pytest.mark.parametrize(("when", "status"), [("5 March 2026 at 03:00", "met"), ("4 March 2026 at 03:00", "unmet"), ("5 March 2026", "unknown")])
+@pytest.mark.parametrize(("when", "status"), [("5 March 2026 at 03:00", "met"), ("4 March 2026 at 03:00", "unmet"),
+                                             ("5 March 2026", "met"), ("4 March 2026", "unmet"), ("early 5 March 2026", "unknown")])
 def test_the_time_of_a_past_event_has_to_fit(tmp_path, when, status):
     text = f"Your box came off her on {when}{' UTC' if ':' in when else ''}."
     result = _checked(tmp_path, text, Listed({"came off": ("discharged", HAPPENED)}), events=_then_arrived)

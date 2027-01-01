@@ -5,8 +5,10 @@ import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .sentence_reader import EXPECTED, HAPPENED, OTHER_TIME
+from .stated_times import ANYWHERE, NO_HOUR, WholeDay
 
 
+DAY_SECONDS = 86400  # how exactly a date without an hour states a time
 CLAIM_PREFIX = re.compile(r"\s*(?:(?:is|was|moved to|changed to|of|on)\b\s*)?[:=]?\s*", re.IGNORECASE)
 ISO_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?P<seconds>:\d{2})?(?:Z|[+-]\d{2}:\d{2})(?![\w:])")
 WRITTEN_TIME = re.compile(
@@ -108,7 +110,8 @@ def _in_the_same_passage(quote, observed, message, sent, port_name, port_timezon
                 continue
             if parsed is not None and parsed[0] == observed:
                 spans.append(match.span())
-    spans += [(time.start, time.end) for time in times if time.instant == observed]
+    spans += [(time.start, time.end) for time in times
+              if (time.day == observed.day if isinstance(observed, WholeDay) else time.instant == observed)]
     quoted = [match.span() for match in re.finditer(re.escape(quote), message)] if quote else []
     return any(start < stop and begin < end for start, end in spans for begin, stop in quoted)
 
@@ -163,11 +166,25 @@ def sent_eta(message, sent, port_name, port_timezone, setup):
     return value, precision, "sent_message"
 
 
-def arrival_from_sentences(reading, by_rules, port_name, setup):
+def stated_day(day, place, settings):
+    """A date without an hour that a message gives for an event at ``place``.
+
+    The company says in its criteria document whether such dates are local or in UTC (``dates_in``). Until then both count.
+    """
+    local, dates_in = settings["port_timezones"].get(place), settings.get("dates_in")
+    if dates_in == "UTC":
+        return WholeDay.of(day, ["UTC"])
+    if local is None:
+        return WholeDay.of(day, ANYWHERE)
+    return WholeDay.of(day, [local] if dates_in == "local" else [local, "UTC"])
+
+
+def arrival_from_sentences(reading, by_rules, port_name, setup, whole_day):
     """The arrival time of a reply that was read sentence by sentence. Returns (value, precision, basis, why it is open).
 
     Every date and clock time in the reply needs an agreed meaning. A time that no check covers, such as a deadline,
     keeps the reply open, because nobody has checked it. A time that is not about the item is left aside.
+    ``whole_day`` turns a date without an hour into its ``WholeDay``.
     """
     observed, precision, basis = by_rules
     arrivals, why = set(), None
@@ -178,10 +195,12 @@ def arrival_from_sentences(reading, by_rules, port_name, setup):
                 arrivals.add((observed, precision))
             elif not one.agreed:
                 why = why or "The two answers of the AI about a time in the reply differ."
-            elif one.time.instant is None:
+            elif one.time.instant is None and one.time.problem != NO_HOUR:
                 why = why or one.time.problem
             elif AMBIGUOUS_TIMING.search(one.sentence) or conflicting_eta_passage(one.sentence, port_name, setup):
                 why = why or "The sentence gives the arrival time with a condition or for another place."
+            elif one.time.instant is None:
+                arrivals.add((whole_day(one.time.day), DAY_SECONDS))
             else:
                 arrivals.add((one.time.instant, one.time.precision))
         elif one.agreed and (one.value == OTHER_TIME or one.status):
@@ -189,6 +208,9 @@ def arrival_from_sentences(reading, by_rules, port_name, setup):
                 return None, None, "readers_disagree", "The fixed rules and the AI read this time differently."
         elif not same:
             why = why or "The reply gives a time that is not checked: the AI cannot say what it stands for, or no record covers it."
+    moments = [value for value, _ in arrivals if not isinstance(value, WholeDay)]
+    if len(moments) == 1:  # "on Monday 16 March. ETA: 16 March 10:00 UTC." gives one time, not two
+        arrivals = {(value, size) for value, size in arrivals if value == moments[0] or value.fits(moments[0]) is False}
     if why or len(arrivals) > 1:
         return None, None, "sent_eta_needs_review", why or "The reply gives several arrival times."
     if arrivals:

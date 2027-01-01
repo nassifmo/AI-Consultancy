@@ -46,7 +46,7 @@ class _Quiet(_Strict):
 
     @model_serializer(mode="wrap")
     def _without_empty_additions(self, serialize):
-        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first"} or entry not in (None, [])}
+        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in"} or entry not in (None, [])}
 
 
 class Place(_Quiet):
@@ -90,6 +90,7 @@ class CompanyCriteria(_Quiet):
     places: dict[Text, Place] = {}
     reference_formats: list[Text] = []
     day_first: bool | None = None  # how messages write 03/04: true for 3 April, false for March 4. Empty: not stated
+    dates_in: Literal["local", "UTC"] | None = None  # what a date without an hour means: the time of the place, or UTC. Empty: not stated
     critical_failures: list[Text]
     outcome: Literal["verified_resolution", "first_answer_accuracy"] = "verified_resolution"
     service_limits: ServiceLimits = ServiceLimits()
@@ -156,6 +157,7 @@ def policy_for(criteria: CompanyCriteria, base: dict) -> dict:
         "reference_patterns": list(criteria.reference_formats),
         **({"port_other_names": other} if (other := {code: place.also for code, place in criteria.places.items() if place.also}) else {}),
         **({} if criteria.day_first is None else {"day_first": criteria.day_first}),
+        **({} if criteria.dates_in is None else {"dates_in": criteria.dates_in}),
     }
     allowed = {name for name, item in policy["criteria"].items() if item["method"] in {"binary", "checklist"}}
     if unknown := set(criteria.critical_failures) - allowed:

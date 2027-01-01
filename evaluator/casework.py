@@ -82,11 +82,12 @@ def qualifying_update(data, response, case, sent, creation, routes, changes, rev
     if requested == "omitted" or (requested in {"unknown", "declared_unavailable"} and mentions_status(message, setup)):
         return False, review.refs
     eta = review.evidence.get("eta_accuracy") or review.evidence.get("coordination_eta") or {}
-    follows_tracking = eta.get("observed_at") and eta["observed_at"] == eta.get("reference_at")
+    follows_tracking = eta.get("day_fits_record") or (eta.get("observed_at") and eta["observed_at"] == eta.get("reference_at"))
     if follows_tracking or review.verdict == "supported":
         return True, review.refs
-    if (review.verdict == "failed" or (setup.other_event.search(message) and not eta.get("observed_at"))
-            or (eta.get("observed_at") and eta.get("reference_at"))):
+    given = eta.get("observed_at") or eta.get("stated_day")
+    if (review.verdict == "failed" or (setup.other_event.search(message) and not given)
+            or (given and eta.get("reference_at") and eta.get("day_fits_record", False) is not None)):
         return False, review.refs
     return None, review.refs
 

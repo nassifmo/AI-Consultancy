@@ -46,6 +46,17 @@ def test_shipping_example_gives_the_same_results():
     assert strip(with_document) == strip(expected)
 
 
+def test_a_company_says_what_its_dates_without_an_hour_mean(tmp_path):
+    """Left empty, the entry changes neither the policy nor the fingerprint that older results name."""
+    empty = load_criteria(EXAMPLE)
+    assert "dates_in" not in empty.model_dump(mode="json") and "dates_in" not in policy_for(empty, BASE)["verification"]
+    for said in ("local", "UTC"):
+        stated = policy_for(load_criteria(_edited(tmp_path, ("dates_in: ", f"dates_in: {said} "))), BASE)
+        assert stated["verification"]["dates_in"] == said and stated["version"] != policy_for(empty, BASE)["version"]
+    with pytest.raises(ValidationError, match="dates_in"):
+        load_criteria(_edited(tmp_path, ("dates_in: ", "dates_in: Beirut ")))
+
+
 def test_a_company_decides_which_failures_are_critical(tmp_path):
     relaxed = _edited(tmp_path, ("  - shipment_identity\n", ""), ("  - initial_escalation\n", ""))
     policy = policy_for(load_criteria(relaxed), BASE)
