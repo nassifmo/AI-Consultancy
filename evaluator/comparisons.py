@@ -278,7 +278,7 @@ def design_diagnostics(data, episodes, unlinked_contacts):
     incomplete = any(
         row["exclusion_reasons"] and set(row["exclusion_reasons"]).intersection(
             {"missing_or_invalid_assignment", "missing_or_invalid_root", "assignment_after_handling"})
-        and not set(row["exclusion_reasons"]).intersection({"out_of_scope", "outside_study_period", "incomplete_followup"})
+        and not set(row["exclusion_reasons"]).intersection({"out_of_scope", "outside_study_period", "incomplete_followup", "possible_follow_up"})
         for row in episodes
     )
     randomization_limit = None

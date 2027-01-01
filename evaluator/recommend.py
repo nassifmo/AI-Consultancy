@@ -32,7 +32,7 @@ from .decision_store import DecisionStore
 from .decisions import canonical_hash, verify_bundle
 from .exports import load_exports
 from .finance_package import load_run_bundle
-from .findings import Findings, open_questions, read_findings, sheet, wrong_times_without_a_limit
+from .findings import Findings, open_questions, read_findings, sheet, unexplained_case_words, wrong_times_without_a_limit
 from .prices import PriceReader, approved_prices, check, draft, private_path, read_sheet
 from .ranking import STATUS, STEPS, rank
 from .ranking_reader import RankingReader
@@ -124,9 +124,7 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
 
     say("5 of 5: writing the page")
     questions = open_questions(analysis, Verifier(data, policy, findings=findings), priced=prices or ())
-    if criteria.limits.eta_failed_after_hours is None and (waiting := wrong_times_without_a_limit(analysis)):
-        notes.append(f"In {waiting} enquiries the last reply gives a wrong arrival time, and nothing else keeps it open. One answer of the company "
-                     "can settle them: from how many hours on does such a reply count as failed? (eta_failed_after_hours in the criteria document)")
+    notes += missing_answers(analysis, criteria)
     files = {"causes.json": _json(causes), "ranking.json": _json(ranking), **({"value.json": _json(worth)} if worth else {})}
     proposal = _proposal(analysis, criteria, ranking, verify_bundle(bundle), files)
     pages = Pages(analysis, data, criteria, ranking, worth, causes, questions, state={
@@ -140,6 +138,26 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
         "price_sheet_sha256": sha256(_json(price_sheet)).hexdigest() if prices else None})
     proposal["recommendation"] = {"path": str(folder.resolve()), "sha256": sha256((folder / "manifest.json").read_bytes()).hexdigest()}
     return folder, (store or DecisionStore()).save(proposal), ranking
+
+
+def missing_answers(analysis, criteria) -> list[str]:
+    """What the company can answer once to settle many enquiries, as notes for its page."""
+    notes = []
+    if criteria.limits.eta_failed_after_hours is None and (waiting := wrong_times_without_a_limit(analysis)):
+        notes.append(f"In {waiting} enquiries the last reply gives a wrong arrival time, and nothing else keeps it open. One answer of the company "
+                     "can settle them: from how many hours on does such a reply count as failed? (eta_failed_after_hours in the criteria document)")
+    waiting, words = unexplained_case_words(analysis)
+    if waiting:
+        asked = {"passed_on": "Which of these words mean that a case was passed on to the team that solves it",
+                 "ending": "Was the request settled when a case ended with these words"}
+        notes.append(f"In {waiting} enquiries the case records use words that only the company can explain. "
+                     + " ".join(f"{asked[kind]}: {', '.join(found)}?" for kind, found in words.items())
+                     + " (cases in the criteria document)")
+    if possible := analysis["data_readiness"].get("possible_follow_ups"):
+        ids = ", ".join(row["enquiry_id"] for row in possible[:5]) + (f" and {len(possible) - 5} more" if len(possible) > 5 else "")
+        notes.append(f"{len(possible)} contacts have no group and may follow up on an earlier enquiry of the same customer: {ids}. No record links "
+                     "them, so the ranges include both cases. A corrected reference in the CRM settles it.")
+    return notes
 
 
 # ---------------------------------------------------------------- the folder

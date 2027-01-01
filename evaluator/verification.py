@@ -9,6 +9,7 @@ import re
 
 from fields import setup_for
 
+from .case_words import LISTS, CaseWords
 from .casework import review_casework
 from .claim_checks import historical_benchmark, mentions_action, mentions_status
 from .eta_handoff import review_eta_handoff
@@ -96,6 +97,10 @@ def _settings(policy):
         raise ValueError("verification.day_first must be true, false or absent.")
     if settings.get("dates_in") not in {None, "local", "UTC"}:
         raise ValueError("verification.dates_in must be local, UTC or absent.")
+    words = settings.get("case_words", {})
+    if (not isinstance(words, dict) or set(words) - set(LISTS)
+            or any(not isinstance(entry, list) or not all(isinstance(word, str) and word.strip() for word in entry) for entry in words.values())):
+        raise ValueError(f"verification.case_words needs lists of words under {', '.join(LISTS)}.")
     for key in (
         "delay_hours", "escalation_hours", "followup_hours", "repeat_window_days",
         "routine_eta_minor_seconds", "deadline_minor_seconds", *(["eta_failed_after_hours"] if "eta_failed_after_hours" in settings else []),
@@ -439,6 +444,8 @@ class Verifier:
                     through = data.cutoff
                     if enquiry["enquiry_type"] == "status" and initial and initial.verdict == "supported":
                         through = first_candidates[0][0]
+                    elif last is not None and last.verdict == "supported":
+                        through = self._handling_ended(final_candidates[-1][0], cases)
                     required, trigger, trigger_refs = self.tracking.escalation(target, start, through, settings["delay_hours"])
 
         profile = "shipment_status"
@@ -453,7 +460,7 @@ class Verifier:
                 required=required, trigger_at=trigger,
                 initial_reply=first, escalation_hours=settings["escalation_hours"], followup_hours=settings["followup_hours"],
                 deadline_minor_seconds=settings["deadline_minor_seconds"],
-                responses_complete=response_order_known, review_sent=review_sent,
+                responses_complete=response_order_known, review_sent=review_sent, words=CaseWords.of(settings),
             )
 
         casework = review_cases(required, trigger)
@@ -512,6 +519,7 @@ class Verifier:
             "last_reply": self._reply_summary(last),
             "escalation": {"required": required, "trigger_at": trigger.isoformat() if trigger else None, "refs": trigger_refs},
             "case_ids": casework.case_ids,
+            **({"unexplained_case_words": casework.unexplained} if casework.unexplained else {}),
             "resolved_at": resolved_at,
             "human_recovery": recovered,
             "repeat_contact": repeat,
@@ -557,7 +565,9 @@ class Verifier:
                     partially_examined.append(reply["response_id"])
                 review_state = ("needs_review" if review.disagreements or {"needs_review", "unavailable"}.intersection(states)
                                 else "read")
-            if reader is not None and claim_read != "extracted" and reply["actor_type"] == "ai_agent":
+            if review.states_nothing:
+                review_state = "read"
+            elif reader is not None and claim_read != "extracted" and reply["actor_type"] == "ai_agent":
                 not_examined_ai.append(reply["response_id"])
             graded = grade_enquiry(self.policy, {
                 "enquiry_id": enquiry["enquiry_id"], "profile": profile,
@@ -570,6 +580,8 @@ class Verifier:
                 },
                 "evidence": review.evidence, "outcome": None,
             })
+            if review.states_nothing:
+                graded = {"initial_failure": False, "criteria": {}}
             message = reply.get("message_text") or ""
             reviews.append({
                 "response_id": reply["response_id"],
@@ -577,6 +589,7 @@ class Verifier:
                 "speaker": {"actor_type": reply["actor_type"], "actor_id": reply.get("actor_id") or None},
                 "purpose": reply["purpose"],
                 "scope": scope,
+                **({"states_nothing": True} if review.states_nothing else {}),
                 "verdict": review.verdict,
                 "matches_record": review.matches_record,
                 "reason": review.reason,
@@ -615,11 +628,16 @@ class Verifier:
         }
         return reviews, coverage
 
+    def _handling_ended(self, answered, cases):
+        """When an enquiry with a right last answer was done: with that answer, or when its last case closed."""
+        closed = [self.data.time("cases", case.get("closed_at")) for case in cases]
+        return self.data.cutoff if None in closed else min(max([answered, *closed]), self.data.cutoff)
+
     def _review_eta_follow_up(self, enquiry, review, cases, histories, runs):
         requested = review.requested_eta or {}
         if requested.get("state") not in {"omitted", "declared_unavailable"}:
             return
-        handoff = review_eta_handoff(self.data, enquiry, review.reply, cases, histories, runs)
+        handoff = review_eta_handoff(self.data, enquiry, review.reply, cases, histories, runs, CaseWords.of(self.settings))
         requested["handoff"] = handoff
         review.refs = list(dict.fromkeys([*review.refs, *handoff["refs"]]))
         if requested["state"] == "declared_unavailable" and (handoff["state"] == "not_recorded" or handoff["pending"] is False):

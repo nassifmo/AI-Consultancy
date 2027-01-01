@@ -20,6 +20,8 @@ import yaml
 
 from fields import AVAILABLE
 
+from .case_words import LISTS, key
+
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 Hours = Annotated[float, Field(ge=0, le=24 * 365, allow_inf_nan=False)]
 Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
@@ -37,7 +39,7 @@ class _Quiet(_Strict):
 
     @model_serializer(mode="wrap")
     def _without_empty_additions(self, serialize):
-        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in", "eta_failed_after_hours"} or entry not in (None, [])}
+        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in", "eta_failed_after_hours", "cases"} or entry not in (None, [])}
 
 
 class Limits(_Quiet):
@@ -71,6 +73,26 @@ class Place(_Quiet):
         return value
 
 
+class CaseMeaning(_Strict):
+    """The company's own words in its case records. A status, a queue or a closing code can be named."""
+
+    passed_on: Annotated[list[Text], Field(max_length=20)] = []   # passed to the team that solves the case
+    solved: Annotated[list[Text], Field(max_length=20)] = []      # closed, and the request was settled
+    not_solved: Annotated[list[Text], Field(max_length=20)] = []  # closed without a solution
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _empty_means_not_stated(cls, entry):
+        return [] if entry is None else entry
+
+    @model_validator(mode="after")
+    def _one_meaning_each(self):
+        words = [key(word) for name in LISTS for word in dict.fromkeys(getattr(self, name))]
+        if twice := sorted({word for word in words if words.count(word) > 1}):
+            raise ValueError(f"cases: give each word one meaning only ({', '.join(twice)})")
+        return self
+
+
 class ServiceLimits(_Strict):
     critical_failure_definition: Text | None = None
     max_critical_rate: Share | None = None
@@ -98,6 +120,7 @@ class CompanyCriteria(_Quiet):
     reference_formats: list[Text] = []
     day_first: bool | None = None  # how messages write 03/04: true for 3 April, false for March 4. Empty: not stated
     dates_in: Literal["local", "UTC"] | None = None  # what a date without an hour means: the time of the place, or UTC. Empty: not stated
+    cases: CaseMeaning | None = None  # what the words in the case records mean. Empty: not stated
     critical_failures: list[Text]
     outcome: Literal["verified_resolution", "first_answer_accuracy"] = "verified_resolution"
     service_limits: ServiceLimits = ServiceLimits()
@@ -107,6 +130,11 @@ class CompanyCriteria(_Quiet):
     rates: Annotated[list[Rate], Field(max_length=100)] = []   # the same as a table
     weights: dict[Literal[MEASURES], Weight] = {}  # importance of each measure; only their proportions count
     priorities: Annotated[list[Text], Field(max_length=20)] = []  # in the company's own words, most important first
+
+    @field_validator("cases")
+    @classmethod
+    def _nothing_named_is_not_stated(cls, entry):
+        return entry if entry and any(getattr(entry, name) for name in LISTS) else None
 
     @field_validator("places", "reference_formats", "prices", "rates", "weights", "priorities", mode="before")
     @classmethod
@@ -166,6 +194,7 @@ def policy_for(criteria: CompanyCriteria, base: dict) -> dict:
         **({"port_other_names": other} if (other := {code: place.also for code, place in criteria.places.items() if place.also}) else {}),
         **({} if criteria.day_first is None else {"day_first": criteria.day_first}),
         **({} if criteria.dates_in is None else {"dates_in": criteria.dates_in}),
+        **({} if criteria.cases is None else {"case_words": criteria.cases.model_dump(mode="json")}),
     }
     allowed = {name for name, item in policy["criteria"].items() if item["method"] in {"binary", "checklist"}}
     if unknown := set(criteria.critical_failures) - allowed:

@@ -2,6 +2,7 @@
 
 import re
 
+from .case_words import NO_WORDS
 from .claim_checks import _operations_route, mentions_action
 from .exports import reference
 
@@ -24,8 +25,8 @@ def _result(state, refs, reason, pending=None):
     return {"state": state, "refs": list(dict.fromkeys(refs)), "reason": reason, "pending": pending}
 
 
-def _route_to_human(data, case, change):
-    if _operations_route(data, case, change):
+def _route_to_human(data, case, change, words=NO_WORDS):
+    if _operations_route(data, case, change, words):
         return True
     field, value = _key(change.get("field")), _key(change.get("new_value"))
     queue = _key(change.get("destination_queue") or change.get("queue_name"))
@@ -35,7 +36,7 @@ def _route_to_human(data, case, change):
     )
 
 
-def _case_pending(data, case, opened_at, histories):
+def _case_pending(data, case, opened_at, histories, words=NO_WORDS):
     from .casework import _case_status
 
     closed_at = data.time("cases", case.get("closed_at"))
@@ -49,7 +50,7 @@ def _case_pending(data, case, opened_at, histories):
          if at is not None and opened_at <= at <= data.cutoff and row.get("field") == "status"),
         key=lambda item: item[0],
     )
-    status = _case_status(status_rows, visible_close)
+    status = _case_status(status_rows, visible_close, words)
     if status == "open" and not _closure_covered(data):
         return None
     return None if status is None else status == "open"
@@ -59,7 +60,7 @@ def _closure_covered(data):
     return all(data.is_complete(table) and table not in data.unscoped for table in ("cases", "case_history"))
 
 
-def review_eta_handoff(data, enquiry, reply, cases, histories, runs):
+def review_eta_handoff(data, enquiry, reply, cases, histories, runs, words=NO_WORDS):
     """Return source-linked routing and whether the recorded handoff remains pending."""
     from .replies import _sent_run
 
@@ -101,10 +102,10 @@ def review_eta_handoff(data, enquiry, reply, cases, histories, runs):
             (data.time("case_history", row.get("changed_at")), row)
             for row in histories if row.get("case_id") == case_id
         ]
-        case_states[case_id] = _case_pending(data, case, opened_at, history)
+        case_states[case_id] = _case_pending(data, case, opened_at, history, words)
         routes = [
             reference("case_history", row) for at, row in history
-            if at is not None and max(received, opened_at) <= at <= cutoff and _route_to_human(data, case, row)
+            if at is not None and max(received, opened_at) <= at <= cutoff and _route_to_human(data, case, row, words)
         ]
         if routes:
             refs.extend(routes)

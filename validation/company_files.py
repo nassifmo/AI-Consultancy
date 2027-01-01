@@ -131,6 +131,7 @@ class PerfectReader(BoundedClaimReader):
     def short_answer(self, question, sentence, original):
         status, time = self.sentences.get(" ".join(original.split()), (NONE, None))
         return {"status": status, "time": time or HAPPENED, "confirm_time": "yes", "nothing": "yes" if status == NONE else "no",
+                "only_asks": "yes" if status == NONE else "no",
                 "confirm_status": "yes" if question.about == status else "no"}[question.kind]
 
     def _subject(self, sentence):
@@ -178,6 +179,8 @@ def write_criteria(path):
     entries["day_first"] = True  # the two questions that a company has to answer about its dates: before 03/04 can be read,
     entries["dates_in"] = "UTC"  # and what a date without an hour means. The invented replies use the date in UTC
     entries["limits"]["eta_failed_after_hours"] = 6  # the hours from which the same company's price sentence counts an error
+    # How the same company names the steps of a case. Its CRM also shows "closed" when the customer could not be reached.
+    entries["cases"] = {"passed_on": ["Escalated"], "solved": ["Closed"], "not_solved": []}
     path.write_text(yaml.safe_dump(entries, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 

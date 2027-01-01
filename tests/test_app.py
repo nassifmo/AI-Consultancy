@@ -114,7 +114,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertFalse(app.exception)
         show_view(app, "Upgrade value")
         threshold = "Break-even value per extra success"
-        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "10.02 USD")
+        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "9.85 USD")
         self.assertTrue(any("7 verified" in item.value and "348 eligible" in item.value for item in app.caption),
                         [item.value for item in app.caption])
         self.assertTrue(any("The lookup returned another item than the one asked for · 6 failures" in item.value for item in app.markdown))
@@ -129,7 +129,7 @@ class InterfaceTests(unittest.TestCase):
         show_view(app, "Upgrade value")
         app.selectbox(key="upgrade_priority").select("verified_resolution").run()
         self.assertFalse(app.exception)
-        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "57.77 USD")
+        self.assertEqual(next(metric.value for metric in app.metric if metric.label == threshold), "52.55 USD")
         next(item for item in app.number_input if item.label.startswith("Value of one additional success")).set_value(25.0).run()
         self.assertFalse(app.exception)
         self.assertTrue(any("unknown outcomes leave" in warning.value for warning in app.warning))

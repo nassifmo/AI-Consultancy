@@ -244,7 +244,8 @@ def open_questions(analysis, verifier, *, priced=()) -> list[dict]:
             for contact, review in reviews:
                 _ask_about_contact(ask, verifier, contact, review, replies, "late_escalations" in priced)
             if episode["repeat_contact"] is None and "repeat_contacts" in priced:
-                ask("asked_again", root, why="The later contacts do not show whether it was the same request.",
+                ask("asked_again", root, why="Another contact of this customer may belong to this enquiry. No record links them."
+                    if episode.get("possible_contacts") else "The later contacts do not show whether it was the same request.",
                     refs=episode["repeat_contact_detail"].get("refs") or ())
             if len(rows) == before and episode["outcome"]["state"] == "unknown":
                 one_zone = any(check.get("reason") == ONE_ZONE_ONLY for _, review in reviews for reply in review["verification"]["replies"]
@@ -266,6 +267,21 @@ def wrong_times_without_a_limit(analysis) -> int:
     results = {row["enquiry_id"]: row.get("checkpoint_result") for row in analysis["enquiries"]}
     return sum(episode["outcome"]["state"] == "unknown" and any(results.get(contact) and _wrong_time(results[contact]) for contact in episode["all_contacts"])
                for episodes in _groups(analysis)[0].values() for episode in episodes)
+
+
+def unexplained_case_words(analysis) -> tuple[int, dict]:
+    """How many compared enquiries wait for the meaning of a word in the case records, and the words of each kind."""
+    results = {row["enquiry_id"]: row.get("checkpoint_result") for row in analysis["enquiries"]}
+    waiting, words = 0, {}
+    for episodes in _groups(analysis)[0].values():
+        for episode in episodes:
+            asked = [details for contact in episode["all_contacts"] if results.get(contact)
+                     and (details := results[contact]["verification"].get("unexplained_case_words"))]
+            waiting += bool(asked)
+            for details in asked:
+                for kind, found in details.items():
+                    words.setdefault(kind, set()).update(found)
+    return waiting, {kind: sorted(found) for kind, found in sorted(words.items())}
 
 
 def _ask_about_contact(ask, verifier, contact, review, replies, escalation_priced):

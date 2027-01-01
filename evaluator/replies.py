@@ -15,7 +15,7 @@ from .eta_claims import (DAY_SECONDS, arrival_from_sentences, conflicting_eta_pa
                          requested_eta_response, sent_eta, stated_day)
 from .exports import reference
 from .grading import ETA_NOT_SETTLED, NONE
-from .sentence_reader import read_sentences
+from .sentence_reader import read_sentences, states_nothing
 from .sources import parse_container_refs
 from .stated_times import WholeDay, stated_times
 
@@ -41,6 +41,7 @@ class ReplyReview:
     disagreements: list[dict] = field(default_factory=list)  # facts the fixed rules and the AI read differently
     refs: list[str] = field(default_factory=list)
     reason: str | None = None
+    states_nothing: bool = False  # the reply only asks the customer for something, so nothing in it can be wrong
 
 
 def coordination_request(enquiry: dict, setup) -> bool:
@@ -296,6 +297,15 @@ def _claim_check(findings, message, kind, terms):
     return False if "contradicted" in verdicts else True if verdicts == {"supported"} and not unaccounted else None
 
 
+def _only_asks(reply, message, sent, settings, tracking, claim_reader, setup) -> bool:
+    """A reply such as "Please send us your booking number". A fact that stands in such a reply as well keeps it open."""
+    return (reply.get("purpose") == "clarification" and callable(getattr(claim_reader, "short_answer", None))
+            and 0 < len(message.strip()) <= MAX_MESSAGE_CHARS and not any(char.isdigit() for char in message)
+            and not tracking.references_in_text(message) and not stated_times(message, sent, None, settings.get("day_first"))
+            and not (mentions_status(message, setup) or mentions_action(message) or setup.eta_mention.search(message))
+            and states_nothing(claim_reader, message, setup))
+
+
 def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], settings: dict, *,
                  claim_reader=None, cases=(), histories=(), person=None) -> ReplyReview:
     setup = setup_for(data)
@@ -339,6 +349,10 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                 claim_reader, data, tracking, target, enquiry, reply, sent, settings, cases, histories,
             )
         findings = (result.reply_claims or {}).get("findings", ())
+        if identity is None and not findings and _only_asks(reply, message, sent, settings, tracking, claim_reader, setup):
+            result.states_nothing, result.evidence = True, {}
+            result.reason = "The reply only asks the customer for information. It states nothing that could be wrong."
+            return result
         result.action_in_scope = mentions_action(message) or any(f["kind"] == "action" for f in findings)
         action_pass = None
         if result.action_in_scope:

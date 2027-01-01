@@ -9,6 +9,7 @@ from who performed it.
 
 import re
 
+from .case_words import NO_WORDS, CaseWords, key
 from .claim_reader import MAX_MESSAGE_CHARS, StatusClaim, read_span_end
 from fields import setup_for
 
@@ -231,12 +232,15 @@ def _check_status(tracking, target, claim, sent, settings, clause, setup, *, con
                     f"The matching milestone recorded at the reply time was {snapshot.status}.", refs, **fields)
 
 
-def _operations_route(data, case, change):
+def _operations_route(data, case, change, words=NO_WORDS):
     field = (change.get("field") or "").casefold()
     value = (change.get("new_value") or "").casefold()
     destination = (change.get("destination_queue") or change.get("queue_name") or "").casefold()
-    if field in {"owner", "queue", "team", "routing"} and value in _OPERATIONS:
+    teams = _OPERATIONS | words.passed_on
+    if field in {"owner", "queue", "team", "routing"} and key(value) in teams:
         return True
+    if field == "status" and key(value) in words.passed_on:
+        return not destination or key(destination) in teams  # a recorded destination says more than the status
     if field == "status" and value == "escalated":
         # The synthetic case workflow uses escalated for a delay investigation
         # routed to operations. A company export must identify the destination.
@@ -286,7 +290,7 @@ def _attribute(data, reply, action, actors, history_complete):
     return "contradicted", "The recorded actor does not match the reply sender."
 
 
-def _check_action(data, enquiry, reply, claim, sent, cases, histories, clause):
+def _check_action(data, enquiry, reply, claim, sent, cases, histories, clause, words=NO_WORDS):
     action, quote = claim.action, claim.quote
     head = _head(clause, quote)
     visible_ids = set(_QUOTED_CASE.findall(clause))
@@ -386,8 +390,8 @@ def _check_action(data, enquiry, reply, claim, sent, cases, histories, clause):
             return verdict(True, "The case exists but its creation history is inconsistent or incomplete.", refs,
                            attribution="unknown", actors=actors)
     else:
-        qualifying = [change for _, change in visible_history if _operations_route(data, case, change)]
-        possible_escalation = any(change.get("field") == "status" and change.get("new_value") == "escalated"
+        qualifying = [change for _, change in visible_history if _operations_route(data, case, change, words)]
+        possible_escalation = any(change.get("field") == "status" and key(change.get("new_value")) == "escalated"
                                   for _, change in visible_history)
         if not qualifying and possible_escalation:
             return verdict(None, "An escalation is recorded but its destination is unverified.", refs)
@@ -502,7 +506,7 @@ def review_claims(reader, data, tracking, target, enquiry, reply, sent, settings
             state = "needs_review"
             review_reasons.append("negated_statement")
             continue
-        finding = _check_action(data, enquiry, reply, claim, sent, cases, histories, clause)
+        finding = _check_action(data, enquiry, reply, claim, sent, cases, histories, clause, CaseWords.of(settings))
         if finding.get("review"):
             state = "needs_review"
             review_reasons.append("unsupported_wording")

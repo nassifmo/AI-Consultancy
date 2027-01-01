@@ -184,7 +184,23 @@ def _escalation(reviews):
     return unknown or (False, None, None)
 
 
-def _facts(episode, reviews, usage, tolerance, eta_errors, readable):
+def _add_possible_contact(facts, contact, review, usage, tolerance, eta_errors, readable):
+    """What this contact adds if it belongs to the enquiry. Its staff time is already in ``possible_seconds``."""
+    own, errors, finding = {key: Fact() for key in CATALOGUE}, [], f"{contact}:possible_follow_up"
+    for reply in review["verification"]["replies"]:
+        _reply_facts(own, reply, tolerance, errors, readable)
+    for entry in usage.get(contact, ()):
+        own["ai_costs"].add(Decimal(entry["amount_exact"]), finding, entry["refs"])
+    for key, fact in own.items():
+        if most := fact.proven + fact.possible:
+            facts[key].add(ZERO, finding, fact.refs, possible=most)
+    eta_errors.extend((sent_at, finding, ZERO, high, refs) for sent_at, _, _, high, refs in errors)
+    late, _, refs = _escalation([(contact, review)])
+    if late is not False and not (facts["late_escalations"].proven or facts["late_escalations"].possible):
+        facts["late_escalations"].add(ZERO, finding, refs, possible=ONE)
+
+
+def _facts(episode, reviews, usage, tolerance, eta_errors, readable, possible=()):
     root = episode["root_enquiry_id"]
     facts = {key: Fact() for key in CATALOGUE}
     for _, review in reviews:
@@ -205,6 +221,8 @@ def _facts(episode, reviews, usage, tolerance, eta_errors, readable):
     for entry in usage.get(root, ()):
         facts["ai_costs"].add(Decimal(entry["amount_exact"]), f"{root}:{entry['category']}:{entry['period']}",
                               entry["refs"])
+    for contact, review in possible:
+        _add_possible_contact(facts, contact, review, usage, tolerance, eta_errors, readable)
     return facts
 
 
@@ -417,7 +435,8 @@ def tally(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=None, finan
         errors = {row["root_enquiry_id"]: [] for row in rows}
         for row in rows:
             root = row["root_enquiry_id"]
-            facts[root] = _facts(row, reviews[root], usage, tolerance, errors[root], readable)
+            possible = [(contact, results[contact]) for contact in row.get("possible_contacts", ())]
+            facts[root] = _facts(row, reviews[root], usage, tolerance, errors[root], readable, possible)
         _place_eta_errors(facts, {root: _shipment(reviews[root]) for root in errors}, errors, cap)
     credit_reasons, excluded = _add_credits(facts, finance_inputs, group_of) if "credits" in counted else (set(), [])
     ends = {name: _open_ends(rows, reviews, analysis["cost_ledger"], credit_reasons) for name, rows in groups.items()}

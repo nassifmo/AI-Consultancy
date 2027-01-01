@@ -226,7 +226,7 @@ def test_the_readiness_check_asks_for_the_missing_records(demo):
     usual, strict = demo
     assert not [i for i in usual["readiness_assessment"]["issues"] if i["code"] == "unknown_outcomes_above_limit"]
     issue, = [i for i in strict["readiness_assessment"]["issues"] if i["code"] == "unknown_outcomes_above_limit"]
-    assert issue["source"] == "human_baseline" and issue["count"] == 37 and "delivery confirmations" in issue["action"]
+    assert issue["source"] == "human_baseline" and issue["count"] == 35 and "delivery confirmations" in issue["action"]
 
 
 def test_the_downloads_show_coverage_beside_every_estimate(demo):
@@ -234,22 +234,22 @@ def test_the_downloads_show_coverage_beside_every_estimate(demo):
     rows = list(csv.DictReader(make_downloads(strict)["comparisons.csv"].decode("utf-8-sig").splitlines()))
     assert all(row["coverage_comparator"] and row["coverage_treatment"] and row["coverage_gap_flagged"] for row in rows)
     row, = [r for r in rows if (r["comparator"], r["treatment"], r["metric"]) == (*ARMS, "verified_resolution_rate")]
-    assert row["coverage_gap_flagged"] == "True" and float(row["known_results_difference"]) == pytest.approx(-0.0084, abs=1e-4)
+    assert row["coverage_gap_flagged"] == "True" and float(row["known_results_difference"]) == pytest.approx(-0.0082, abs=1e-4)
     html = _summary_html(strict)
-    assert "The difference can come from this gap alone." in html and "94.8% vs 90.4%" in html
-    assert "37 unknown enquiries of Human handling" in html
+    assert "The difference can come from this gap alone." in html and "95.7% vs 90.9%" in html
+    assert "35 unknown enquiries of Human handling" in html
     assert "The difference can come from this gap alone." not in _summary_html(usual)
 
 
 def test_the_order_of_names_in_a_saved_file_does_not_swap_the_groups(demo):
     again = json.loads(json.dumps(demo[1], sort_keys=True))
-    assert "94.8% vs 90.4%" in _summary_html(again)
+    assert "95.7% vs 90.9%" in _summary_html(again)
 
 
 def test_the_review_page_shows_the_tipping_point(demo):
     record = get_comparison(demo[1], *ARMS)
     row = next(r for r in metric_rows(record) if r["metric"] == "verified_resolution_rate" and r["arm"] == "agent_v1")
-    assert row["could_be_checked"] == "94.8%" and row["coverage_gap"] == "Too large" and row["known_results_difference"] == "-0.8%"
+    assert row["could_be_checked"] == "95.7%" and row["coverage_gap"] == "Too large" and row["known_results_difference"] == "-0.8%"
     assert row["tipping_point"].startswith("The difference disappears if") and row["conclusion"] == "Not settled"
     assert len(summary(record)["coverage_warnings"]) == 2
     old = {key: value for key, value in record.items() if key != "coverage_warnings"}

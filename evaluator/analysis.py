@@ -231,6 +231,7 @@ def analyze_loaded(data, policy, analysis_config=None, *, claim_reader=None, int
               "repeat_window_days": verifier.settings["repeat_window_days"]}
     groups, rows = summarize(episodes, currency, window=window, sla_minutes=config["first_reply_sla_minutes"])
     diagnostics = design_diagnostics(data, episodes, unlinked)
+    possible = [{"enquiry_id": row["root_enquiry_id"], "may_follow_up_on": row["may_follow_up_on"]} for row in episodes if "may_follow_up_on" in row]
     comparisons = compare(groups, rows, diagnostics["comparison_status"], config, ledger)
     comparison_records = build_comparison_records(verifier, episodes, config,
                                                   legacy_status=diagnostics["comparison_status"])
@@ -291,6 +292,7 @@ def analyze_loaded(data, policy, analysis_config=None, *, claim_reader=None, int
             "input_issues": data.issues, "files": list(data.files.values()),
             "eligible_roots": sum(row["eligible"] for row in episodes), "exclusion_counts": exclusions,
             "unlinked_continuations": unlinked, "overlapping_work_records": len(overlaps),
+            **({"possible_follow_ups": possible} if possible else {}),
             **diagnostics,
         },
         "readiness_assessment": readiness,

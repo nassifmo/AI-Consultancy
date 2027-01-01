@@ -19,6 +19,8 @@ NONE, UNSURE = "none", "unsure"
 EXPECTED, HAPPENED, OTHER_STEP, OTHER_TIME = "expected_arrival", "happened", "other_step", "not_about_it"
 _YES = ("yes", "no", UNSURE)
 _SENTENCE_END = re.compile(r"[.!?…؟][\"”’»)\]]*(?=\s)|\n")
+# Whole sentences that leave no room for a fact.
+_POLITE = re.compile(r"\W*(?:(?:(?:we are|we're|i am|i'm)\s+)?(?:here|happy|glad)\s+to\s+help|(?:thank you|thanks)\s+for\s+contacting\s+us)\W*", re.IGNORECASE)
 _WRAPPED = 60  # a line this long that ends without a mark goes on in the next line
 
 
@@ -75,6 +77,11 @@ class Questions:
             "something is due or expected, the remark that no date is known, or a remark about messages?"
             "\n- yes"
             f"\n- no: it says what has already happened to the {item} or its transport, what state the {item} is in, or where it is now."
+            f"\n- {UNSURE}: you cannot tell."), _YES)
+        self.only_asks = Question("only_asks", self.head + (
+            "Is this sentence only polite words (a greeting, thanks, an apology, an offer to help) or a request to the customer for information, such as a number?"
+            "\n- yes"
+            f"\n- no: it says anything else, for example about the {item}, about a time, or about what somebody has done or will do."
             f"\n- {UNSURE}: you cannot tell."), _YES)
         self.time = Question("time", self.head + (
             "What is the time marked [time] in this sentence?"
@@ -147,6 +154,23 @@ def _masked(text, start, end, replaced):
             pieces += [text[last:begin], f"[{role}]"]
             last = stop
     return " ".join("".join([*pieces, text[last:end]]).split())
+
+
+def states_nothing(reader, message, setup) -> bool:
+    """Whether every sentence only greets, thanks or asks. For each one, two separate answers must say so.
+
+    The second question is stricter than ``nothing``: a promise or an expected time says nothing about the present
+    status, but it can be wrong.
+    """
+    questions = Questions(setup)
+    for start, end in sentences(message):
+        sentence = message[start:end]
+        if _POLITE.fullmatch(sentence):
+            continue
+        plain = _masked(message, start, end, ())
+        if reader.short_answer(questions.status, plain, sentence) != NONE or reader.short_answer(questions.only_asks, plain, sentence) != "yes":
+            return False
+    return True
 
 
 def read_sentences(reader, message, times, setup, *, references=(), places=None):

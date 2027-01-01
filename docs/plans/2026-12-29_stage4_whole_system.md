@@ -1,6 +1,6 @@
 # Plan: stage 4, the whole system on files like a company's
 
-Status: **approved 29 Dec 2026. Step 1 is done; its results are in section 7. The new order of the other steps (section 8) was approved on 30 Dec 2026. Step 2 is built; its results are in section 9. What we leave to a stronger model, and the order from here, is in section 10.** It builds on stages 1 to 3. All numbers are synthetic.
+Status: **approved 29 Dec 2026. Step 1 is done; its results are in section 7. The new order of the other steps (section 8) was approved on 30 Dec 2026. Step 2 is built; its results are in section 9. What we leave to a stronger model, and the order from here, is in section 10. Steps 3, 3c and 4 are built (sections 11 to 13).** It builds on stages 1 to 3. All numbers are synthetic.
 
 **Goal:** know how well the whole system works on files that look like a company's, at each data level, and fix the largest weaknesses first.
 
@@ -308,7 +308,7 @@ The order of section 8 already aims at what no model can fix, so it stays. Two t
 | **3. Dates without an hour** (built, section 11) | As planned | 265 enquiries expected, 221 settled |
 | **3c. Limit for wrong arrival times** (built, section 12) | The company states from how many hours on a wrong time counts as failed | 86 enquiries, all failures that we did not find before |
 | **3b. Hosted comparison** (as soon as the credits are there) | Connect OpenRouter, ask the same short questions, first on the 104 test sentences, then on the two companies. Models: one small and one strong closed model, one large open model. Expected cost about $1 to $30 per model; the limit is agreed before the first call | Whether the 130 can be left to the model |
-| **4. Contacts that cannot be linked, cases without a recorded end** | As planned | 127 enquiries and every result in money |
+| **4. Contacts that cannot be linked, cases without a recorded end** (built, section 13) | As planned | 127 enquiries expected, 103 and 132 settled; every option now has a value |
 | **5. Customers who ask again** | As planned | 46 of 50 missed failures |
 | **6. Mistyped numbers, several containers** | As planned | 63 enquiries |
 | **6b. Several measures at once** | The report settles it: one main measure, and wider intervals for the others. This is not in the code yet | False differences: 3 of 20 trials with identical agents |
@@ -400,3 +400,67 @@ The same four companies and saved readings as in step 3. The limit is 6 hours, t
 - The generator makes errors of up to about two days, and most are larger than 12 hours. Real errors can be spread differently.
 - **Most failures are still not found:** 150 of 210. In 111 of these the customer asked again, which is step 5.
 - **Old results:** 112 of 119 files are the same. In the other 7 no verdict and no number changed, only the explanation of an open reply (and the fingerprint of the program).
+
+## 13. Step 4: cases, contacts without a group, and replies that only ask (built 1 Jan 2027)
+
+Three things kept results open although the records, or one answer of the company, can settle them.
+
+### 1. What the words in a case mean
+
+A CRM shows "escalated" and "closed". It does not say whether "escalated" means "passed to the team that solves it", or whether the request was settled when the case closed. In our companies 6 to 13 closed cases each ended because the customer could not be reached, and they look like all the others.
+
+- **The company explains its words** in the criteria document (`cases`), in three lists: `passed_on`, `solved`, `not_solved`. A status, a queue or a closing code can be named. Capital letters do not matter, and a word has one meaning only.
+- **Empty means not stated.** The result stays unknown, and the page names the words and the number of enquiries that wait for them.
+- **An unexplained word is never proof.** A case with the status "Forwarded" used to count as never passed on. Now it stays open until the company has named its words for passing on. From then on its other words mean something else.
+- **"Solved" and later "closed" are one ending**, because many systems close a solved case by themselves.
+
+### 2. A delay that is recorded after the right answer
+
+About 50 enquiries were answered rightly and had no open case, but a delay was recorded days later. We waited for a case that nobody had a reason to open. Now the enquiry is done when its last answer is right and its cases are closed. If the answer was wrong, or a case was still open, the later delay still counts.
+
+### 3. Contacts without a group
+
+Two to four contacts per company blocked every comparison, because they are not on the list of groups. All were follow-ups with a missing or mistyped number.
+
+- **They widen the result instead.** Such a contact may belong to every earlier enquiry of the same customer that is still in its follow-up time. There it can be a repeat, a wrong reply or a cost, always as "possible", never as proven. Nobody links it by a guess.
+- **What still blocks:** a contact that was assigned when it came in (then the list itself is incomplete), a contact without an earlier enquiry, and so many of them that the planned split of the groups could be wrong.
+- **Lists with first contacts only** are normal. A later contact about the same shipment now takes the group of the first one. We removed all follow-ups from the lists of the four companies, and every verdict stayed the same.
+
+### 4. Replies that only ask
+
+"Please send us your booking number" was counted as possibly wrong, for $50 and up to 24 hours of error. With these replies the range of a value was about 102 dollars wide per enquiry. A reply that is labelled as a question back to the customer now counts as stating nothing, but only if the fixed rules see no number, time, status or action in it, **and** the local AI gives two equal answers for each sentence: it states no status, and it is only polite or asks for information. "Your container has arrived. Please send us your number" stays open. Our first version reused an older question, which also accepts an expected time. "We will have it delivered tomorrow" passed. The new question refused all 14 sentences that we wrote to hide a fact, in three languages. It is strict: an unusual polite sentence can keep a reply open.
+
+### Results
+
+The same four companies and saved readings, with the limit of 6 hours. "Words explained" means: escalated = passed on, closed = solved.
+
+| | Seed 20000, step 3c | Without the answer | Words explained | Seed 21000, step 3c | Without the answer | **Words explained** |
+|---|---|---|---|---|---|---|
+| Right verdict | 1,015 (69%) | 1,035 (71%) | 1,087 (74%) | 988 (65%) | 1,015 (66%) | **1,073 (70%)** |
+| Unknown | 367 (25%) | 344 (24%) | 264 (18%) | 456 (30%) | 426 (28%) | **324 (21%)** |
+| False alarms | 16 | 16 | 16 | 16 | 16 | **16** |
+| Failures found | 49 of 162 | 49 | 48 | 60 of 210 | 60 | **59** |
+| Failures counted as solved | 63 | 66 | 79 | 70 | 73 | **90** |
+| Failures shown as still open | 0 | 0 | 12 | 0 | 0 | **19** |
+
+- **Fewer unknowns also show more failures as solved.** There are 36 new ones. In 21 the customer asked again, which is step 5. In others the case was passed on after the time limit, or the promised update did not come. The result marks those as late or missed, and the value counts late ones, but by our rule a late case can still end as solved.
+- **"Closed means solved" is not always true**, so this answer costs some accuracy. If a company has a closing code for "no answer from the customer", it can name it under `not_solved`.
+
+**Money.** All three comparisons are now valid in all four companies, so each of the 8 options has a value.
+
+| Option | True saving per enquiry | Proven only | Worst to best case |
+|---|---|---|---|
+| As in the demo, 20000: v1, v2 | −4.08, −1.10 | −5.57, −1.39 | −17.2 to 10.2, −10.8 to 14.4 |
+| As in the demo, 21000: v1, v2 | −5.11, 0.40 | −5.30, −1.83 | −19.9 to 13.3, −13.9 to 16.8 |
+| Clearly better, 20000: v1, v2 | 5.21, 13.19 | 4.26, 11.04 | −13.5 to 19.7, −0.7 to 26.5 |
+| Clearly better, 21000: v1, v2 | 9.48, 16.56 | 8.45, 15.54 | −8.2 to 25.7, 1.5 to 32.7 |
+
+- **All 8 true savings lie inside the range**, and the range is 30 dollars wide on average instead of 102.
+- **The ranges are still too wide for a decision.** With the local AI no option is settled. With a reader without mistakes both clearly better v2 agents are ("saves"), and the average range is 16 dollars wide. So better reading would remove about half of the width. People's answers to the open checks narrow it too; they are not in these numbers.
+- The true cost of an enquiry lies outside its range in 30 of 2,271 enquiries (1%). Most of these customers gave the number of another shipment (step 6).
+- **No accident elsewhere:** 35 trials with a known answer (`validation/whole_system.py`, seeds 7000 to 7004) give exactly the same results as before. Of the 119 old result files 109 are the same. In the others, 21 verdicts of the demo changed from unknown to solved (rule 2): 19 agree with the answer key, and in 2 the customer asked again.
+
+### Limits of this test
+
+- We wrote the companies and also their answer to the question about the words. A real company may use ten statuses and different ones per team.
+- The companies use only four texts that ask for a number. In each new wording the local AI has to answer two short questions per sentence.
