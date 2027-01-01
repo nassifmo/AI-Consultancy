@@ -154,6 +154,8 @@ class Truth:
             return reply["claimed_eta"] or "none"
         if check == "escalation":
             return ESCALATION[2] if row["escalation_required"] == "False" else ESCALATION[row["required_actions_done"] != "True"]
+        if check == "asked_again":
+            return YES_NO[row["repeat_contact"] != "True"]
         if check == "solved":
             return YES_NO[row["true_outcome"] != "resolved"]
         return "cannot tell"

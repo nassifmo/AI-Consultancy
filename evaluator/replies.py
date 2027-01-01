@@ -72,11 +72,16 @@ def request_intent(enquiry, setup, port_names=()):
     }
 
 
+def new_request(root, later):
+    """Whether the later message itself names a new subject: a newly published estimate, or another place."""
+    return bool(later["new_estimate"] or (root["ports"] and later["ports"] and root["ports"].isdisjoint(later["ports"])))
+
+
 def same_request_need(root, later):
     """Recognize the same need without letting generic repeat wording override a new request."""
     if root is None or later is None:
         return None
-    if later["new_estimate"] or (root["ports"] and later["ports"] and root["ports"].isdisjoint(later["ports"])):
+    if new_request(root, later):
         return False
     asked = (root["eta"], root["coordination"], root["milestones"], root["status"])
     later_specific = any(later[key] for key in ("eta", "coordination", "milestones", "status"))

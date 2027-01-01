@@ -42,6 +42,14 @@ The model also extracts quoted shipment status and completed action claims. The 
 
 **A contact that is missing from the list of groups may follow up on an earlier enquiry of the same customer.** It is never linked by a guess. It adds a possible repeat, possible errors and possible costs to each enquiry that it may belong to (`possible_follow_ups` in `evaluator/cohorts.py`).
 
+**An enquiry is solved only if the customer did not have to ask again** (`evaluator/asked_again.py`). Every later contact of the customer about the same shipment inside seven days goes through three questions:
+
+1. **Does it ask for the same thing?** The word rules and the local AI compare both messages. The AI needs two separate answers that agree, and it may not contradict the rules or the topic label of the contact. The same customer and the same shipment are never enough.
+2. **Did the records hold anything new since the answer?** Code compares the status and the expected arrival at both moments. If nothing changed, the answer did not settle the request, and the contact counts as a repeat.
+3. **If there was news, the company decides** whether asking again counts (`repeat_counts_after_news` in the criteria document). Without its answer the result stays unknown, and the result page says how many enquiries wait for it.
+
+A customer who writes that the request is still open, or who asks again before a right answer came, always counts. If nobody can tell whether a later contact asks for the same thing, or whether it is about the same shipment, the enquiry is unknown instead of solved, and a person can answer it in the sheet of open checks.
+
 **A past event is compared with the record of that event.** "Unloading is finished. The ship arrived on 7 February at 10:00 UTC." states two things. The unloading is compared with the present status, and the arrival with its own record.
 
 The reader is opt-in and uses the local Ollama service. One reply needs about eight short questions besides the two readings of the whole reply. Equal sentences are asked only once. Duplicate question and reply pairs reuse their interpretation within a run. Identical replies also reuse their shipment and action extraction. Both tasks share the model-call budget, which defaults to 25 calls, which is enough for a few replies. A local reader has no upper limit; a hosted one stops at 500. Unclear or unavailable model results leave unsupported findings unknown. Use a reviewed set of replies to measure missed, misread and unsupported claims before relying on the results for a pilot. Saved analysis runs record the model and the findings used. A new local inference may produce different findings. [Ollama structured output documentation](https://docs.ollama.com/capabilities/structured-outputs)
@@ -131,7 +139,7 @@ records. An empty denominator gives null with a reason.
   valuation or recommendation.
 - **Continuations and repeat contacts** follow the validated chain and must pursue the same unresolved need on
   the same shipment and milestone; a new question or a newly published estimate does not qualify on identity
-  alone.
+  alone. An enquiry with a repeat inside seven days is not solved, also when a later reply was right (see below).
 - **Measures** include factual accuracy and relevance separately, first-answer success over assessable replies
   and over all eligible roots (legacy keys and the existing Upgrade priority are kept and labelled), case
   opening, routing, actor confirmation and each deadline, critical AI failure on any reply, human recovery after

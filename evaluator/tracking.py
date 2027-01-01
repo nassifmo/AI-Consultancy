@@ -266,6 +266,22 @@ class Tracking:
                    if moment is not None and moment <= through}
         return sorted(moments | {through})
 
+    def news_between(self, enquiry, since, until, minor_seconds):
+        """Whether the records of this item got anything new: another status or another arrival time. None: not known."""
+        target = self.for_request(enquiry, self.data.cutoff or until)
+        coverage = self.data.metadata.get("source_completeness")
+        if (target is None or self.unscoped_events
+                or (coverage is not None and (not isinstance(coverage, dict) or coverage.get("tracking_events") != "complete"))):
+            return None
+        booking = _key(target.shipment["booking_ref"])
+        before, after = ([event.ref for event in self._visible(booking, at)] for at in (since, until))
+        if set(before) == set(after):
+            return False
+        old, new = self.snapshot(target, since), self.snapshot(target, until)
+        if None in (old.status, old.eta, new.status, new.eta):
+            return None
+        return old.status != new.status or abs((new.eta - old.eta).total_seconds()) > minor_seconds
+
     def _visible(self, booking, as_of):
         """Every event of the booking that the records do not place after ``as_of``."""
         for event in self.events.get(booking, ()):

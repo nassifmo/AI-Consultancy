@@ -50,4 +50,5 @@ SETUP = FieldSetup(
     claims_prompt=prompts.CLAIMS_PROMPT,
     eta_prompt=prompts.ETA_PROMPT,
     prompt_version=prompts.PROMPT_VERSION,
+    one_request="Whether the flight is on time, when it leaves or arrives and why it is late are one and the same request: news about the flight.",
 )

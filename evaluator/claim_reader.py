@@ -16,7 +16,7 @@ from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter
 
 from fields import get_field
 
-from .sentence_reader import PROMPT_VERSION as SENTENCES_VERSION, Questions
+from .sentence_reader import PROMPT_VERSION as SENTENCES_VERSION, Question, Questions
 
 
 Action = Literal["opened_case", "routed_to_operations"]
@@ -357,7 +357,8 @@ class OllamaClaimReader(BoundedClaimReader):
         if self.short_answer is None:
             return super().run_record()
         asked = Questions(self.setup)
-        prompts = [asked.status.prompt, asked.time.prompt, *(asked.confirm_status(name).prompt for name in self.setup.statuses)]
+        prompts = [one.prompt for one in vars(asked).values() if isinstance(one, Question)]
+        prompts += [asked.confirm_status(name).prompt for name in self.setup.statuses]
         return {**super().run_record(), "sentence_prompt_version": SENTENCES_VERSION,
                 "sentence_prompts_sha256": sha256(json.dumps(prompts, ensure_ascii=False).encode("utf-8")).hexdigest()}
 

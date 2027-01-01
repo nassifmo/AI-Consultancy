@@ -98,7 +98,8 @@ class ContinuationTests(unittest.TestCase):
             # A different question is not a repeat of the unresolved ETA request.
             self.assertIs(episode["repeat_contact"], False)
 
-    def test_same_need_answered_later_resolves_and_is_a_repeat(self):
+    def test_same_need_answered_later_is_a_repeat_and_not_solved(self):
+        """The Fall report counts an enquiry as solved only without a repeat contact inside seven days."""
         with tempfile.TemporaryDirectory() as directory:
             exports, root, replies = s28_without_eta(directory)
             write_csv(exports / "enquiries.csv", [root, continuation(
@@ -109,7 +110,7 @@ class ContinuationTests(unittest.TestCase):
                                        "2026-03-16T11:00:00+01:00"))
             write_csv(exports / "responses.csv", replies)
             episode, = analyze_exports(reviewed_fixture(exports), POLICY)["episodes"]
-            self.assertEqual(episode["outcome"]["state"], "resolved")
+            self.assertEqual(episode["outcome"]["state"], "failed")
             self.assertTrue(episode["continuation_review"][0]["credited"])
             self.assertIs(episode["repeat_contact"], True)
             self.assertEqual(episode["repeat_contact_detail"]["reason"], "explicit_follow_up")
@@ -130,7 +131,7 @@ class ContinuationTests(unittest.TestCase):
     def test_nested_repeat_is_found_through_the_validated_chain(self):
         with tempfile.TemporaryDirectory() as directory:
             exports, (root,) = assigned(directory, "S28")
-            first = continuation(root, "C1", "2026-03-10T09:00:00+00:00", "What is the arrival time at Rotterdam?")
+            first = continuation(root, "C1", "2026-03-10T09:00:00+00:00", "Has the vessel departed?")
             second = continuation(root, "C2", "2026-03-11T09:00:00+00:00",
                                   "I am still waiting for the Rotterdam arrival time.", parent="C1")
             write_csv(exports / "enquiries.csv", [root, first, second])

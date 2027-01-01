@@ -17,6 +17,7 @@ from evaluator.verification import Verifier
 from fields import get_field
 from pilot.salesforce import convert
 from validation import company_files
+from validation.whole_system import build
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "datagen" / "datasets" / "release_1" / "demo"
@@ -83,6 +84,67 @@ def test_the_plain_export_is_the_same_without_the_new_options(tmp_path):
     names = {path.name for path in (tmp_path / "a" / "source").iterdir()} - {"export_notes.json"}
     assert "AgentWork.csv" not in names
     assert all((tmp_path / "a" / "source" / name).read_bytes() == (tmp_path / "b" / "source" / name).read_bytes() for name in names)
+
+
+# ---------------------------------------------------------------- customers who contact the company again
+
+
+@pytest.fixture(scope="module")
+def again(tmp_path_factory):
+    """The same company twice: with the usual later messages, and with follow-ups that may ask for something else."""
+    folder = tmp_path_factory.mktemp("again")
+    data, _ = build(folder / "data", "as_demo", 100, copies=("seen",))
+    for name, follow_ups in (("usual", None), ("varied", "first")):
+        crm_export.build(data, folder / name, "unseen", 100, replies="first", follow_ups=follow_ups, platform=True)
+    return data, folder
+
+
+def test_only_the_later_messages_differ(again):
+    _, folder = again
+    usual, varied = ({row["case_id"]: row for row in rows(folder / name / "ground_truth" / "enquiries.csv")} for name in ("usual", "varied"))
+    later = {case for case, row in varied.items() if row["follow_up"]}
+    kinds = [varied[case]["follow_up"] for case in later]
+    assert set(kinds) == set(crm_export.FOLLOW_UP_SHARES) and 0.55 < kinds.count("again") / len(kinds) < 0.85
+    for name in ("EmailMessage", "LiveChatTranscript", "CaseComment", "Case"):
+        old, new = (rows(folder / one / "source" / f"{name}.csv") for one in ("usual", "varied"))
+        changed = [row for row, other in zip(old, new, strict=True) if row != other]
+        assert {row.get("ParentId") or row.get("CaseId") or row["Id"] for row in changed} <= later
+    assert (folder / "usual" / "ground_truth" / "replies.csv").read_bytes() == (folder / "varied" / "ground_truth" / "replies.csv").read_bytes()
+    assert usual.keys() == varied.keys()
+
+
+def test_a_later_contact_that_asks_for_something_else_is_no_repeat(again):
+    data, folder = again
+    truth = {row["enquiry_id"]: row for row in rows(data / "ground_truth" / "true_outcome.csv")}
+    found = {row["enquiry_id"]: row for row in rows(folder / "varied" / "ground_truth" / "enquiries.csv")}
+    firsts = [(truth[key]["repeat_of"], row["follow_up"]) for key, row in found.items() if row["follow_up"]]
+    alone = [(first, kind) for first, kind in firsts if sum(other == first for other, _ in firsts) == 1]
+    for first, kind in alone:
+        if kind == "again" and found[first]["enquiry_type"] in {"status", "delay"}:
+            assert (found[first]["repeat_contact"], found[first]["true_outcome"]) == ("True", "failed")
+    spared = [first for first, kind in alone if kind != "again" and found[first]["repeat_contact"] == "False"]
+    assert spared and all(found[first]["true_outcome"] == truth[first]["outcome_without_repeats"] for first in spared)
+    assert any(truth[first]["true_outcome"] == "failed" and found[first]["true_outcome"] == "resolved" for first in spared)
+
+
+def test_who_really_asked_again():
+    """A: asked again after 7 days exactly. B: a second later. C: only about a document. D: wrong anyway. Each customer has one shipment."""
+    def contact(key, day, kind="status", clock="00:00:00"):
+        return {"enquiry_id": key, "customer_id": key[0], "enquiry_type": kind, "received_at": f"2026-03-{day:02d}T{clock}+00:00"}
+
+    enquiries = [contact("A1", 1), contact("A2", 8), contact("B1", 1), contact("B2", 8, clock="00:00:01"), contact("C1", 1), contact("C2", 2),
+                 contact("C3", 3, "documents"), contact("D1", 1), contact("D2", 2)]
+    truth = {row["enquiry_id"]: {"true_booking_ref": row["customer_id"], "outcome_without_repeats": "failed" if row["enquiry_id"] == "D1" else "resolved"}
+             for row in enquiries}
+    asked = crm_export.truth_of_repeats(enquiries, truth, {"C2": "something_else"})
+    assert {key: value for key, value in asked.items() if key.endswith("1")} == {
+        "A1": (True, "failed"), "B1": (False, "resolved"), "C1": (False, "resolved"), "D1": (True, "failed")}
+
+
+def test_the_follow_ups_for_building_and_for_the_last_measurement_share_no_sentence():
+    bank = json.loads((ROOT / "datagen" / "phrases" / "followups.json").read_text(encoding="utf-8"))
+    first, second = ({text for languages in bank[name].values() for texts in languages.values() for text in texts} for name in ("first", "second"))
+    assert len(first) == len(second) == 40 and not first & second and all(text.count("{ref}") == 1 for text in first | second)
 
 
 # ---------------------------------------------------------------- the conversion

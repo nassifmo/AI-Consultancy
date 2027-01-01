@@ -203,16 +203,25 @@ def test_two_warnings_never_share_a_line():
 @pytest.fixture(scope="module")
 def demo():
     policy = json.loads((PROJECT / "evaluator" / "policy.json").read_text(encoding="utf-8"))
-    # The demo stays below both limits, so stricter ones make its warnings visible.
-    return analyze_exports(DEMO, policy, FAST), analyze_exports(DEMO, policy, {**FAST, "coverage_gap_limit": 0.04, "unknown_outcome_limit": 0.09})
+    # One analysis with limits that the demo stays below, and one with limits that make its warnings visible.
+    return analyze_exports(DEMO, policy, {**FAST, "unknown_outcome_limit": 0.15}), analyze_exports(
+        DEMO, policy, {**FAST, "coverage_gap_limit": 0.04, "unknown_outcome_limit": 0.09})
 
 
-def test_the_demo_is_below_the_limits_and_its_two_estimates_disagree(demo):
-    usual, _ = demo
-    assert not any(record["coverage_warnings"] for record in usual["comparison_records"])
-    metric = resolution(get_comparison(usual, *ARMS))
+def test_below_the_limits_the_demo_has_no_warning_and_its_two_estimates_disagree(demo):
+    wide, _ = demo
+    assert not any(record["coverage_warnings"] for record in wide["comparison_records"])
+    metric = resolution(get_comparison(wide, *ARMS))
     assert metric["difference"]["point"] > 0 > metric["known_difference"]["point"]
     assert metric["conclusion"] == "not_settled"
+
+
+def test_with_our_usual_limits_the_demo_lacks_records():
+    """The first messages of the demo have no text, so nobody can tell whether a later contact asks for the same thing."""
+    policy = json.loads((PROJECT / "evaluator" / "policy.json").read_text(encoding="utf-8"))
+    usual = analyze_exports(DEMO, policy, FAST)
+    found = {(w["code"], w["arm"], w["unknown"]) for record in usual["comparison_records"] for w in record["coverage_warnings"]}
+    assert found == {("unknown_outcomes_above_limit", "human_baseline", 51), ("unknown_outcomes_above_limit", "agent_v2", 40)}
 
 
 def test_stricter_limits_change_no_estimate(demo):
@@ -223,33 +232,34 @@ def test_stricter_limits_change_no_estimate(demo):
 
 
 def test_the_readiness_check_asks_for_the_missing_records(demo):
-    usual, strict = demo
-    assert not [i for i in usual["readiness_assessment"]["issues"] if i["code"] == "unknown_outcomes_above_limit"]
-    issue, = [i for i in strict["readiness_assessment"]["issues"] if i["code"] == "unknown_outcomes_above_limit"]
-    assert issue["source"] == "human_baseline" and issue["count"] == 35 and "delivery confirmations" in issue["action"]
+    wide, strict = demo
+    assert not [i for i in wide["readiness_assessment"]["issues"] if i["code"] == "unknown_outcomes_above_limit"]
+    issues = [i for i in strict["readiness_assessment"]["issues"] if i["code"] == "unknown_outcomes_above_limit"]
+    assert {(i["source"], i["count"]) for i in issues} == {("human_baseline", 51), ("agent_v2", 40)} and len(issues) == 2
+    assert all("delivery confirmations" in i["action"] for i in issues)
 
 
 def test_the_downloads_show_coverage_beside_every_estimate(demo):
-    usual, strict = demo
+    wide, strict = demo
     rows = list(csv.DictReader(make_downloads(strict)["comparisons.csv"].decode("utf-8-sig").splitlines()))
     assert all(row["coverage_comparator"] and row["coverage_treatment"] and row["coverage_gap_flagged"] for row in rows)
     row, = [r for r in rows if (r["comparator"], r["treatment"], r["metric"]) == (*ARMS, "verified_resolution_rate")]
-    assert row["coverage_gap_flagged"] == "True" and float(row["known_results_difference"]) == pytest.approx(-0.0082, abs=1e-4)
+    assert row["coverage_gap_flagged"] == "True" and float(row["known_results_difference"]) == pytest.approx(-0.0087, abs=1e-4)
     html = _summary_html(strict)
-    assert "The difference can come from this gap alone." in html and "95.7% vs 90.9%" in html
-    assert "35 unknown enquiries of Human handling" in html
-    assert "The difference can come from this gap alone." not in _summary_html(usual)
+    assert "The difference can come from this gap alone." in html and "91.1% vs 86.8%" in html
+    assert "51 unknown enquiries of Human handling" in html
+    assert "The difference can come from this gap alone." not in _summary_html(wide)
 
 
 def test_the_order_of_names_in_a_saved_file_does_not_swap_the_groups(demo):
     again = json.loads(json.dumps(demo[1], sort_keys=True))
-    assert "95.7% vs 90.9%" in _summary_html(again)
+    assert "91.1% vs 86.8%" in _summary_html(again)
 
 
 def test_the_review_page_shows_the_tipping_point(demo):
     record = get_comparison(demo[1], *ARMS)
     row = next(r for r in metric_rows(record) if r["metric"] == "verified_resolution_rate" and r["arm"] == "agent_v1")
-    assert row["could_be_checked"] == "95.7%" and row["coverage_gap"] == "Too large" and row["known_results_difference"] == "-0.8%"
+    assert row["could_be_checked"] == "91.1%" and row["coverage_gap"] == "Too large" and row["known_results_difference"] == "-0.9%"
     assert row["tipping_point"].startswith("The difference disappears if") and row["conclusion"] == "Not settled"
     assert len(summary(record)["coverage_warnings"]) == 2
     old = {key: value for key, value in record.items() if key != "coverage_warnings"}
@@ -263,7 +273,7 @@ def test_a_decision_waits_for_the_missing_records(demo):
         decision = assess_decision(analysis, get_comparison(analysis, *ARMS), None)
         return next(g for g in decision["gates"] if g["gate"] == "evidence_coverage")
 
-    usual, strict = demo
-    assert gate(usual)["status"] == "passed"
+    wide, strict = demo
+    assert gate(wide)["status"] == "passed"
     assert gate(strict)["status"] == "open" and gate(strict)["action"] == "collect_evidence"
     assert "can come from this gap alone" in gate(strict)["detail"]

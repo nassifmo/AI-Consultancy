@@ -109,7 +109,7 @@ class AnalysisTests(unittest.TestCase):
             result = analyze_exports(reviewed_fixture(exports), POLICY)
             episode, = result["episodes"]
             self.assertEqual(episode["contacts"], ["ENQ-S32", "CONTINUATION"])
-            self.assertEqual(episode["outcome"]["state"], "resolved")
+            self.assertEqual(episode["outcome"]["state"], "failed")  # the customer had to ask again before a person put it right
             self.assertIs(episode["initial_failure"], True)
             self.assertIs(episode["human_recovery"], True)
             self.assertIs(episode["repeat_contact"], True)

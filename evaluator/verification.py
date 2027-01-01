@@ -9,6 +9,7 @@ import re
 
 from fields import setup_for
 
+from .asked_again import NOT_SETTLED, judge
 from .case_words import LISTS, CaseWords
 from .casework import review_casework
 from .claim_checks import historical_benchmark, mentions_action, mentions_status
@@ -17,8 +18,7 @@ from .exports import MEASURED_WORK_METHODS, NOT_JUDGED, load_exports, reference
 from .findings import Findings
 from .grading import grade_enquiry
 from .replies import (
-    coordination_request, explicit_eta_request, interpret_exchange, request_intent, review_reply,
-    same_request_need,
+    coordination_request, explicit_eta_request, interpret_exchange, review_reply,
 )
 from .senders import written_by_human
 from .tracking import Tracking
@@ -93,8 +93,9 @@ def _settings(policy):
     if not isinstance(others, dict) or any(not isinstance(names, list) or not all(isinstance(name, str) and name.strip() for name in names)
                                            for names in others.values()):
         raise ValueError("verification.port_other_names needs a list of names for each place.")
-    if settings.get("day_first") is not None and type(settings["day_first"]) is not bool:
-        raise ValueError("verification.day_first must be true, false or absent.")
+    for key in ("day_first", "repeat_counts_after_news"):
+        if settings.get(key) is not None and type(settings[key]) is not bool:
+            raise ValueError(f"verification.{key} must be true, false or absent.")
     if settings.get("dates_in") not in {None, "local", "UTC"}:
         raise ValueError("verification.dates_in must be local, UTC or absent.")
     words = settings.get("case_words", {})
@@ -328,39 +329,40 @@ class Verifier:
                 visible.append((at, row))
         return sorted(visible, key=lambda item: item[0])
 
-    def _recontact(self, enquiry, received):
+    def _solved_at(self, last, casework):
+        delivered_at = self.data.time("responses", last.reply["sent_at"])
+        return max(delivered_at, casework.resolved_at or delivered_at)
+
+    def _recontact(self, enquiry, received, outcome, last, casework):
+        """Whether a later contact asks for the same thing again. ``outcome`` is the result without later contacts."""
         data = self.data
         if data.cutoff is None or received is None or received > data.cutoff:
             return {"same_unresolved_request": None, "refs": []}
         end = received + timedelta(days=self.settings["repeat_window_days"])
-        unknown = (data.cutoff < end or not data.is_complete("enquiries") or "enquiries" in data.unscoped
-                   or "related_enquiry_id" not in enquiry)
-        refs = []
-        ports = tuple(self.settings.get("port_names", {}).values())
-        original = request_intent(enquiry, self.setup, ports)
-        for related in self.related[enquiry["enquiry_id"]]:
-            if related.get("contact_relation") == "new_request":
-                continue
-            at = data.time("enquiries", related["received_at"])
-            if at is None:
-                unknown = True
-                continue
-            if not received < at <= min(end, data.cutoff):
-                continue
-            same_target = self.tracking.same_request_target(enquiry, related, at)
-            if same_target is None:
-                unknown = True
-                continue
-            if same_target is False:
-                continue
-            refs.append(reference("enquiries", related))
-            later = request_intent(related, self.setup, ports)
-            same_need = same_request_need(original, later)
-            if same_need is True and later["repeat"]:
-                return {"same_unresolved_request": True, "refs": refs}
-            if same_need is not False:
-                unknown = True
-        return {"same_unresolved_request": None if unknown else False, "refs": refs}
+        incomplete = (data.cutoff < end or not data.is_complete("enquiries") or "enquiries" in data.unscoped
+                      or "related_enquiry_id" not in enquiry)
+        # Looking back, a reference that staff confirmed after the message also shows which item it was about.
+        contacts = [(row, self.tracking.same_request_target(enquiry, row, data.cutoff))
+                    for row in self.related[enquiry["enquiry_id"]] if row.get("contact_relation") != "new_request"]
+        solved = outcome is not None and outcome["state"] == "resolved"
+        before = {"state": outcome["state"] if outcome else "unknown", "resolved_at": self._solved_at(last, casework).isoformat() if solved else None}
+        again, rows, reason = judge(self, enquiry, contacts, received, data.cutoff, before)
+        refs, again = [reference("enquiries", row) for row in rows], None if again is False and incomplete else again
+        if again is None and (found := self.findings.take("asked_again", enquiry["enquiry_id"])):
+            again, refs, reason = found.value, [*refs, found.ref], "answer_of_a_person"
+        return {"same_unresolved_request": again, "refs": refs,
+                **({"reason": reason} if reason else {}), **({"without_it": before} if solved and refs else {})}
+
+    @staticmethod
+    def _after_later_contacts(outcome, repeat, last, casework):
+        """A customer who had to ask again was not served. A later contact that nobody could judge leaves the result open."""
+        if last is None or (casework.outcome and casework.outcome["state"] != "resolved"):
+            return outcome
+        if repeat["same_unresolved_request"] is True:
+            return {"state": "failed", "refs": last.refs + repeat["refs"]}
+        if repeat["same_unresolved_request"] is None and repeat["refs"] and outcome and outcome["state"] == "resolved":
+            return None
+        return outcome
 
     def _study_population(self, received):
         period = self.data.metadata.get("study_period")
@@ -471,8 +473,9 @@ class Verifier:
             else:
                 required = True
                 _settle_escalation(casework, found)
-        repeat = self._recontact(enquiry, received)
-        outcome = self._outcome(enquiry_ref, responses, last, casework, required, repeat, response_order_known)
+        outcome = self._outcome(enquiry_ref, responses, last, casework, required, response_order_known)
+        repeat = self._recontact(enquiry, received, outcome, last, casework)
+        alone, outcome = outcome, self._after_later_contacts(outcome, repeat, last, casework)
         solved_when = outcome is not None  # a person says whether it was solved, not at which moment
         if outcome is None and (found := self.findings.take("solved", enquiry_id)):
             outcome = {"state": "resolved" if found.value else "failed", "refs": [found.ref]}
@@ -490,14 +493,15 @@ class Verifier:
             "enquiry_id": enquiry_id, "profile": profile,
             "conditions": conditions, "evidence": evidence, "outcome": outcome,
         })
+        if alone is not None and outcome is None:
+            result["outcome"]["reason"] = NOT_SETTLED
         actors = casework.human_actor_ids | {row["actor_id"] for row in responses
                                            if row["actor_type"] == "human" and row.get("actor_id")}
         work = [row for row in self.work[enquiry_id] if not row.get("case_id") or row["case_id"] in casework.case_ids]
         resolved = result["outcome"]["state"] == "resolved"
         resolved_at = None
         if resolved and solved_when:
-            delivered_at = data.time("responses", last.reply["sent_at"])
-            resolved_at = max(delivered_at, casework.resolved_at or delivered_at).isoformat()
+            resolved_at = self._solved_at(last, casework).isoformat()
         recovered = None
         if result["outcome"]["state"] != "unknown" and result["initial_failure"] is not None:
             recovered = resolved and result["initial_failure"] and (
@@ -669,15 +673,13 @@ class Verifier:
             summary["eta_interpretation"] = review.eta_interpretation
         return summary
 
-    def _outcome(self, enquiry_ref, responses, last, casework, required, repeat, order_known):
+    def _outcome(self, enquiry_ref, responses, last, casework, required, order_known):
         if casework.outcome and casework.outcome["state"] != "resolved":
             return casework.outcome
         if last is None:
             if responses and all(row["purpose"] == "clarification" for row in responses) and order_known:
                 return {"state": "awaiting_customer", "refs": [enquiry_ref, reference("responses", responses[-1])]}
             return None
-        if repeat["same_unresolved_request"] is True:
-            return {"state": "failed", "refs": last.refs + repeat["refs"]}
         handoff = (last.requested_eta or {}).get("handoff")
         if handoff:
             if casework.outcome and casework.outcome["state"] == "resolved":

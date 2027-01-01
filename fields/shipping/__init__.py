@@ -60,5 +60,6 @@ SETUP = FieldSetup(
     prompt_version=prompts.PROMPT_VERSION,
     status_meanings=prompts.STATUS_MEANINGS,
     place_roles=("port of loading", "port of destination"),
+    one_request="Where the shipment is, what has happened to it, when it arrives and why it is late are one and the same request: news about the shipment.",
     unit_check=scoped_discharge_check,
 )

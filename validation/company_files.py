@@ -34,7 +34,7 @@ from evaluator.analysis import analyze_loaded
 from evaluator.claim_reader import BoundedClaimReader, EtaReading, OllamaClaimReader, ReplyClaims, StatusClaim
 from evaluator.company_criteria import load_criteria, policy_for
 from evaluator.exports import NOT_JUDGED, load_exports
-from evaluator.sentence_reader import EXPECTED, HAPPENED, NONE, sentences
+from evaluator.sentence_reader import AGAIN, EXPECTED, HAPPENED, NONE, SOMETHING_ELSE, sentences
 from evaluator.value import value
 from fields import get_field
 from pilot.salesforce import convert
@@ -110,8 +110,10 @@ class PerfectReader(BoundedClaimReader):
 
     provider, max_reads_allowed = "answer key", 100_000
 
-    def __init__(self, replies, setup):
+    def __init__(self, replies, setup, no_repeats=()):
+        """``no_repeats`` holds the later messages that do not ask for the same thing again."""
         super().__init__("none", max_reads=self.max_reads_allowed, setup=setup)
+        self.no_repeats = {" ".join(message.split()) for message in no_repeats}
         self.known = {" ".join(row["message_text"].split()): row for row in replies}
         self.sentences = {}  # sentence -> (the status that it states, what its time stands for)
         for row in replies:
@@ -129,6 +131,9 @@ class PerfectReader(BoundedClaimReader):
         return passage in sentence or sentence in passage
 
     def short_answer(self, question, sentence, original):
+        if question.kind in {"follow_up", "one_answer", "asks_news"}:
+            again = " ".join(original.rpartition("LATER MESSAGE:")[2].split()) not in self.no_repeats
+            return {"follow_up": AGAIN if again else SOMETHING_ELSE}.get(question.kind, "yes" if again else "no")
         status, time = self.sentences.get(" ".join(original.split()), (NONE, None))
         return {"status": status, "time": time or HAPPENED, "confirm_time": "yes", "nothing": "yes" if status == NONE else "no",
                 "only_asks": "yes" if status == NONE else "no",
@@ -179,6 +184,7 @@ def write_criteria(path):
     entries["day_first"] = True  # the two questions that a company has to answer about its dates: before 03/04 can be read,
     entries["dates_in"] = "UTC"  # and what a date without an hour means. The invented replies use the date in UTC
     entries["limits"]["eta_failed_after_hours"] = 6  # the hours from which the same company's price sentence counts an error
+    entries["limits"]["repeat_counts_after_news"] = True  # it counts every customer who asks for the same thing again
     # How the same company names the steps of a case. Its CRM also shows "closed" when the customer could not be reached.
     entries["cases"] = {"passed_on": ["Escalated"], "solved": ["Closed"], "not_solved": []}
     path.write_text(yaml.safe_dump(entries, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -196,7 +202,7 @@ def make(out, world, seed, replies):
     """The CRM files of one synthetic company at every level. Returns its folder."""
     folder = Path(out) / f"{world}_{seed}"
     build(folder, world, seed)
-    crm_export.build(folder / "seen", folder / "crm", phrases="unseen", seed=seed, replies=replies, platform=True)
+    crm_export.build(folder / "seen", folder / "crm", phrases="unseen", seed=seed, replies=replies, follow_ups=replies, platform=True)
     write_criteria(folder / "criteria.yaml")
     for level, left_out in LEVELS.items():
         shutil.copytree(folder / "crm" / "source", folder / level / "crm", ignore=shutil.ignore_patterns(*left_out))
@@ -238,6 +244,13 @@ class CaseTruth(Truth):
         self.case = {row["enquiry_id"]: row["case_id"] for row in cases}
         self.contact = {row["case_id"]: row for row in cases}
         self.answers = {row["message_id"]: row for row in rows(folder / "crm" / "ground_truth" / "replies.csv")}
+        self.follow_ups = {row["enquiry_id"]: row["follow_up"] for row in cases if row.get("follow_up")}
+        for row in cases:  # a later contact that asks for something else is no repeat
+            if "repeat_contact" in row:
+                self.rows[row["enquiry_id"]].update(repeat_contact=row["repeat_contact"], true_outcome=row["true_outcome"])
+        for row in self.tables["enquiries"]:
+            if self.follow_ups.get(row["enquiry_id"]) == "something_else":
+                row.update(enquiry_type="other", root_enquiry_id=row["enquiry_id"])
         # What was said on the phone is not in the files, so its errors are not part of the value that we look for.
         spoken = {row["enquiry_id"] for row in cases if row["channel"] == "voice"}
         written = {**self.tables, "responses": [row for row in self.tables["responses"] if row["enquiry_id"] not in spoken]}
@@ -340,7 +353,9 @@ def measure(folder, world, level, who, model, readings):
     if who == "local AI":
         reader = SavedReplies(model, max_reads=SavedReplies.max_reads_allowed, setup=get_field()).keep(readings, ask=False)
     elif who in PLAIN:
-        reader = PerfectReader(in_plain_words(data, truth, PLAIN[who]), get_field())
+        other = [row["customer_message"] for row in data.tables["enquiries"]
+                 if truth.follow_ups.get(truth.contact[row["enquiry_id"]]["enquiry_id"], "again") != "again"]
+        reader = PerfectReader(in_plain_words(data, truth, PLAIN[who]), get_field(), other)
     elif who == "our columns":
         use_our_columns(data, truth)
     judged = {row["enquiry_id"]: row for row in data.tables["enquiries"] if row["enquiry_type"] in {"status", "delay"}}
@@ -369,7 +384,7 @@ def measure(folder, world, level, who, model, readings):
         contacts.append({
             "case": case, "verdict": verdict, "state": state, "language": known["language"], "arrival": answer.get("eta_precision", "no answer"),
             "truth": VERDICT[known["true_outcome"]] if known["enquiry_type"] in {"status", "delay"} else "out of scope",
-            "asked_again": truth.rows[known["enquiry_id"]]["repeat_contact"] == "True",
+            "asked_again": truth.rows[known["enquiry_id"]]["repeat_contact"] == "True", "found_again": result["verification"]["repeat_contact"]["same_unresolved_request"],
             "why": why_open(result) if verdict == "unknown" else [],
             "never_checked": never_checked(result, truth.answers[result["verification"]["last_reply"]["response_id"]]) if verdict == "solved" else []})
     read = reading(analysis, truth, {row["response_id"]: row["sent_at"] for row in data.tables["responses"]}) if who == "local AI" else None

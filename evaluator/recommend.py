@@ -32,7 +32,9 @@ from .decision_store import DecisionStore
 from .decisions import canonical_hash, verify_bundle
 from .exports import load_exports
 from .finance_package import load_run_bundle
-from .findings import Findings, open_questions, read_findings, sheet, unexplained_case_words, wrong_times_without_a_limit
+from .findings import (
+    Findings, open_questions, read_findings, repeats_after_news, sheet, unexplained_case_words, wrong_times_without_a_limit,
+)
 from .prices import PriceReader, approved_prices, check, draft, private_path, read_sheet
 from .ranking import STATUS, STEPS, rank
 from .ranking_reader import RankingReader
@@ -142,7 +144,7 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
 
 def missing_answers(analysis, criteria) -> list[str]:
     """What the company can answer once to settle many enquiries, as notes for its page."""
-    notes = []
+    notes, item = [], get_field(criteria.field).item
     if criteria.limits.eta_failed_after_hours is None and (waiting := wrong_times_without_a_limit(analysis)):
         notes.append(f"In {waiting} enquiries the last reply gives a wrong arrival time, and nothing else keeps it open. One answer of the company "
                      "can settle them: from how many hours on does such a reply count as failed? (eta_failed_after_hours in the criteria document)")
@@ -153,6 +155,9 @@ def missing_answers(analysis, criteria) -> list[str]:
         notes.append(f"In {waiting} enquiries the case records use words that only the company can explain. "
                      + " ".join(f"{asked[kind]}: {', '.join(found)}?" for kind, found in words.items())
                      + " (cases in the criteria document)")
+    if waiting := repeats_after_news(analysis):
+        notes.append(f"In {waiting} enquiries the customer asked for the same thing again after the {item} had news. One answer of the company settles "
+                     "them: does this count as asking again? (repeat_counts_after_news in the criteria document)")
     if possible := analysis["data_readiness"].get("possible_follow_ups"):
         ids = ", ".join(row["enquiry_id"] for row in possible[:5]) + (f" and {len(possible) - 5} more" if len(possible) > 5 else "")
         notes.append(f"{len(possible)} contacts have no group and may follow up on an earlier enquiry of the same customer: {ids}. No record links "

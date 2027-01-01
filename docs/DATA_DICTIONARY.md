@@ -259,6 +259,7 @@ Only needed to support realized cash-savings claims.
 | `arm` | string | yes | human_baseline or agent version |
 | `scenario_id` | string | yes | S1-S12 scenario planted |
 | `true_outcome` | enum: `resolved`, `escalated_open`, `failed`, `out_of_scope` | yes | True outcome |
+| `outcome_without_repeats` | enum: `resolved`, `escalated_open`, `failed`, `out_of_scope` | no | True outcome if the customer had not contacted again |
 | `true_status_at_handling` | string | no | Latest recorded status at handling time |
 | `true_eta_at_handling` | datetime | no | Latest recorded ETA at handling time |
 | `linked_correct_shipment` | boolean | no | First handler linked the right shipment |

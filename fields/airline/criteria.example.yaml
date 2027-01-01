@@ -11,6 +11,7 @@ limits:
   escalation_hours: 2             # time allowed to escalate a delay
   follow_up_hours: 24             # time allowed for the next update to the customer
   repeat_window_days: 7           # a new contact inside this window can be a repeat
+  repeat_counts_after_news:       # a customer got a right answer, then there was news, and asks the same again: does this count as a repeat? true or false. Empty means not stated
   eta_tolerance_seconds: 300      # smaller differences in an ETA are minor
   eta_failed_after_hours:         # an arrival time off by more than this makes the reply a failed one. Empty means not stated
   deadline_tolerance_seconds: 1
