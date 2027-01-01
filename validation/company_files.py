@@ -377,9 +377,13 @@ def reading(analysis, truth, sent_at):
     """What the AI and the checks on its answers made of each status and exact time, against the answer key.
 
     ``open`` is a sentence without two equal answers, or one that our word lists contradict. A reply such as "Unloading is
-    finished. It arrived on 7 February." states two things. Both are right. The results keep the time that was read for the
-    first reply only, so times are counted there.
+    finished. It arrived on 7 February." states two things. Both are right, but only if "arrived" was read in the sentence
+    about the arrival: read in "It has left the terminal", it is wrong. The results keep the time that was read for the first
+    reply only, so times are counted there.
     """
+    def plain(text):
+        return " ".join((text or "").split())
+
     found = Counter()
     for result in analysis["enquiries"]:
         checked = result.get("verification") or {}
@@ -389,9 +393,9 @@ def reading(analysis, truth, sent_at):
             if not known["claimed_status"] or claims is None or criteria[reply["response_id"]].get("shipment_identity", {}).get("status") != "met":
                 continue
             stated = [one for one in claims["findings"] if one["kind"] == "status"]
-            values = {one["value"] for one in stated if not one.get("review")}
-            if reports_arrival(known, sent_at[reply["response_id"]]) and known["claimed_status"] != "arrived":
-                values.discard("arrived")
+            arrival = plain(known["eta_text"]) if reports_arrival(known, sent_at[reply["response_id"]]) and known["claimed_status"] != "arrived" else None
+            values = {one["value"] for one in stated if not one.get("review")
+                      and not (arrival and one["value"] == "arrived" and arrival in plain(one["quote"]))}
             found["status", known["language"], "wrong" if values - {known["claimed_status"]} else "open" if not values
                   or any(one.get("review") for one in stated) else "right"] += 1
             if known["eta_precision"] == "exact" and reply["response_id"] == checked["initial_reply"]["response_id"]:

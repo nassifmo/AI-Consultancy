@@ -210,26 +210,36 @@ The model sometimes gives another answer to the same question in another run. "H
 
 ### Results
 
-**The two companies of step 1** (seed 20000, 1,461 enquiries, every file of level 3). We used them while building, so the new companies below are the fair test.
+We used the two companies of step 1 (seed 20000) while building. **The fair test is two new companies** (seed 21000), read once after the code was finished. Every file of level 3:
 
-| | Step 1 | Now |
-|---|---|---|
-| Right verdict | 212 | **769** |
-| Unknown | 1,208 (83%) | **626 (43%)** |
-| "Solved" with a fact that nobody checked | 120 | **0** |
-| False alarms | 25 | 16 |
-| Missed failures | 16 | 50 (46 are customers who asked again, step 5) |
-
-Missed failures rise because more enquiries now get a verdict. A reader without mistakes misses all 50 as well. Of the 16 false alarms, 9 are one Arabic misreading: "has left the terminal" or "has left the port" was read as arrived or unloaded.
-
-**What the AI and its checks made of each statement** (first and last reply of each enquiry):
-
-| | Right | Left open | Wrong |
+| | Step 1 | Now, same companies | **Now, new companies** |
 |---|---|---|---|
-| Status, English | 1,057 | 36 | 0 |
-| Status, French | 165 | 55 | 0 |
-| Status, Arabic | 151 | 65 | 6 |
-| Exact arrival time, all languages | 1,086 | 19 | 0 |
+| Enquiries judged | 1,461 | 1,461 | **1,530** |
+| Right verdict | 212 (15%) | 769 (53%) | **708 (46%)** |
+| Unknown | 1,208 (83%) | 626 (43%) | **757 (49%)** |
+| "Solved" with a fact that nobody checked | 120 | 0 | **0** |
+| False alarms | 25 | 16 | **16** |
+| Missed failures | 16 | 50 | **49** |
+| A reader without mistakes, right verdict | 137 | 897 (61%) | **851 (56%)** |
+
+- **The new companies are harder, not read worse.** A reader without mistakes also gets fewer verdicts there: more replies give a date without an hour, and more records leave open whether a case was passed on. The distance between the local AI and that reader is nearly the same (9% of the enquiries in both).
+- **Missed failures** rise against step 1 because more enquiries now get a verdict. A reader without mistakes misses them as well. 46 of the 50 and 41 of the 49 are customers who asked again (step 5).
+- **Most failures are not found yet.** The new companies have 210 true failures: 12 are found, 49 count as solved and 149 are unknown. In 146 of the 210 the customer asked again. Dates without an hour (step 3) will turn more of the unknown ones into "solved", so a solved rate must not be quoted alone before step 5 is built.
+
+**Causes of the 16 false alarms in the new companies:** in 10 the customer gave another booking number than the shipment they meant (step 6), in 2 the containers of one booking are in different states (step 6), in 2 a correction was filed as a case update, so the earlier wrong reply was judged, and 2 are the Arabic misreading below. In the companies of step 1 that misreading caused 9 of 16.
+
+**What the AI and its checks made of each statement** (first and last reply of each enquiry; right / left open / wrong):
+
+| | Same companies | **New companies** |
+|---|---|---|
+| Status, English | 1,057 / 36 / 0 | **1,078 / 42 / 0** |
+| Status, French | 165 / 55 / 0 | **192 / 63 / 0** |
+| Status, Arabic | 151 / 57 / 14 | **165 / 81 / 6** |
+| Exact arrival time, all languages | 1,086 / 19 / 0 | **1,095 / 16 / 0** |
+
+- All wrong ones are one Arabic misreading: "has left the terminal" or "has left the port" was read as arrived or unloaded.
+- The table leaves out replies that are not about the shipment of the enquiry, or where that is unclear: 32 and 53. Two of them, both English, were read wrong ("has left the terminal" as the departure of the ship).
+- The first version of this count showed 6 wrong Arabic statuses instead of 14. It took "arrived" for right whenever the reply also stated an arrival. Now "arrived" must come from that sentence.
 
 **Sentences written by hand** (`validation/reply_sentences.json`), harder than the generated ones. While building: 118 of 132 right, 12 open, 2 wrong. The test part was read once, after the questions were fixed: **68 of 104 right, 31 open, 5 wrong.** So on wording that we did not prepare for, the local AI leaves about 30% open. The checks turn most of its errors into open cases, not all.
 
@@ -253,6 +263,8 @@ We took the two companies of step 1 again (seed 20000, 1,461 enquiries). 626 sta
 - Of the 231, 127 wait for the records of a passed-on case, 47 ask about containers in different states, 41 need the company's limit for a time difference, and 16 do not show which shipment is meant.
 - A better model would also remove 9 of our 16 false alarms, all from one Arabic misreading. It would not find the 50 failures that we miss: in 46 of them the customer asked again later.
 
+**The new companies confirm the shares** (seed 21000, 757 of 1,530 still open): a better model 154 (20%), dates without an hour 310 (41%), neither 293 (39%). **They do not confirm the gain in false alarms:** there a better model removes 2 of 16, because the other 14 have other causes (section 9).
+
 ### What we expect from a stronger model
 
 | Evidence | Result | What it says for us |
@@ -264,7 +276,7 @@ We took the two companies of step 1 again (seed 20000, 1,461 enquiries). 626 sta
 These are general knowledge tests by the makers of the models, not our task. So this is an **expectation, and we measure it once before we rely on it.** We write down now what would confirm it, on the same two companies:
 
 1. At least 110 of the 130 enquiries get settled.
-2. No more wrong readings than the local AI has (6 of 1,535 statuses, 0 of 1,105 exact times).
+2. No more wrong readings than the local AI has (14 of 1,535 statuses, 0 of 1,105 exact times).
 3. At least 7 of the 9 false alarms disappear.
 
 If a model misses these marks, the work it was meant to replace comes back on the list.

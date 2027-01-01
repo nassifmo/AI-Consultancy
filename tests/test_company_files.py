@@ -220,23 +220,24 @@ def test_the_perfect_reader_answers_the_short_questions_from_the_written_sentenc
 
 def test_the_reading_is_counted_apart_from_the_verdict():
     known = {"claimed_status": "discharged", "claimed_eta": "2026-03-03T10:00:00+00:00", "eta_precision": "exact", "language": "fr", "eta_text": "Arrived."}
-    truth = SimpleNamespace(answers={name: known for name in "abcd"})
+    truth = SimpleNamespace(answers={name: known for name in "abcde"})
 
     def result(name, findings, time, match="met"):
         reply = {"response_id": name, "reply_claims": {"findings": [{"kind": "status", **one} for one in findings]}}
         return {"criteria": {"eta_accuracy": {"observed_at": time}}, "verification": {
             "initial_reply": reply, "last_reply": dict(reply), "replies": [{"response_id": name, "criteria": {"shipment_identity": {"status": match}}}]}}
 
-    arrived, off = {"value": "arrived"}, {"value": "discharged"}
+    arrived, off = {"value": "arrived", "quote": "Arrived."}, {"value": "discharged"}
     analysis = {"enquiries": [
         result("a", [off, arrived], "2026-03-03T11:00:00+01:00"),      # the arrival has passed, so both statements are true
         result("b", [off, {"value": "unclear", "review": True}], None),
         result("c", [{"value": "loaded"}], "2026-03-04T10:00:00+00:00"),
         result("d", [off], None, match="unknown"),                      # nobody knows which shipment was meant: not counted
+        result("e", [{"value": "arrived", "quote": "It has left the terminal."}], None),  # read in the wrong sentence
     ]}
-    assert company_files.reading(analysis, truth, dict.fromkeys("abcd", "2026-03-05T10:00:00+00:00")) == {
-        "exact time, fr, open": 1, "exact time, fr, right": 1, "exact time, fr, wrong": 1,
-        "status, fr, open": 1, "status, fr, right": 1, "status, fr, wrong": 1}
+    assert company_files.reading(analysis, truth, dict.fromkeys("abcde", "2026-03-05T10:00:00+00:00")) == {
+        "exact time, fr, open": 2, "exact time, fr, right": 1, "exact time, fr, wrong": 1,
+        "status, fr, open": 1, "status, fr, right": 1, "status, fr, wrong": 2}
 
 
 def test_a_solved_enquiry_shows_which_stated_facts_were_never_checked():

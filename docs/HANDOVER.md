@@ -71,7 +71,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | 29 Dec | The ranking of C6 built: limits, reference ranking, five checked AI runs. Then one command for C1 to C6, with a page, a way back for people's answers, and the stored decision |
 | 29 Dec | Stage 3 finished with its measures: a second calculation of every cost, 140 datasets of seven invented companies with a known answer, and people who answer wrongly. One weakness found and fixed: missing amounts now get a limit from the records |
 | 30 Dec | Stage 4, step 1: the whole system measured on files that look like a company's, read by the local AI. 83% of the enquiries stay unknown, mostly because our own checks refuse correct readings |
-| 1 Jan 2027 | Stage 4, step 2: short questions to the local AI about each sentence, and no stated fact passes unchecked. Right verdicts on the same files: 212 before, 769 now. The university funds $150 of hosted credits (OpenRouter) |
+| 1 Jan 2027 | Stage 4, step 2: short questions to the local AI about each sentence, and no stated fact passes unchecked. Right verdicts on the same files: 212 before, 769 now; on two new companies 708 of 1,530. The university funds $150 of hosted credits (OpenRouter) |
 
 Dated decisions with their reasons are in `docs/PROJECT_CONTEXT.md` (Decisions log). Minutes of the advisor meetings are in `docs/reports/2026-12_final_report_latex/Minutes/`.
 
@@ -95,7 +95,7 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1, section 9 those of step 2, section 10 the order from here. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
 
-- **Step 2 is built:** 769 right verdicts on the same files and 626 unknown (43%).
+- **Step 2 is built:** 769 right verdicts on the same files and 626 unknown (43%). On two new companies, the fair test: 708 of 1,530 right (46%) and 757 unknown (49%). They are harder for a reader without mistakes as well (851 right).
 - **Next (step 3):** dates without an hour. A rule of ours settles 265 of the 626; no model can.
 - **As soon as the credits are there (step 3b):** connect OpenRouter and compare a few hosted models with the local one, on invented replies only. A better model can settle at most 130 of the 626. Until this is measured, do not tune questions or prompts for the local model.
 - Then: contacts that cannot be linked (a few of them block every comparison) and cases without a recorded end; customers who ask again; mistyped numbers and bookings with several containers; the report's rule for several measures; and the same measure again.
@@ -196,7 +196,8 @@ These were decided with their reasons. Change one only with a new entry in the d
 | Tidy test data hid the largest weakness | The same system: 1,151 of 1,461 right verdicts with our own column, 212 on files like a company's | Test on files as a company would send them, before building more |
 | A right verdict can rest on nothing | 120 of 216 "solved" enquiries held a stated fact that no check settled. Totals looked better with the AI than with a reader without mistakes, and that led us to it | Count what was never checked, not only what was wrong |
 | A better model is not the largest lever | Of 626 enquiries still open, a reader without mistakes settles 130, a rule for dates without an hour 265, and 231 stay open | Build what no model can do; measure the model once |
-| Short questions about one sentence, asked twice, rarely go wrong | Generated replies: 6 of 1,535 statuses and 0 of 1,105 exact times wrong. Hand-written test sentences, read once: 5 of 104 wrong, 31 open | Two equal answers, and code reads the digits |
+| Short questions about one sentence, asked twice, rarely go wrong | Generated replies of two new companies: 6 of 1,627 statuses (all Arabic) and 0 of 1,111 exact times wrong. Hand-written test sentences, read once: 5 of 104 wrong, 31 open | Two equal answers, and code reads the digits |
+| New companies change some conclusions | A better model would remove 9 of 16 false alarms in the companies that we built on, and only 2 of 16 in two new ones | Use new seeds before writing down a cause |
 | Unknown file formats can be mapped | A German format kept aside: 61 of 65 columns right, 0 wrong, 4 left open | Questions to a person instead of guesses |
 
 Details and more numbers: section 6 of `AGENTS.md`, `docs/CRM_DATA_MODEL.md`, and the result sections of each plan in `docs/plans/`.
@@ -211,10 +212,12 @@ Listed by where we expect to fix them.
 | Wide ranges in counts and value | Example: agent v2 has 5 to 33 wrong replies, and saves between −$6.47 and +$7.45 per enquiry | Stage 4, by reducing unknowns |
 | We do not know how often real people answer the open checks wrongly, and the range does not contain their mistakes | Simulated, two companies: 11% wrong gave no wrong conclusion in 80 results; 25% gave 1 | Stage 4: a second person on a sample |
 | "Solved" is too optimistic | 89 of about 1,290 per trial truly failed; in 71 the customer asked again | Stage 4, step 5 |
-| **A date without an hour cannot be checked** | 265 of the 626 enquiries still open | Stage 4, step 3 |
+| **Most failures are not found** | New companies: 12 of 210 found, 49 count as solved, 149 unknown. In 146 the customer asked again | Stage 4, steps 4 and 5 |
+| **A date without an hour cannot be checked** | 265 of the 626 enquiries still open; 310 of 757 in the new companies | Stage 4, step 3 |
 | The records do not show whether a case was passed on in time, or how it ended | 127 of the 626 | Stage 4, step 4, and a question to the company |
-| The local AI leaves statuses open | 156 of 1,535 statuses, mostly French and Arabic, and 31 of 104 hand-written sentences | A stronger model (stage 4, step 3b). Not by tuning |
-| In Arabic, "has left the terminal" or "the port" is read as arrived or unloaded | 9 of 16 false alarms | A stronger model (step 3b) |
+| The local AI leaves statuses open | 186 of 1,627 statuses in the new companies, mostly French and Arabic, and 31 of 104 hand-written sentences | A stronger model (stage 4, step 3b). Not by tuning |
+| In Arabic, "has left the terminal" or "the port" is read as arrived or unloaded | 9 of 16 false alarms, 2 of 16 in the new companies | A stronger model (step 3b) |
+| Customers give another booking number than the shipment they mean | 10 of 16 false alarms in the new companies | Stage 4, step 6 |
 | A few contacts that cannot be linked block every comparison | 2 and 3 contacts were enough in two companies | Stage 4, step 4 |
 | An enquiry without staff or AI records shows a cost of 0 | Only on its own page; the total of the group is right | Stage 4 |
 | Without groups (level 1), `--recommend` stops | It should show the checks and say what is missing | Stage 4 |
