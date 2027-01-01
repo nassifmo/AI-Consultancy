@@ -118,7 +118,8 @@ def test_the_page_says_what_it_does_not_know(first):
     _, page, _, ranking = first
     assert ranking["status"] == "not_run" and "The local model was not run." in page.index
     for words in ("Synthetic data", "Example prices, not a company", "Not priced: repeat contacts", "The local AI did not read them",
-                  "Nothing on this page changes a deployment", "open checks"):
+                  "Nothing on this page changes a deployment", "open checks",
+                  "In 12 enquiries the last reply gives a wrong arrival time", "eta_failed_after_hours"):
         assert words in page.index, words
 
 

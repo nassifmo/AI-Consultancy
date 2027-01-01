@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_serializer, model_validator
 import yaml
 
 from fields import AVAILABLE
@@ -32,21 +32,28 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class Limits(_Strict):
-    delay_hours: Hours
-    escalation_hours: Hours
-    follow_up_hours: Hours
-    repeat_window_days: Hours
-    eta_tolerance_seconds: Hours
-    deadline_tolerance_seconds: Hours
-
-
 class _Quiet(_Strict):
     """Leaves later additions out of the record while they are empty, so an approved document keeps its fingerprint."""
 
     @model_serializer(mode="wrap")
     def _without_empty_additions(self, serialize):
-        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in"} or entry not in (None, [])}
+        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in", "eta_failed_after_hours"} or entry not in (None, [])}
+
+
+class Limits(_Quiet):
+    delay_hours: Hours
+    escalation_hours: Hours
+    follow_up_hours: Hours
+    repeat_window_days: Hours
+    eta_tolerance_seconds: Hours
+    eta_failed_after_hours: Hours | None = None  # an arrival time off by more than this makes the reply a failed one. Empty: not stated
+    deadline_tolerance_seconds: Hours
+
+    @model_validator(mode="after")
+    def _accepted_is_not_failed(self):
+        if self.eta_failed_after_hours is not None and self.eta_failed_after_hours * 3600 < self.eta_tolerance_seconds:
+            raise ValueError("eta_failed_after_hours is smaller than the difference that eta_tolerance_seconds accepts")
+        return self
 
 
 class Place(_Quiet):
@@ -151,6 +158,7 @@ def policy_for(criteria: CompanyCriteria, base: dict) -> dict:
         "followup_hours": limits.follow_up_hours,
         "repeat_window_days": limits.repeat_window_days,
         "routine_eta_minor_seconds": limits.eta_tolerance_seconds,
+        **({} if limits.eta_failed_after_hours is None else {"eta_failed_after_hours": limits.eta_failed_after_hours}),
         "deadline_minor_seconds": limits.deadline_tolerance_seconds,
         "port_timezones": {code: place.timezone for code, place in criteria.places.items()},
         "port_names": {code: place.name for code, place in criteria.places.items()},

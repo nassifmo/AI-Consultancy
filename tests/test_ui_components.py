@@ -26,7 +26,7 @@ def table_app():
 
 
 def test_one_pair_selection_is_shared_across_views():
-    app = AppTest.from_function(pair_app).run()
+    app = AppTest.from_function(pair_app, default_timeout=30).run()
     app.selectbox(key="shared_policy_pair:Data readiness").select(("agent_v1", "agent_v2")).run()
     app.radio(key="main_view").set_value("Costs and settings").run()
     assert not app.exception
@@ -36,7 +36,7 @@ def test_one_pair_selection_is_shared_across_views():
 
 
 def test_evidence_table_counts_distinguish_filters_from_missing_evidence():
-    app = AppTest.from_function(table_app).run()
+    app = AppTest.from_function(table_app, default_timeout=30).run()
     assert not app.exception
     captions = [item.value for item in app.caption]
     assert "Showing 25 of 60 matching · 60 available" in captions

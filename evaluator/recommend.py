@@ -32,7 +32,7 @@ from .decision_store import DecisionStore
 from .decisions import canonical_hash, verify_bundle
 from .exports import load_exports
 from .finance_package import load_run_bundle
-from .findings import Findings, open_questions, read_findings, sheet
+from .findings import Findings, open_questions, read_findings, sheet, wrong_times_without_a_limit
 from .prices import PriceReader, approved_prices, check, draft, private_path, read_sheet
 from .ranking import STATUS, STEPS, rank
 from .ranking_reader import RankingReader
@@ -124,6 +124,9 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
 
     say("5 of 5: writing the page")
     questions = open_questions(analysis, Verifier(data, policy, findings=findings), priced=prices or ())
+    if criteria.limits.eta_failed_after_hours is None and (waiting := wrong_times_without_a_limit(analysis)):
+        notes.append(f"In {waiting} enquiries the last reply gives a wrong arrival time, and nothing else keeps it open. One answer of the company "
+                     "can settle them: from how many hours on does such a reply count as failed? (eta_failed_after_hours in the criteria document)")
     files = {"causes.json": _json(causes), "ranking.json": _json(ranking), **({"value.json": _json(worth)} if worth else {})}
     proposal = _proposal(analysis, criteria, ranking, verify_bundle(bundle), files)
     pages = Pages(analysis, data, criteria, ranking, worth, causes, questions, state={

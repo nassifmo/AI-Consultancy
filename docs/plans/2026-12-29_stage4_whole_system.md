@@ -306,6 +306,7 @@ The order of section 8 already aims at what no model can fix, so it stays. Two t
 | Step | What | Settles |
 |---|---|---|
 | **3. Dates without an hour** (built, section 11) | As planned | 265 enquiries expected, 221 settled |
+| **3c. Limit for wrong arrival times** (built, section 12) | The company states from how many hours on a wrong time counts as failed | 86 enquiries, all failures that we did not find before |
 | **3b. Hosted comparison** (as soon as the credits are there) | Connect OpenRouter, ask the same short questions, first on the 104 test sentences, then on the two companies. Models: one small and one strong closed model, one large open model. Expected cost about $1 to $30 per model; the limit is agreed before the first call | Whether the 130 can be left to the model |
 | **4. Contacts that cannot be linked, cases without a recorded end** | As planned | 127 enquiries and every result in money |
 | **5. Customers who ask again** | As planned | 46 of 50 missed failures |
@@ -362,4 +363,40 @@ Step 3 found no new failure, although 16 replies give a date that is wrong by mo
 | Failures found now | 11 of 162 | 12 of 210 |
 | Failures found with the company's limit, at most | **49 of 162** | **60 of 210** |
 
-**Proposal, step 3c:** one new entry in the criteria document, "a reply whose arrival time is wrong by more than … hours counts as failed". Empty means not stated, and then nothing changes. It needs no AI and no new data. It decides what "failed" means, so the company must answer it, and we must agree before we build it.
+**Proposal, step 3c** (approved and built, section 12): one new entry in the criteria document, "a reply whose arrival time is wrong by more than … hours counts as failed". Empty means not stated, and then nothing changes. It needs no AI and no new data. It decides what "failed" means, so the company must answer it.
+
+## 12. Step 3c: from how many hours on does a wrong arrival time count as failed? (built 1 Jan 2027)
+
+**The rule.** The criteria document has one new entry, `eta_failed_after_hours`. A reply whose arrival time is wrong by more than this fails, and the enquiry with it if this is the last reply.
+
+- **Empty means not stated.** Then nothing changes: the result stays unknown. The result page now says how many enquiries wait only for this answer (12 in the demo), and the sheet of open checks names it as the reason.
+- **Only what is proven counts.** For a date without an hour we use the low end of the error. "17 March" against a record of 16 March 10:00 is wrong by at least 14 hours, so a limit of 6 hours fails it and a limit of 24 does not.
+- **Small differences stay open.** Between the accepted difference (`eta_tolerance_seconds`) and the limit, the company has said neither "fine" nor "failed".
+- **It holds for every reply**, also when the customer only asked "before or after 11:00" and got the right side.
+- **No double price.** The hours of error are already on their own line. The enquiry then does not count again as "not solved".
+- It is a failure, but not one of the company's critical failures.
+
+### Results
+
+The same four companies and saved readings as in step 3. The limit is 6 hours, the number in the same companies' price sentence.
+
+| | Seed 20000, step 3 | Now | Seed 21000, step 3 | **Now** |
+|---|---|---|---|---|
+| **Failures found** | 11 of 162 | 49 of 162 | 12 of 210 | **60 of 210** |
+| Failures still unknown | 88 | 50 | 128 | **80** |
+| Failures counted as solved | 63 | 63 | 70 | **70** |
+| Right verdict | 977 (67%) | 1,015 (69%) | 940 (61%) | **988 (65%)** |
+| Unknown | 405 (28%) | 367 (25%) | 504 (33%) | **456 (30%)** |
+| False alarms | 16 | 16 | 16 | **16** |
+
+**Another limit finds another number.** Failures that the limit adds:
+
+| Limit | 2 hours | 6 hours | 12 hours | 24 hours | 48 hours |
+|---|---|---|---|---|---|
+| Seed 20000 | 40 | 38 | 35 | 23 | 0 |
+| Seed 21000 | 50 | 48 | 48 | 26 | 0 |
+
+- **What this does not show.** Our answer key calls every wrong arrival time a failure, also one of 3 hours. So "no new false alarm" shows that the errors were read and calculated correctly. It does not show that 6 hours is the right limit. Only the company can say that.
+- The generator makes errors of up to about two days, and most are larger than 12 hours. Real errors can be spread differently.
+- **Most failures are still not found:** 150 of 210. In 111 of these the customer asked again, which is step 5.
+- **Old results:** 112 of 119 files are the same. In the other 7 no verdict and no number changed, only the explanation of an open reply (and the fingerprint of the program).

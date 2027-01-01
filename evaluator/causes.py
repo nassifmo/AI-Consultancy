@@ -228,6 +228,8 @@ class Diagnosis:
     def _eta_failed(self, check):
         if check is None or check.get("status") == "not_applicable":
             return False
+        if check.get("failed_after_hours") is not None:  # beyond the company's own limit
+            return True
         error = (check.get("eta_error_range_seconds") or [check.get("eta_error_seconds")])[0]  # its low end is proven
         if error is None or self.tolerance is None:
             return check.get("status") == "unmet"

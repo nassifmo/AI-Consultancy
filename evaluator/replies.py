@@ -14,7 +14,7 @@ from .claim_reader import MAX_MESSAGE_CHARS, EtaReading, read_span_end
 from .eta_claims import (DAY_SECONDS, arrival_from_sentences, conflicting_eta_passage, eta_disagreement, quoted_eta,
                          requested_eta_response, sent_eta, stated_day)
 from .exports import reference
-from .grading import NONE
+from .grading import ETA_NOT_SETTLED, NONE
 from .sentence_reader import read_sentences
 from .sources import parse_container_refs
 from .stated_times import WholeDay, stated_times
@@ -433,6 +433,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
 
     checks = []
     record_checks = []
+    failed_after, too_far, wrong_by_unsettled = settings.get("eta_failed_after_hours"), False, False
 
     def says_nothing(refs, *, expected):
         """A person read the reply: it makes no such statement, so none can be wrong. Where the customer may have
@@ -521,14 +522,14 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         eta_match = None
         exact_eta = None
         if observed is not None and snapshot.eta is not None:
-            deviation = abs(observed.error(snapshot.eta)[1] if whole_day else (observed - snapshot.eta).total_seconds())
+            nearest, farthest = map(abs, observed.error(snapshot.eta) if whole_day else [(observed - snapshot.eta).total_seconds()] * 2)
             exact_eta = _matches_display(observed, snapshot.eta, precision)
             if whole_day:
                 eta_result["day_fits_record"] = exact_eta
             if exact_eta:
                 eta_match = True
             elif (not planned and enquiry.get("enquiry_type") == "status"
-                  and not TIMING_CONSTRAINT.search(question) and deviation <= settings["routine_eta_minor_seconds"]):
+                  and not TIMING_CONSTRAINT.search(question) and farthest <= settings["routine_eta_minor_seconds"]):
                 eta_match = True
                 eta_result["context_impact"] = "minor"
         if planned:
@@ -550,18 +551,26 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                 "passed": decision_pass, "context_impact": "material", "refs": eta_result["refs"],
             }
             checks.append(decision_pass)
+        if exact_eta is False and failed_after is not None and nearest > failed_after * 3600:
+            # The company's own limit. Of a date without an hour only the proven part of the error counts.
+            too_far, eta_match = True, False
+            eta_result.update(failed_after_hours=failed_after, context_impact="material")
         result.evidence["coordination_eta" if planned else "eta_accuracy"] = eta_result
         checks.append(eta_match)
         record_checks.append(exact_eta)
+        wrong_by_unsettled = eta_match is None and exact_eta is False
     result.refs.extend(ref for ref in dict.fromkeys(snapshot.status_refs + snapshot.eta_refs) if ref not in result.refs)
     if eta_response == "omitted":
         result.verdict = "failed"
         result.reason = "The sent reply did not answer the customer's arrival-time question."
     elif False in checks:
         result.verdict = "failed"
-        result.reason = "The sent reply contradicted a verified status, action or decision."
+        result.reason = (f"The arrival time in the reply is wrong by more than {failed_after:g} hours." if too_far and checks.count(False) == 1
+                         else "The sent reply contradicted a verified status, action or decision.")
     elif checks and all(check is True for check in checks):
         result.verdict = "supported"
+    elif checks.count(None) == 1 and wrong_by_unsettled:
+        result.reason = ETA_NOT_SETTLED
     elif result.disagreements:
         result.reason = "The fixed rules and the AI read this reply differently. A person needs to decide."
     else:
