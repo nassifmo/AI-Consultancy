@@ -12,6 +12,7 @@ from datagen import crm_export
 from evaluator.analysis import analyze_loaded
 from evaluator.claim_reader import OllamaClaimReader
 from evaluator.exports import NOT_JUDGED, load_exports
+from evaluator.sentence_reader import EXPECTED, HAPPENED, NONE, Questions
 from evaluator.verification import Verifier
 from fields import get_field
 from pilot.salesforce import convert
@@ -200,6 +201,42 @@ def test_a_past_arrival_is_a_second_statement_and_not_an_estimate():
     assert [(claim.status, claim.subject) for claim in reader(row["message_text"]).status_claims] == [("discharged", "shipment"), ("arrived", "shipment")]
     reading = reader.interpret_eta("When?", row["message_text"])
     assert (reading.intent, reading.response, reading.reply_quote) == ("arrival_time", "unknown", None)
+
+
+def test_the_perfect_reader_answers_the_short_questions_from_the_written_sentences():
+    row = {"message_text": "Dear Sam, Unloading of BKG1 is finished. It arrived on 3 March.\nThank you.", "status_text": "Unloading of BKG1 is finished.",
+           "eta_text": "It arrived on 3 March.", "claimed_status": "discharged", "claimed_eta": "2026-03-03T10:00:00+00:00", "shipment_reference": "BKG1"}
+    asked = Questions(get_field())
+
+    def answers(reader, sentence):
+        return [reader.short_answer(question, "masked", sentence) for question in (asked.status, asked.confirm_status("arrived"), asked.time, asked.nothing)]
+
+    past = company_files.PerfectReader([{**row, "reports_arrival": True}], get_field())
+    assert answers(past, "Dear Sam, Unloading of BKG1 is finished.")[:2] == ["discharged", "no"]
+    assert answers(past, "It arrived on 3 March.") == ["arrived", "yes", HAPPENED, "no"]
+    due = company_files.PerfectReader([{**row, "reports_arrival": False}], get_field())
+    assert answers(due, "It arrived on 3 March.") == [NONE, "no", EXPECTED, "yes"] and answers(due, "Thank you.")[0] == NONE
+
+
+def test_the_reading_is_counted_apart_from_the_verdict():
+    known = {"claimed_status": "discharged", "claimed_eta": "2026-03-03T10:00:00+00:00", "eta_precision": "exact", "language": "fr", "eta_text": "Arrived."}
+    truth = SimpleNamespace(answers={name: known for name in "abcd"})
+
+    def result(name, findings, time, match="met"):
+        reply = {"response_id": name, "reply_claims": {"findings": [{"kind": "status", **one} for one in findings]}}
+        return {"criteria": {"eta_accuracy": {"observed_at": time}}, "verification": {
+            "initial_reply": reply, "last_reply": dict(reply), "replies": [{"response_id": name, "criteria": {"shipment_identity": {"status": match}}}]}}
+
+    arrived, off = {"value": "arrived"}, {"value": "discharged"}
+    analysis = {"enquiries": [
+        result("a", [off, arrived], "2026-03-03T11:00:00+01:00"),      # the arrival has passed, so both statements are true
+        result("b", [off, {"value": "unclear", "review": True}], None),
+        result("c", [{"value": "loaded"}], "2026-03-04T10:00:00+00:00"),
+        result("d", [off], None, match="unknown"),                      # nobody knows which shipment was meant: not counted
+    ]}
+    assert company_files.reading(analysis, truth, dict.fromkeys("abcd", "2026-03-05T10:00:00+00:00")) == {
+        "exact time, fr, open": 1, "exact time, fr, right": 1, "exact time, fr, wrong": 1,
+        "status, fr, open": 1, "status, fr, right": 1, "status, fr, wrong": 1}
 
 
 def test_a_solved_enquiry_shows_which_stated_facts_were_never_checked():

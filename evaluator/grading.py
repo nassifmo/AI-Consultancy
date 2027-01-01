@@ -68,6 +68,7 @@ def _distance(specification: dict, record: dict) -> dict:
             "readers_disagree": "The fixed rules and the AI read the arrival estimate differently.",
             "no_eta_in_sent_message": "The sent message does not supply an identifiable ETA.",
         }.get(record.get("eta_claim_basis"), "The quoted and reference times both need known UTC offsets.")
+        reason = record.get("open_because") or reason
         if observed is not None:
             reason = NO_RECORDED_TIME
         return {**_unknown(reason), **claim}

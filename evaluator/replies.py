@@ -11,10 +11,13 @@ from fields import setup_for
 from .claim_checks import (action_terms, historical_benchmark, mentions_action, mentions_status, review_claims,
                            status_disagreements, status_terms)
 from .claim_reader import MAX_MESSAGE_CHARS, EtaReading, read_span_end
-from .eta_claims import conflicting_eta_passage, eta_disagreement, quoted_eta, requested_eta_response, sent_eta
+from .eta_claims import (arrival_from_sentences, conflicting_eta_passage, eta_disagreement, quoted_eta, requested_eta_response,
+                         sent_eta)
 from .exports import reference
 from .grading import NONE
+from .sentence_reader import read_sentences
 from .sources import parse_container_refs
+from .stated_times import stated_times
 
 
 TIMING_CONSTRAINT = re.compile(r"\b(pickup|deadline|cutoff|appointment|before|after|by \d)\b", re.IGNORECASE)
@@ -107,6 +110,17 @@ def interpret_exchange(reader, question, message):
         # lie inside the read part.
         reading = EtaReading(state="needs_review")
     return reading, span
+
+
+def _place_roles(shipment, settings, setup):
+    """Every configured place name with its role for this item, so that the AI need not know geography."""
+    roles = {}
+    for code, name in settings.get("port_names", {}).items():
+        role = (setup.place_roles[1] if code == shipment.get("destination") else setup.place_roles[0] if code == shipment.get("origin")
+                else "another place")
+        for each in (name, *settings.get("port_other_names", {}).get(code, ())):
+            roles[each] = role
+    return roles
 
 
 def _apply_eta_interpretation(reading, known, explicit):
@@ -353,6 +367,22 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
     port_name = settings.get("port_names", {}).get(port)
     port_timezone = settings["port_timezones"].get(port)
     observed, precision, eta_basis = sent_eta(message, sent, port_name, port_timezone, setup)
+    legacy = claim_reader is None and historical_benchmark(data)
+    named = any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", message, re.IGNORECASE)
+                for name in (port_name, *settings.get("port_other_names", {}).get(port, ())) if name)
+    times = stated_times(message, sent, port_timezone if named else None, settings.get("day_first"))
+    # An exact statement about one unit is compared with the records of that unit, its time included.
+    unit_result = (setup.unit_check(data, tracking, target, question, message, sent, port, port_name)
+                   if setup.unit_check and not legacy else None)
+    by_sentence, open_time = None, None
+    if callable(getattr(claim_reader, "short_answer", None)) and len(message) <= MAX_MESSAGE_CHARS:
+        by_sentence = read_sentences(claim_reader, message, times, setup, references=tracking.references_in_text(message),
+                                     places=_place_roles(target.shipment, settings, setup))
+        observed, precision, eta_basis, open_time = arrival_from_sentences(
+            by_sentence, (observed, precision, eta_basis), port_name, setup)
+    elif eta_basis == "no_eta_in_sent_message" and not legacy and times and unit_result is None:
+        eta_basis = "sent_eta_needs_review"  # a time that nobody read keeps the reply open
+        open_time = times[0].problem or "The reply gives a time that is not checked: no rule knows what it stands for."
     structured = (data.time("responses", reply["claimed_eta"]) if reply.get("claimed_eta") else
                   data.time("agent_runs", eta_claim) if run is not None else None)
     known_response = requested_eta_response(message, eta_basis, setup)
@@ -362,15 +392,17 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
         if eta_span is not None:
             result.eta_interpretation["read_span"] = eta_span
     result.requested_eta = _apply_eta_interpretation(reading, known_response, explicit_eta_request(enquiry, setup))
-    if disputed := eta_disagreement(known_response, observed, reading, message, sent, port_name, port_timezone):
+    if disputed := eta_disagreement(known_response, observed, reading, message, sent, port_name, port_timezone, times):
         result.disagreements.append(disputed)
         result.requested_eta["state"] = "unknown"  # the AI saw an arrival request, so this record exists
         observed, precision, eta_basis = None, None, "readers_disagree"
     eta_text = result.requested_eta is not None
-    legacy = claim_reader is None and historical_benchmark(data)
     eta_response = (result.requested_eta or {}).get("state")
     non_answer = eta_response in {"omitted", "declared_unavailable"}
-    if eta_text and eta_response == "provided" and known_response == "unknown":
+    if eta_text and eta_response == "provided" and known_response == "unknown" and by_sentence is not None:
+        # The reply gives an arrival time, but its sentences do not settle which one. One quote alone does not either.
+        eta_basis = "sent_eta_needs_review"
+    elif eta_text and eta_response == "provided" and known_response == "unknown":
         observed, precision, eta_basis = quoted_eta(reading.reply_quote, message, sent, port_name, port_timezone, setup)
         if conflicting_eta_passage(message, port_name, setup):
             eta_response = result.requested_eta["state"] = "unknown"
@@ -425,7 +457,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
     if not legacy:
         if claim_reader is not None:
             result.reply_claims = review_claims(
-                claim_reader, data, tracking, target, enquiry, reply, sent, settings, cases, histories,
+                claim_reader, data, tracking, target, enquiry, reply, sent, settings, cases, histories, by_sentence,
             )
             if result.reply_claims["state"] != "extracted":
                 checks.append(None)
@@ -437,8 +469,6 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
             result.evidence["shipment_identity"] = {"passed": False, "refs": result.refs.copy()}
         result.action_in_scope = mentions_action(message) or any(f["kind"] == "action" for f in findings)
         result.status_in_scope |= any(f["kind"] == "status" for f in findings)
-        unit_result = (setup.unit_check(data, tracking, target, question, message, sent, port, port_name)
-                       if setup.unit_check else None)
         for needed, kind, criterion, terms in (
             (result.status_in_scope, "status", "milestone_status", partial(status_terms, setup=setup)),
             (result.action_in_scope, "action", "sent_action_claim", action_terms),
@@ -467,7 +497,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                 checks.append(passed)
                 record_checks.append(passed)
     if result.eta_in_scope:
-        disagrees = (eta_basis in {"sent_message", "ai_quote"} and structured is not None
+        disagrees = (eta_basis in {"sent_message", "ai_quote", "ai_sentence"} and structured is not None
                      and not _matches_display(observed, structured, precision))
         eta_result = {
             "observed_at": observed.isoformat() if observed is not None else None,
@@ -476,6 +506,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
             "eta_claim_basis": eta_basis,
             "eta_display_precision_seconds": precision,
             "structured_eta_disagrees": disagrees,
+            **({"open_because": open_time} if open_time and observed is None else {}),
         }
         if disagrees:
             eta_result["structured_eta_at"] = structured.isoformat()

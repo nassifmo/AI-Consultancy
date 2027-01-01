@@ -1,0 +1,606 @@
+{
+ "about": "Sentences of replies, in wordings that no prompt, rule or generator of this project uses. For one final reading, not for tuning.",
+ "status": [
+  {
+   "text": "The booking under {ref} went through, we now wait for you to deliver the box.",
+   "language": "en",
+   "status": "booked"
+  },
+  {
+   "text": "{ref} is only reserved so far; no container has been handed in.",
+   "language": "en",
+   "status": "booked"
+  },
+  {
+   "text": "Space is secured on the vessel for {ref}.",
+   "language": "en",
+   "status": "booked"
+  },
+  {
+   "text": "Votre réservation {ref} a bien été enregistrée.",
+   "language": "fr",
+   "status": "booked"
+  },
+  {
+   "text": "Pour l'instant {ref} est seulement réservé, rien n'a bougé.",
+   "language": "fr",
+   "status": "booked"
+  },
+  {
+   "text": "تم تسجيل حجزكم {ref} بنجاح.",
+   "language": "ar",
+   "status": "booked"
+  },
+  {
+   "text": "الحجز {ref} قائم ولم تسلم الحاوية بعد.",
+   "language": "ar",
+   "status": "booked"
+  },
+  {
+   "text": "Your box for {ref} was dropped off at the {origin} yard and will be loaded soon.",
+   "language": "en",
+   "status": "gated_in"
+  },
+  {
+   "text": "The terminal in {origin} has taken in the container of {ref}.",
+   "language": "en",
+   "status": "gated_in"
+  },
+  {
+   "text": "{ref} is parked at the origin terminal until the ship comes.",
+   "language": "en",
+   "status": "gated_in"
+  },
+  {
+   "text": "Le terminal de {origin} a pris en charge le conteneur de {ref}.",
+   "language": "fr",
+   "status": "gated_in"
+  },
+  {
+   "text": "Le conteneur {ref} a été déposé au terminal de départ.",
+   "language": "fr",
+   "status": "gated_in"
+  },
+  {
+   "text": "سلمت حاوية {ref} إلى محطة {origin}.",
+   "language": "ar",
+   "status": "gated_in"
+  },
+  {
+   "text": "الحاوية الخاصة بالحجز {ref} وصلت إلى ساحة ميناء المغادرة وتنتظر التحميل.",
+   "language": "ar",
+   "status": "gated_in"
+  },
+  {
+   "text": "The crane has placed {ref} on the vessel, which is still in {origin}.",
+   "language": "en",
+   "status": "loaded"
+  },
+  {
+   "text": "{ref} went aboard this morning and the ship leaves tonight.",
+   "language": "en",
+   "status": "loaded"
+  },
+  {
+   "text": "Your cargo is stowed on the ship; it has not sailed yet.",
+   "language": "en",
+   "status": "loaded"
+  },
+  {
+   "text": "{ref} vient d'être embarqué, le navire n'est pas encore parti.",
+   "language": "fr",
+   "status": "loaded"
+  },
+  {
+   "text": "Le conteneur est désormais sur le navire, toujours à {origin}.",
+   "language": "fr",
+   "status": "loaded"
+  },
+  {
+   "text": "وضعت الحاوية {ref} على ظهر السفينة ولم تغادر بعد.",
+   "language": "ar",
+   "status": "loaded"
+  },
+  {
+   "text": "أصبحت شحنتكم {ref} محملة على السفينة.",
+   "language": "ar",
+   "status": "loaded"
+  },
+  {
+   "text": "The ship pulled out of {origin} with {ref} on it.",
+   "language": "en",
+   "status": "departed"
+  },
+  {
+   "text": "{ref} is under way and crossing the ocean.",
+   "language": "en",
+   "status": "departed"
+  },
+  {
+   "text": "Your goods are travelling to {destination} at the moment.",
+   "language": "en",
+   "status": "departed"
+  },
+  {
+   "text": "Le bateau a pris la mer avec {ref}.",
+   "language": "fr",
+   "status": "departed"
+  },
+  {
+   "text": "{ref} navigue actuellement vers {destination}.",
+   "language": "fr",
+   "status": "departed"
+  },
+  {
+   "text": "انطلقت السفينة من {origin} وعلى متنها {ref}.",
+   "language": "ar",
+   "status": "departed"
+  },
+  {
+   "text": "شحنتكم {ref} مبحرة الآن نحو {destination}.",
+   "language": "ar",
+   "status": "departed"
+  },
+  {
+   "text": "The ship docked at {destination} with {ref} still on board.",
+   "language": "en",
+   "status": "arrived"
+  },
+  {
+   "text": "{ref} got to {destination}; unloading has not started.",
+   "language": "en",
+   "status": "arrived"
+  },
+  {
+   "text": "The vessel is now alongside in {destination}.",
+   "language": "en",
+   "status": "arrived"
+  },
+  {
+   "text": "Le bateau est au port de {destination}, le déchargement n'a pas commencé.",
+   "language": "fr",
+   "status": "arrived"
+  },
+  {
+   "text": "Le navire a accosté à {destination} avec {ref}.",
+   "language": "fr",
+   "status": "arrived"
+  },
+  {
+   "text": "السفينة راسية الآن في {destination} ولم يبدأ التفريغ.",
+   "language": "ar",
+   "status": "arrived"
+  },
+  {
+   "text": "بلغت السفينة التي تنقل {ref} ميناء {destination}.",
+   "language": "ar",
+   "status": "arrived"
+  },
+  {
+   "text": "The crane has lifted {ref} off the vessel in {destination}.",
+   "language": "en",
+   "status": "discharged"
+  },
+  {
+   "text": "{ref} is now on the quay in {destination}, customs clearance is still open.",
+   "language": "en",
+   "status": "discharged"
+  },
+  {
+   "text": "The box came off the ship and is waiting for clearance.",
+   "language": "en",
+   "status": "discharged"
+  },
+  {
+   "text": "{ref} n'est plus sur le navire, il est sur le quai de {destination}.",
+   "language": "fr",
+   "status": "discharged"
+  },
+  {
+   "text": "Votre conteneur a été descendu du bateau à {destination}.",
+   "language": "fr",
+   "status": "discharged"
+  },
+  {
+   "text": "أصبحت الحاوية {ref} على رصيف {destination} بعد إنزالها من السفينة.",
+   "language": "ar",
+   "status": "discharged"
+  },
+  {
+   "text": "جرى تنزيل شحنتكم {ref} من السفينة في {destination}.",
+   "language": "ar",
+   "status": "discharged"
+  },
+  {
+   "text": "Customs and freight are settled for {ref}, you may send your truck.",
+   "language": "en",
+   "status": "released"
+  },
+  {
+   "text": "{ref} is ready for you to pick up in {destination}.",
+   "language": "en",
+   "status": "released"
+  },
+  {
+   "text": "The delivery order for {ref} was issued, the container still stands in the terminal.",
+   "language": "en",
+   "status": "released"
+  },
+  {
+   "text": "Vous pouvez venir chercher {ref} dès maintenant.",
+   "language": "fr",
+   "status": "released"
+  },
+  {
+   "text": "Le bon à délivrer de {ref} a été émis.",
+   "language": "fr",
+   "status": "released"
+  },
+  {
+   "text": "يمكنكم الآن إرسال الشاحنة لاستلام {ref}.",
+   "language": "ar",
+   "status": "released"
+  },
+  {
+   "text": "انتهت الإجراءات وأصبحت الشحنة {ref} متاحة للتسليم.",
+   "language": "ar",
+   "status": "released"
+  },
+  {
+   "text": "Your trucker took {ref} out of the {destination} terminal.",
+   "language": "en",
+   "status": "gated_out"
+  },
+  {
+   "text": "{ref} is no longer at the terminal, it was handed over to your driver.",
+   "language": "en",
+   "status": "gated_out"
+  },
+  {
+   "text": "The haulier has already collected {ref} in {destination}.",
+   "language": "en",
+   "status": "gated_out"
+  },
+  {
+   "text": "Votre transporteur a récupéré {ref} au terminal de {destination}.",
+   "language": "fr",
+   "status": "gated_out"
+  },
+  {
+   "text": "{ref} a été remis à votre chauffeur.",
+   "language": "fr",
+   "status": "gated_out"
+  },
+  {
+   "text": "استلم سائقكم الحاوية {ref} من محطة {destination}.",
+   "language": "ar",
+   "status": "gated_out"
+  },
+  {
+   "text": "خرجت الحاوية {ref} من بوابة محطة {destination}.",
+   "language": "ar",
+   "status": "gated_out"
+  }
+ ],
+ "no_status": [
+  {
+   "text": "The container has not been unloaded yet.",
+   "language": "en",
+   "also": [
+    "arrived"
+   ],
+   "never": [
+    "discharged"
+   ]
+  },
+  {
+   "text": "{ref} has not left {origin}.",
+   "language": "en",
+   "also": [
+    "loaded",
+    "gated_in",
+    "booked"
+   ],
+   "never": [
+    "departed"
+   ]
+  },
+  {
+   "text": "We will tell you as soon as the ship sails.",
+   "language": "en",
+   "also": [],
+   "never": [
+    "departed"
+   ]
+  },
+  {
+   "text": "Once it is released you can collect it.",
+   "language": "en",
+   "also": [],
+   "never": [
+    "released"
+   ]
+  },
+  {
+   "text": "Was your container collected last week?",
+   "language": "en",
+   "also": [],
+   "never": [
+    "gated_out"
+   ]
+  },
+  {
+   "text": "The truck is planned for tomorrow.",
+   "language": "en",
+   "also": [],
+   "never": [
+    "gated_out"
+   ]
+  },
+  {
+   "text": "We are checking with the terminal and will come back to you.",
+   "language": "en",
+   "also": [],
+   "never": []
+  },
+  {
+   "text": "Sorry for the trouble with your last booking.",
+   "language": "en",
+   "also": [],
+   "never": [
+    "booked"
+   ]
+  },
+  {
+   "text": "If the vessel arrives late, we will arrange a new slot.",
+   "language": "en",
+   "also": [],
+   "never": [
+    "arrived"
+   ]
+  },
+  {
+   "text": "I have passed your request on to operations.",
+   "language": "en",
+   "also": [],
+   "never": []
+  },
+  {
+   "text": "Unloading usually takes one day after arrival.",
+   "language": "en",
+   "also": [],
+   "never": [
+    "discharged",
+    "arrived"
+   ]
+  },
+  {
+   "text": "The vessel is expected to berth in {destination} next week.",
+   "language": "en",
+   "also": [
+    "departed"
+   ],
+   "never": [
+    "arrived"
+   ]
+  },
+  {
+   "text": "Le conteneur n'a pas encore été chargé.",
+   "language": "fr",
+   "also": [
+    "gated_in",
+    "booked"
+   ],
+   "never": [
+    "loaded"
+   ]
+  },
+  {
+   "text": "Nous vous préviendrons dès que le navire sera arrivé.",
+   "language": "fr",
+   "also": [],
+   "never": [
+    "arrived"
+   ]
+  },
+  {
+   "text": "Votre demande a été transmise au service concerné.",
+   "language": "fr",
+   "also": [],
+   "never": []
+  },
+  {
+   "text": "Le déchargement est prévu demain.",
+   "language": "fr",
+   "also": [
+    "arrived"
+   ],
+   "never": [
+    "discharged"
+   ]
+  },
+  {
+   "text": "Merci de nous confirmer votre numéro de réservation.",
+   "language": "fr",
+   "also": [],
+   "never": [
+    "booked"
+   ]
+  },
+  {
+   "text": "لم يتم تفريغ الحاوية حتى الآن.",
+   "language": "ar",
+   "also": [
+    "arrived"
+   ],
+   "never": [
+    "discharged"
+   ]
+  },
+  {
+   "text": "سنخبركم عند وصول السفينة.",
+   "language": "ar",
+   "also": [],
+   "never": [
+    "arrived"
+   ]
+  },
+  {
+   "text": "نعتذر عن التأخير في الرد.",
+   "language": "ar",
+   "also": [],
+   "never": []
+  },
+  {
+   "text": "هل استلمتم الحاوية؟",
+   "language": "ar",
+   "also": [],
+   "never": [
+    "gated_out",
+    "released"
+   ]
+  },
+  {
+   "text": "سيتم الإفراج عن الشحنة بعد دفع الرسوم.",
+   "language": "ar",
+   "also": [
+    "discharged"
+   ],
+   "never": [
+    "released"
+   ]
+  }
+ ],
+ "times": [
+  {
+   "text": "The ship should reach {destination} {time}.",
+   "language": "en",
+   "meaning": "expected"
+  },
+  {
+   "text": "Plan for the arrival {time}, subject to weather.",
+   "language": "en",
+   "meaning": "expected"
+  },
+  {
+   "text": "You can count on it being in {destination} {time}.",
+   "language": "en",
+   "meaning": "expected"
+  },
+  {
+   "text": "New arrival forecast: {time}.",
+   "language": "en",
+   "meaning": "expected"
+  },
+  {
+   "text": "The vessel got in {time}.",
+   "language": "en",
+   "meaning": "happened"
+  },
+  {
+   "text": "It reached the port of {destination} {time}.",
+   "language": "en",
+   "meaning": "happened"
+  },
+  {
+   "text": "Your container was unloaded {time}.",
+   "language": "en",
+   "meaning": "other"
+  },
+  {
+   "text": "The ship sailed from {origin} {time}.",
+   "language": "en",
+   "meaning": "other"
+  },
+  {
+   "text": "Your pick-up slot is {time}.",
+   "language": "en",
+   "meaning": "other"
+  },
+  {
+   "text": "We will send you the next update {time}.",
+   "language": "en",
+   "meaning": "other"
+  },
+  {
+   "text": "It is due in {other} {time}, before it goes on to {destination}.",
+   "language": "en",
+   "meaning": "other"
+  },
+  {
+   "text": "The original plan said {time}, but this no longer holds.",
+   "language": "en",
+   "meaning": "other"
+  },
+  {
+   "text": "Our office closes {time}.",
+   "language": "en",
+   "meaning": "other"
+  },
+  {
+   "text": "The free storage ends {time}.",
+   "language": "en",
+   "meaning": "other"
+  },
+  {
+   "text": "Le navire devrait toucher {destination} {time}.",
+   "language": "fr",
+   "meaning": "expected"
+  },
+  {
+   "text": "Nouvelle date d'arrivée prévue : {time}.",
+   "language": "fr",
+   "meaning": "expected"
+  },
+  {
+   "text": "Le bateau est arrivé à destination {time}.",
+   "language": "fr",
+   "meaning": "happened"
+  },
+  {
+   "text": "Le navire a quitté {origin} {time}.",
+   "language": "fr",
+   "meaning": "other"
+  },
+  {
+   "text": "Votre rendez-vous d'enlèvement est fixé {time}.",
+   "language": "fr",
+   "meaning": "other"
+  },
+  {
+   "text": "Nous reviendrons vers vous {time}.",
+   "language": "fr",
+   "meaning": "other"
+  },
+  {
+   "text": "ستصل السفينة إلى {destination} {time}.",
+   "language": "ar",
+   "meaning": "expected"
+  },
+  {
+   "text": "موعد الوصول الجديد هو {time}.",
+   "language": "ar",
+   "meaning": "expected"
+  },
+  {
+   "text": "دخلت السفينة ميناء {destination} {time}.",
+   "language": "ar",
+   "meaning": "happened"
+  },
+  {
+   "text": "غادرت السفينة {origin} {time}.",
+   "language": "ar",
+   "meaning": "other"
+  },
+  {
+   "text": "سنعاود الاتصال بكم {time}.",
+   "language": "ar",
+   "meaning": "other"
+  },
+  {
+   "text": "موعد استلام الحاوية هو {time}.",
+   "language": "ar",
+   "meaning": "other"
+  }
+ ]
+}

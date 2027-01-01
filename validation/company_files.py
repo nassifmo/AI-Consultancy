@@ -34,6 +34,7 @@ from evaluator.analysis import analyze_loaded
 from evaluator.claim_reader import BoundedClaimReader, EtaReading, OllamaClaimReader, ReplyClaims, StatusClaim
 from evaluator.company_criteria import load_criteria, policy_for
 from evaluator.exports import NOT_JUDGED, load_exports
+from evaluator.sentence_reader import EXPECTED, HAPPENED, NONE, sentences
 from evaluator.value import value
 from fields import get_field
 from pilot.salesforce import convert
@@ -112,6 +113,25 @@ class PerfectReader(BoundedClaimReader):
     def __init__(self, replies, setup):
         super().__init__("none", max_reads=self.max_reads_allowed, setup=setup)
         self.known = {" ".join(row["message_text"].split()): row for row in replies}
+        self.sentences = {}  # sentence -> (the status that it states, what its time stands for)
+        for row in replies:
+            for start, end in sentences(row["message_text"]):
+                sentence = " ".join(row["message_text"][start:end].split())
+                if row["claimed_status"] and row["status_text"] and self._same(sentence, row["status_text"]):
+                    self.sentences[sentence] = (row["claimed_status"], None)
+                elif row["claimed_eta"] and row["eta_text"] and self._same(sentence, row["eta_text"]):
+                    self.sentences[sentence] = ("arrived", HAPPENED) if row["reports_arrival"] else (NONE, EXPECTED)
+
+    @staticmethod
+    def _same(sentence, passage):
+        """Whether one of them holds the other: a greeting may stand before it, and a passage may have two sentences."""
+        sentence, passage = sentence.rstrip(". "), " ".join(passage.split()).rstrip(". ")
+        return passage in sentence or sentence in passage
+
+    def short_answer(self, question, sentence, original):
+        status, time = self.sentences.get(" ".join(original.split()), (NONE, None))
+        return {"status": status, "time": time or HAPPENED, "confirm_time": "yes", "nothing": "yes" if status == NONE else "no",
+                "confirm_status": "yes" if question.about == status else "no"}[question.kind]
 
     def _subject(self, sentence):
         """The thing that the sentence speaks about, in the names of the field setup. A booking number alone names the shipment."""
@@ -149,11 +169,13 @@ def rows(path):
 
 
 def write_criteria(path):
-    """The example document, with the names of all ports so that a local time in a reply can be understood."""
+    """The example document, with the names of all ports in the languages of the replies and the order of day and month."""
     zones = {"LBBEY": "Asia/Beirut", "AEJEA": "Asia/Dubai", "SAJED": "Asia/Riyadh", "EGPSD": "Africa/Cairo", "FRMRS": "Europe/Paris",
              "CNSHA": "Asia/Shanghai", "SGSIN": "Asia/Singapore", "NLRTM": "Europe/Amsterdam"}
     entries = yaml.safe_load((ROOT / "fields" / "shipping" / "criteria.example.yaml").read_text(encoding="utf-8"))
-    entries["places"] = {code: {"name": crm_export.PORTS[code][0], "timezone": zone} for code, zone in zones.items()}
+    entries["places"] = {code: {"name": crm_export.PORTS[code][0], "timezone": zone, "also": list(crm_export.PORTS[code][1:])}
+                         for code, zone in zones.items()}
+    entries["day_first"] = True  # the question that a company has to answer before 03/04 can be read
     path.write_text(yaml.safe_dump(entries, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
@@ -345,32 +367,38 @@ def measure(folder, world, level, who, model, readings):
             "asked_again": truth.rows[known["enquiry_id"]]["repeat_contact"] == "True",
             "why": why_open(result) if verdict == "unknown" else [],
             "never_checked": never_checked(result, truth.answers[result["verification"]["last_reply"]["response_id"]]) if verdict == "solved" else []})
-    return {"level": level, "reader": who, "seconds": round(time.time() - start, 1), "cases": report["customer_cases"],
+    read = reading(analysis, truth, {row["response_id"]: row["sent_at"] for row in data.tables["responses"]}) if who == "local AI" else None
+    return {"level": level, "reader": who, "reading": read, "seconds": round(time.time() - start, 1), "cases": report["customer_cases"],
             "not_judged": report["needs_review_by_reason"], "contacts": contacts, "worth": worth,
             "comparisons": {f"{one['comparator']} to {one['candidate']}": one["validation"]["status"] for one in analysis["comparison_records"]}}
 
 
-def reading_errors(folder, model, readings):
-    """The model against the answer key, reply by reply, before any rule of ours.
+def reading(analysis, truth, sent_at):
+    """What the AI and the checks on its answers made of each status and exact time, against the answer key.
 
-    A reply such as "Unloading is finished. It arrived on 7 February." states two things. Both are right.
+    ``open`` is a sentence without two equal answers, or one that our word lists contradict. A reply such as "Unloading is
+    finished. It arrived on 7 February." states two things. Both are right. The results keep the time that was read for the
+    first reply only, so times are counted there.
     """
-    truth, reader = CaseTruth(folder), SavedReplies(model, max_reads=SavedReplies.max_reads_allowed, setup=get_field()).keep(readings, ask=False)
     found = Counter()
-    for row in rows(folder / "3, every file" / "exports" / "responses.csv"):
-        known = truth.answers[row["response_id"]]
-        if not known["claimed_status"]:
-            continue
-        read = reader(row["message_text"])
-        if reader.missing:  # never shown to the model, because the shipment was unknown
-            reader.missing = 0
-            continue
-        stated = {claim.status for claim in read.status_claims
-                  if not (claim.status == "arrived" != known["claimed_status"] and reports_arrival(known, row["sent_at"])
-                          and " ".join(claim.quote.split()).strip(" .") in " ".join(known["eta_text"].split()))}
-        found[known["language"], "right" if stated == {known["claimed_status"]} else "refused" if read.state != "extracted"
-              else "missed" if not stated else "wrong"] += 1
-    return {f"{language}: {result}": count for (language, result), count in sorted(found.items())}
+    for result in analysis["enquiries"]:
+        checked = result.get("verification") or {}
+        criteria = {one["response_id"]: one["criteria"] for one in checked.get("replies", ())}
+        for reply in {one["response_id"]: one for one in (checked.get("initial_reply"), checked.get("last_reply")) if one}.values():
+            known, claims = truth.answers[reply["response_id"]], reply.get("reply_claims")
+            if not known["claimed_status"] or claims is None or criteria[reply["response_id"]].get("shipment_identity", {}).get("status") != "met":
+                continue
+            stated = [one for one in claims["findings"] if one["kind"] == "status"]
+            values = {one["value"] for one in stated if not one.get("review")}
+            if reports_arrival(known, sent_at[reply["response_id"]]) and known["claimed_status"] != "arrived":
+                values.discard("arrived")
+            found["status", known["language"], "wrong" if values - {known["claimed_status"]} else "open" if not values
+                  or any(one.get("review") for one in stated) else "right"] += 1
+            if known["eta_precision"] == "exact" and reply["response_id"] == checked["initial_reply"]["response_id"]:
+                time = result["criteria"].get("eta_accuracy", {}).get("observed_at")
+                found["exact time", known["language"], "open" if time is None else "right" if datetime.fromisoformat(time).replace(second=0)
+                      == datetime.fromisoformat(known["claimed_eta"]).replace(second=0) else "wrong"] += 1
+    return {", ".join(key): count for key, count in sorted(found.items())}
 
 
 # ---------------------------------------------------------------- the table
@@ -430,15 +458,14 @@ def main():
     with ProcessPoolExecutor(args.processes) as pool:
         for trial, folder in zip(trials, folders):
             trial["jobs"] = [pool.submit(measure, folder, trial["world"], level, who, args.model, args.readings) for level, who in RUNS]
-            trial["reading"] = pool.submit(reading_errors, folder, args.model, args.readings)
         for trial in trials:
-            trial["runs"], trial["reading"] = [job.result() for job in trial.pop("jobs")], trial["reading"].result()
+            trial["runs"] = [job.result() for job in trial.pop("jobs")]
     lines = table(trials)
     (args.out / "result.json").write_text(json.dumps({"table": lines, "trials": trials}, indent=1, ensure_ascii=False), encoding="utf-8")
     for trial in trials:
         first = trial["runs"][0]
         print(json.dumps({"world": trial["world"], "seed": trial["seed"], "cases": first["cases"], NOT_JUDGED: first["not_judged"],
-                          "asked": trial["asked"], "reading": trial["reading"]}))
+                          "asked": trial["asked"], "reading": next(run["reading"] for run in trial["runs"] if run["reader"] == "local AI")}))
     for line in lines:
         print(json.dumps(line, ensure_ascii=False))
     print(f"{time.time() - start:.0f} s")

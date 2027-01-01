@@ -333,6 +333,37 @@ class Tracking:
         eta, eta_kind, eta_refs = self._eta(eta_events, uncertain_eta)
         return Snapshot(status, eta, eta_kind, status_refs, eta_refs)
 
+    def happened(self, target, as_of, status):
+        """When one status was reached, as far as the records show it at ``as_of``.
+
+        Returns (known, the recorded times, evidence references). ``known`` is False when the log is incomplete or
+        unclear, so that a missing time proves nothing. With several units there is one time per unit.
+        """
+        at, coverage = self._through_cutoff(as_of), self.data.metadata.get("source_completeness")
+        if (target is None or at is None or self.unscoped_events or not container_list_complete(target.shipment) or (
+                coverage is not None and (not isinstance(coverage, dict) or coverage.get("tracking_events") != "complete"))):
+            return False, (), []
+        kind = next(event for event in self.setup.events if event.status == status)
+        destination, units = _key(target.shipment.get("destination")), {_key(unit) for unit in _containers(target.shipment)}
+        wanted = {_key(target.container)} if target.container else units
+        times, refs, uncertain = {}, [], False
+        for event in self._visible(_key(target.shipment["booking_ref"]), at):
+            unit, location = _key(event.row.get("container_ref")), _key(event.row.get("location"))
+            if event.code not in {kind.code, ""} or event.classifier in {"EST", "PLN"} or (unit and unit in units - wanted):
+                continue
+            if kind.at_destination and destination and location and location != destination:
+                continue
+            refs.append(event.ref)
+            if (event.code == "" or (unit and unit not in units) or event.conflicting or event.classifier != "ACT"
+                    or None in (event.recorded, event.available, event.occurred) or _key(event.row.get("event_type")) != kind.kind
+                    or (kind.at_destination and not destination)):
+                uncertain = True
+            else:
+                times.setdefault(unit, []).append((event.recorded, event.occurred))
+        if times and "" not in times and set(times) != wanted:
+            uncertain = True  # some units have reached this status, others have not
+        return not uncertain, tuple(sorted({max(found)[1] for found in times.values()})), sorted(set(refs))
+
     def _status_of_all_units(self, target, as_of, status_subject, status, refs):
         """Use a booking's status only when it holds for every unit in it.
 

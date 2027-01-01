@@ -58,5 +58,7 @@ SETUP = FieldSetup(
     claims_prompt=prompts._PROMPT,
     eta_prompt=prompts._ETA_PROMPT,
     prompt_version=prompts.PROMPT_VERSION,
+    status_meanings=prompts.STATUS_MEANINGS,
+    place_roles=("port of loading", "port of destination"),
     unit_check=scoped_discharge_check,
 )

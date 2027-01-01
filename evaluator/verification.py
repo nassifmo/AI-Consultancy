@@ -88,6 +88,12 @@ def _settings(policy):
         values = settings.get(key, {})
         if not isinstance(values, dict) or any(not isinstance(value, str) or not value.strip() for value in values.values()):
             raise ValueError(f"verification.{key} needs nonempty text values.")
+    others = settings.get("port_other_names", {})
+    if not isinstance(others, dict) or any(not isinstance(names, list) or not all(isinstance(name, str) and name.strip() for name in names)
+                                           for names in others.values()):
+        raise ValueError("verification.port_other_names needs a list of names for each place.")
+    if settings.get("day_first") is not None and type(settings["day_first"]) is not bool:
+        raise ValueError("verification.day_first must be true, false or absent.")
     for key in (
         "delay_hours", "escalation_hours", "followup_hours", "repeat_window_days",
         "routine_eta_minor_seconds", "deadline_minor_seconds",
