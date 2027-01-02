@@ -645,3 +645,30 @@ Everything for the comparison is ready except the key and the amount that may be
 - The tests found one weakness in our limit: a provider that charges more than announced could pass it with the questions on their way. Now the first such answer stops the run.
 
 **Not tested:** a real answer of OpenRouter. The first real run should be the short tests with one small model, which cost a few cents.
+
+## 18. The whole command on files like a company's (2 Jan 2027)
+
+Until now we measured the parts on realistic files and ran the whole command only on the tidy demo. Running the command on realistic files showed three errors, all fixed:
+
+| Error | When | Now |
+|---|---|---|
+| `--recommend` stopped while it wrote the sheet of open checks | In all four companies of step 6: each has 24 to 47 contacts about which nobody can say what was asked | Such a contact has no checks to ask about |
+| The Comparison view of the app stopped | Files without groups | It says why there is nothing to compare |
+| The page named a hosted model as "local AI on this computer" | With `--hosted-model` | It says where the model ran |
+
+### A first page from the minimum data
+
+A company that sends only CRM records and tracking has no groups, so nothing can be compared. The command used to end there. Now all enquiries form one group (`evaluator/one_group.py`): the page shows how many were solved, what the errors cost, why they happened and what people can settle. It says that this is not the worth of the AI agent, and what a comparison needs.
+
+With the saved readings of the local AI, four companies, compared with the truth:
+
+| Company | Enquiries | Truly solved | Our rate | Our range |
+|---|---|---|---|---|
+| like the demo, 20000 | 502 | 92.8% | 93.2% | 79.5% to 94.2% |
+| clearly better agent, 20000 | 511 | 86.7% | 86.4% | 70.8% to 88.9% |
+| like the demo, 21000 | 531 | 89.1% | 90.0% | 74.4% to 91.7% |
+| clearly better agent, 21000 | 508 | 84.3% | 84.0% | 69.1% to 86.8% |
+
+The costs of staff and AI are "not known" there, never zero. An enquiry whose own records are missing no longer shows "at most 0.00" on its page.
+
+**Status codes in replies** (`gated_in`) are now read like "gated in". On our old results this changes 80 enquiries, all of them with the scripted stand-in for the AI, which does not know the word. With the real local AI, 12 of 12 checked replies give the same result as before.

@@ -69,6 +69,11 @@ def _counted(amount, unit):
     return escape(number if unit == "currency" else f"{number} {unit}{'' if number == '1' else 's'}")
 
 
+def _at_most(cost):
+    """The high end of one enquiry. Where its own records are missing, its sum would look like a limit and is none."""
+    return "not known" if cost.get("incomplete") else _money(cost["cost"]["high"])
+
+
 def _list(items):
     return "<ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>" if items else ""
 
@@ -80,7 +85,7 @@ class Pages:
         self.analysis, self.data, self.criteria = analysis, data, criteria
         self.ranking, self.value, self.causes, self.questions, self.state = ranking, value, causes, questions, state
         self.names = [ranking["today"], *(name for name in (*ranking["table"], *ranking["not_ranked"]) if name != ranking["today"])]
-        self.names = list(dict.fromkeys(self.names))
+        self.names, self.alone = list(dict.fromkeys(self.names)), ranking["status"] == "one_group"
         self.episodes = {name: [row for row in analysis["episodes"] if row["eligible"] and row["assigned_arm"] == name] for name in self.names}
         self.contacts = {row["root_enquiry_id"]: row["all_contacts"] for rows in self.episodes.values() for row in rows}
         self.root_of = {contact: root for root, contacts in self.contacts.items() for contact in contacts}
@@ -122,12 +127,12 @@ class Pages:
                                          ("Example prices, not a company's", ranking["prices"] == "illustrative"),
                                          ("No approved prices", ranking["prices"] is None)) if shown]
         count = sum(len(rows) for rows in self.episodes.values())
-        head = (f"<header><h1>Which way of handling enquiries to choose</h1><p>{escape(self.criteria.company)}. "
-                f"{count:,} enquiries compared, each followed for {self.analysis['analysis_config']['comparison_followup_days']} days. "
+        head = (f"<header><h1>{'How enquiries are handled today' if self.alone else 'Which way of handling enquiries to choose'}</h1>"
+                f"<p>{escape(self.criteria.company)}. {count:,} enquiries{'' if self.alone else ' compared'}, each followed for {self.analysis['analysis_config']['comparison_followup_days']} days. "
                 f"Records up to {escape(str(origin['data_cutoff'])[:10])}.</p>"
                 f"<p>{''.join(f'<span class=tag>{escape(tag)}</span>' for tag in tags)}</p></header>")
         return _page("Recommendation", head + "".join((
-            self._result(), self._compared(), self._shown(), self._value(), self._causes(), self._to_settle(), self._limits(),
+            self._result(), self._compared(), "" if self.alone else self._shown(), self._value(), self._causes(), self._to_settle(), self._limits(),
             self._decide(), self._sources())))
 
     def _result(self):
@@ -139,7 +144,7 @@ class Pages:
         if first:
             why.append("It came first in all five runs of the AI, and every check passed.")
         for name, item in ranking["over_a_limit"].items():
-            why += [self.say(f"{name} is over a limit and is not ranked. {broken['detail']}")
+            why += [self.say(f"{name} is over a limit{'.' if self.alone else ' and is not ranked.'} {broken['detail']}")
                     + (f" {self.links(broken['enquiry_ids'])}" if broken.get("enquiry_ids") else "") for broken in item["broken"]]
         why += [self.say(f"{name} is not ranked. {reason}") for name, reason in ranking["not_ranked"].items()]
         why += [self.say(f"{line}.") for line in order_lines(ranking)]
@@ -157,8 +162,8 @@ class Pages:
         rows.append(["Company limits", *("over a limit" if name in ranking["over_a_limit"] else "not over a limit" for name in names)])
         rows.append(["Enquiries", *(self.group(name, f"{len(self.episodes[name]):,}") for name in names)])
         head = ["", *(escape(label(name)) + (" (today)" if name == ranking["today"] else "") for name in names)]
-        return ("<h2>The ways compared</h2>" + _table(head, rows, numbers=range(1, len(names) + 1))
-                + f"<p class=quiet>{'The saving is the worst case against today. ' if self.value else ''}A rate counts the enquiries that could be checked, and the range in "
+        return (f"<h2>{'The numbers' if self.alone else 'The ways compared'}</h2>" + _table(head, rows, numbers=range(1, len(names) + 1))
+                + f"<p class=quiet>{'The saving is the worst case against today. ' if self.value and not self.alone else ''}A rate counts the enquiries that could be checked, and the range in "
                   "brackets covers those that could not. Each number opens the enquiries behind it.</p>")
 
     def _shown(self):
@@ -239,7 +244,7 @@ class Pages:
         head = ["", "Cause", "Failures", "Look in", "State", "Records"]
         body = _table(head, rows, numbers=(2,)) if rows else "<p>No cause was found more than once.</p>"
         if single:
-            body += f"<details><summary>{len(single)} causes seen once</summary>{_table(head, single, numbers=(2,))}</details>"
+            body += f"<details><summary>{len(single)} cause{'s' * (len(single) != 1)} seen once</summary>{_table(head, single, numbers=(2,))}</details>"
         if still:
             body += (f"<p>{len(still):,} failures have no proven cause yet.</p>"
                      + self.links(dict.fromkeys(row["enquiry_id"] for row in still), "enquiries without a cause"))
@@ -258,7 +263,7 @@ class Pages:
                    and not any((row["group"], row["cause"]) == (done["group"], done["cause"]) for done in self.causes["confirmations"])]
         if waiting:
             first = waiting[0]
-            items.append(f"<b>{len(waiting)} causes to confirm.</b> Read their enquiries above, then record each decision:"
+            items.append(f"<b>{len(waiting)} cause{'s' * (len(waiting) != 1)} to confirm.</b> Read their enquiries above, then record each decision:"
                          f"<pre>python -m evaluator.causes confirm {folder}/causes.json --group {escape(first['group'])} --cause {escape(first['cause'])} "
                          '--by "your name" --reference "where your review is recorded"</pre>')
         sheet = self.state["price_sheet"]
@@ -287,13 +292,14 @@ class Pages:
         number = self.state["proposal"]
         return ("<h2>The decision</h2><p>Record what the company decides, whether it follows this page or not. The decision is stored with this exact result.</p>"
                 f"<pre>python -m evaluator.decisions show {number}\npython -m evaluator.decisions choose {number} --option {escape(self.ranking['today'])} "
-                f'--step continue_controlled_trial --by "name" --role "role" --reason "why" --reference "minutes or e-mail" --fingerprint "from show"</pre>'
+                f'--step {"collect_evidence" if self.alone else "continue_controlled_trial"} --by "name" --role "role" --reason "why" --reference "minutes or e-mail" --fingerprint "from show"</pre>'
                 f"<p>{NOTHING_CHANGES}</p>")
 
     def _sources(self):
         run, reader = self.analysis["run_provenance"], self.ranking["reader"] or self.causes["reader"]
         rows = [[escape(name), escape(entry["sha256"][:16])] for name, entry in run["input_files"].items() if entry["sha256"]]
-        model = f"Local AI: {escape(reader['model'])}. It ran on this computer." if reader else "No AI was used."
+        model = ("No AI was used." if not reader else f"Hosted AI: {escape(reader['model'])}. It ran at {escape(reader['provider'])}."
+                 if reader.get("provider") not in {None, "ollama"} else f"Local AI: {escape(reader['model'])}. It ran on this computer.")
         bundle = escape(self.state["bundle"], quote=True)
         details = ", ".join(f'<a href="{name}.json">{name}.json</a>' for name in ("ranking", *(("value",) if self.value else ()), "causes"))
         return (f'<h2>Where the numbers come from</h2><p>Run {escape(run["run_id"])}, with <a href="../{bundle}/analysis.json">every check</a>. '
@@ -306,7 +312,7 @@ class Pages:
         body = ['<p><a href="index.html">Back to the recommendation</a></p><h1>The enquiries behind the numbers</h1>']
         for name in self.names:
             rows, episodes = [], self.episodes[name]
-            costs = {root: row["cost"] for root, row in self.costs[name].items()}
+            costs = self.costs[name]
             for row in episodes:
                 root, state = row["root_enquiry_id"], row["outcome"]["state"]
                 cost = costs.get(root)
@@ -314,7 +320,7 @@ class Pages:
                              {True: "yes", False: "no", None: "unknown"}[row["initial_failure"]],
                              _money(row["total_cost"]) if row["total_cost"] is not None else "unknown",
                              f"{row['active_seconds'] / 60:.1f}" if row["active_seconds"] is not None else "unknown",
-                             *((_money(cost["proven"]), _money(cost["high"])) if costs else ()), str(self.open[root] or "")])
+                             *((_money(cost["cost"]["proven"]), _at_most(cost)) if costs else ()), str(self.open[root] or "")])
             solved = Counter(row["outcome"]["state"] == "resolved" for row in episodes if row["outcome"]["state"] != "unknown")
             failed = Counter(row["initial_failure"] for row in episodes if row["initial_failure"] is not None)
             paid, minutes = [row["total_cost"] for row in episodes], [row["active_seconds"] for row in episodes]
@@ -378,8 +384,10 @@ class Pages:
             priced = [[escape(lines[key]["name"]), _counted(line["proven"], lines[key]["unit"]), _counted(line["high"], lines[key]["unit"]),
                        escape(lines[key]["price"])] for key, line in cost["lines"].items()]
             refs += [ref for line in cost["lines"].values() for ref in line["refs"]]
-            ends = cost["cost"]
-            body.append(f"<h3>Cost</h3><p>{_money(ends['proven'])} proven, at most {_money(ends['high'])} {escape(self.value['currency'])}.</p>"
+            names = [lines[key]["name"].lower() for key in cost.get("incomplete", ())]
+            limit = f"Its records of {' and '.join(names)} are incomplete, so there is no upper limit." if names else ""
+            body.append(f"<h3>Cost</h3><p>{_money(cost['cost']['proven'])} {escape(self.value['currency'])} proven, "
+                        f"{'and more is possible' if names else 'at most ' + _money(cost['cost']['high'])}. {escape(limit)}</p>"
                         + _table(["Counted", "Proven", "At most", "Price"], priced, numbers=(1, 2)))
         used = [[escape(ref.replace("findings#", "Answer of a person, ")), escape(_words(row))] for ref in dict.fromkeys(refs) for row in rows.get(ref, ())]
         return "".join(body) + f"<details><summary>{len(used)} records used</summary>{_table(['Record', 'Content'], used)}</details></article>"

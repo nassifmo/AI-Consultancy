@@ -132,6 +132,8 @@ To run all of this with one command and get one page. It opens without a network
 .venv/Scripts/python.exe -m evaluator --exports datagen/datasets/release_1/demo/exports --criteria fields/shipping/criteria.example.yaml --recommend --today human_baseline --output-dir runs --ollama-model qwen2.5:7b-instruct
 ```
 
+If the files do not say which enquiries went to which way of handling, leave `--today` out. The page then describes today's handling as a whole, without a comparison.
+
 The folder `to_review` beside the page holds what people can still settle: open checks, causes and prices. Fill them in, then run the same command again with `--reviewed runs/<recommendation-folder>/to_review`. Record the decision of the company with `python -m evaluator.decisions choose`; the page shows the full command.
 
 To see what whole conversations show (`messages.csv`), with a local model:

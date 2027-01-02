@@ -33,6 +33,8 @@ A missing optional file removes a result; it never blocks the others and is neve
 | **2 Comparison** | Level 1, AI/human flag, version, assignment or release dates | Differences between versions; causal only with a randomized split | Money |
 | **3 Value** | Level 2, AI cost, average handling time, one average hourly cost | Cost per resolution, released capacity, break-even | Cash savings without spending records |
 
+**The first page of a pilot needs only level 1.** `python -m evaluator ... --recommend` then describes today's handling as a whole: solved enquiries, errors, causes and open checks. It does not say what the AI agent alone is worth. In four synthetic companies the true share of solved enquiries was within 1 point of our rate (plan of stage 4, section 18).
+
 ## 4. What our tests show
 
 `python validation/minimum_data.py` removes files and columns from the 48-enquiry synthetic `tiny` set and verifies it with the local reader (3 enquiries are out of scope in the original).

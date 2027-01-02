@@ -265,7 +265,7 @@ def open_questions(analysis, verifier, *, priced=()) -> list[dict]:
 
 def _wrong_time(review) -> bool:
     """Whether the last reply is open only because nobody has said if its wrong arrival time makes it a failed one."""
-    return (review["verification"]["last_reply"] or {}).get("reason") == ETA_NOT_SETTLED
+    return (review["verification"].get("last_reply") or {}).get("reason") == ETA_NOT_SETTLED
 
 
 def wrong_times_without_a_limit(analysis) -> int:
@@ -357,6 +357,8 @@ def _ask_about_contact(ask, verifier, contact, review, replies, escalation_price
     if others:  # one question for the contact, also when several replies name another item
         ask("meant_item", contact, why=f"The reply is about {', '.join(others)}. Either the customer gave a wrong number, "
             f"or the reply is about the wrong {verifier.setup.item}.", refs=sorted({ref for refs in others.values() for ref in refs}))
+    if "escalation" not in details:  # nobody could tell what this contact was about, so only its handling was read
+        return
     required = details["escalation"]["required"]
     initial = (review["criteria"].get("initial_escalation") or {}).get("status")
     late, _, refs = _escalation([(contact, review)]) if escalation_priced else (False, None, None)

@@ -10,7 +10,7 @@ ETA_MENTION = re.compile(
 STATUS_ONLY = re.compile(
     r"(?:the |your )?(?:vessel|ship|shipment|container)(?: [\w-]+\d[\w-]*)? "
     r"(?:(?:has|is|was)(?: already| currently)? )?"
-    r"(?:departed|booked|loaded|discharged|released|unloaded|gated in|gated out)[.!]?",
+    r"(?:departed|booked|loaded|discharged|released|unloaded|gated[ _]in|gated[ _]out)[.!]?",
     re.IGNORECASE,
 )
 ETA_UNAVAILABLE = re.compile(
@@ -48,27 +48,27 @@ _ETA_MODIFIERS = {
 
 # Milestones in replies
 _STATUS_TERMS = {
-    "booked": "booked", "gated_in": "gated[ -]in", "loaded": "loaded", "departed": "departed",
+    "booked": "booked", "gated_in": "gated[ _-]in", "loaded": "loaded", "departed": "departed",
     "arrived": "arrived", "discharged": "(?:discharged|unloaded)", "released": "released",
-    "gated_out": "gated[ -]out",
+    "gated_out": "gated[ _-]out",
 }
 _ARRIVAL_EVENT = re.compile(r"\b(?:arrived|docked|berthed|reached|actual arrival|arrival (?:was |is )?recorded)\b", re.IGNORECASE)
 _SUBJECT_TERMS = {"vessel": r"(?:vessel|ship)", "container": "container", "shipment": r"(?:shipment|booking)"}
 _PORT_PHRASE = re.compile(
-    r"\b(?:arrived|arrival|departed|discharged|unloaded|released|gated out)\s+(?:at|in|from)\s+([\w-]+)",
+    r"\b(?:arrived|arrival|departed|discharged|unloaded|released|gated[ _]out)\s+(?:at|in|from)\s+([\w-]+)",
     re.IGNORECASE,
 )
 # Words that can support each status label in the clause around a quote. A courtesy or a
 # neutral sentence contains none of them and therefore cannot establish a milestone.
 _STATUS_SUPPORT = {
     "booked": r"\bbooked\b|\bbooking (?:is |was |has been )?confirmed\b",
-    "gated_in": r"\bgated[ -]in\b|\bentered the (?:origin )?terminal\b",
+    "gated_in": r"\bgated[ _-]in\b|\bentered the (?:origin )?terminal\b",
     "loaded": r"\bloaded\b|\bon board\b",
     "departed": r"\bdeparted\b|\b(?:left|sailed|set sail)\b|\bput to sea\b|\bcleared the (?:origin )?port\b",
     "arrived": _ARRIVAL_EVENT.pattern,
     "discharged": r"\b(?:discharged|unloaded|offloaded)\b",
     "released": r"\breleased\b",
-    "gated_out": r"\bgated[ -]out\b|\bleft the (?:destination )?terminal\b",
+    "gated_out": r"\bgated[ _-]out\b|\bleft the (?:destination )?terminal\b",
 }
 
 # References

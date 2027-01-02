@@ -133,7 +133,9 @@ def _workflow(found, name, group, counted, rates, prices, entries):
         modeled = sum((Decimal(entry["amount_exact"]) for entry in entries
                        if entry.get("estimated") and entry["category"] != "human_work" and entry["root_enquiry_id"] in roots), ZERO)
         lines["ai_costs"]["company_estimates_per_enquiry"] = _text(modeled / len(rows))
-    listed = [_enquiry_result(root, found.facts[root], group, counted) for root in sorted(roots)]
+    listed = [{**_enquiry_result(root, found.facts[root], group, counted),
+               **({"incomplete": lacking} if (lacking := [key for key in found.incomplete.get(root, ()) if key in counted]) else {})}
+              for root in sorted(roots)]
     open_rows = sorted((row for row in listed if row["could_add"] != "0"),
                        key=lambda row: (-Decimal(row["could_add"] or "Infinity"), row["enquiry_id"]))
     return {"enquiries": len(rows), "cost_per_enquiry": {name: _shown(ends) for name, ends in _measure_means(group).items()},
