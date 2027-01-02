@@ -579,7 +579,13 @@ def assess_decision(analysis, comparison_record, finance_package, requirements=N
     # 7. Statistical precision for the outcome difference.
     interval = ((metric or {}).get("difference") or {}).get("interval")
     precision = ((metric or {}).get("difference") or {}).get("precision_status")
-    if metric is not None and interval and precision == "estimated":
+    main = (analysis.get("analysis_config") or {}).get("main_measure")
+    if metric is not None and main and metric_key != main:
+        gates.append(_gate("precision", "open", "collect_evidence",
+                           f"The decision rests on {metric_key}, but {main} was the main measure of this analysis.",
+                           "Decide on the main measure, or show that the company had chosen the other one before the results were seen "
+                           "and run the analysis again with it."))
+    elif metric is not None and interval and precision == "estimated":
         gates.append(_gate("precision", "passed", None, f"An interval is available for {metric_key}.", None))
     else:
         gates.append(_gate("precision", "open", "continue_controlled_trial",

@@ -45,7 +45,7 @@ from scipy import stats
 
 from . import coverage
 from .cohorts import POSSIBLE_FOLLOW_UP
-from .comparisons import BOOTSTRAP_METHOD, interval_from_samples, resample_totals
+from .comparisons import BOOTSTRAP_METHOD, confidence_for, interval_from_samples, resample_totals
 from .exports import reference
 
 SCHEMA_VERSION = "comparison-1.0"
@@ -412,7 +412,10 @@ def _customer_totals(rows_by_arm, customers, value):
 
 
 def pair_metrics(left, right, config, *, estimate_intervals, arms=("comparator", "candidate")):
-    """Per-metric rates, ranges and labelled intervals, using one shared set of customer draws."""
+    """Per-metric rates, ranges and labelled intervals, using one shared set of customer draws.
+
+    Every measure except the main one gets a wider interval (``confidence_for``).
+    """
     customers = {c: i for i, c in enumerate(sorted({row["customer_id"] for row in left + right}))}
     minimum = config["minimum_customers_per_arm_for_interval"]
     clusters = [len({row["customer_id"] for row in rows}) for rows in (left, right)]
@@ -441,13 +444,14 @@ def pair_metrics(left, right, config, *, estimate_intervals, arms=("comparator",
         elif min(clusters) < minimum:
             status, reason = "too_few_units", f"fewer than {minimum} independent customers in an arm"
         else:
-            bounds, valid, problem = interval_from_samples(samples[:, 4 * index:4 * index + 4], config["confidence_level"])
+            confidence = confidence_for(specs[index % len(specs)], config)  # the known-result rates follow in the same order
+            bounds, valid, problem = interval_from_samples(samples[:, 4 * index:4 * index + 4], confidence)
             if bounds is None:
                 status = "insufficient_variation" if problem == "degenerate_resamples" else "too_few_units"
                 reason = problem
             else:
                 interval = {"statistic": statistic, "lower": bounds[0], "upper": bounds[1],
-                            "confidence": config["confidence_level"], "method": BOOTSTRAP_METHOD,
+                            "confidence": confidence, "method": BOOTSTRAP_METHOD,
                             "seed": config["bootstrap_seed"], "valid_resamples": valid,
                             "requested_resamples": config["bootstrap_resamples"],
                             "batch_cap_bytes": 64 * 1024**2, "shared_draws": True}
@@ -488,6 +492,7 @@ def pair_metrics(left, right, config, *, estimate_intervals, arms=("comparator",
                                   second: len(measured[1]) / len(right) if right else None},
                      "unit": "minutes per enquiry" if metric == "human_minutes_per_request" else "currency per enquiry"}
             statistic = "difference in mean among enquiries with complete evidence (candidate minus comparator)"
+        entry["main_measure"] = metric == config["main_measure"]
         entry["difference"] = estimated(index, point, unknown_range, statistic)
         entry["coverage_gap"] = coverage.gap(entry["coverage"][first], entry["coverage"][second], config["coverage_gap_limit"])
         entry["conclusion"] = coverage.conclusion(entry["difference"], known, entry["coverage_gap"]["flagged"])

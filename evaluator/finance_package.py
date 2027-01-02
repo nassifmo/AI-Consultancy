@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
+from .comparisons import percent
 from .pilot_economics import break_even_thresholds
 
 
@@ -605,7 +606,7 @@ def _assumption_sensitivity(cost_delta, gain, bounds, interval):
         return []
     cases = [("Observed difference (point estimate)", gain)]
     if isinstance(interval, dict):
-        level = f"{Decimal(str(interval.get('confidence', 0.95))) * 100:.0f}%"
+        level = percent(interval.get("confidence", 0.95))
         cases += [(f"Lower limit of the {level} sampling interval", _optional_decimal(interval.get("lower"))),
                   (f"Upper limit of the {level} sampling interval", _optional_decimal(interval.get("upper")))]
     if bounds:

@@ -10,6 +10,7 @@ from pathlib import Path
 from platform import python_version
 from tempfile import TemporaryDirectory
 
+from .comparisons import interval_rule, percent
 from .coverage import tipping_text
 
 
@@ -364,7 +365,8 @@ def _summary_html(result):
                 continue
             unit = record.get("unit")
             interval = record.get("interval")
-            limits = " to ".join(format_measure(bound, unit) for bound in interval) if interval else "Unavailable"
+            limits = (" to ".join(format_measure(bound, unit) for bound in interval)
+                      + f" ({percent(record.get('confidence_level') or config.get('confidence_level', 0.95))})") if interval else "Unavailable"
             bounds = record.get("identification_bounds")
             coverage_bounds = " to ".join(format_measure(bound, unit) for bound in bounds) if bounds else ""
             estimate = record.get("estimate")
@@ -401,12 +403,11 @@ def _summary_html(result):
         cash_text = format_measure(cash.get("value"), ledger.get("currency"))
     else:
         cash_text = format_measure(cash, ledger.get("currency"))
-    confidence = config.get("confidence_level", 0.95)
     notices = [(f"{label(record['candidate'])} vs {label(record['comparator'])}", _with_names(notice["detail"]))
                for record in records.values() for notice in record.get("coverage_warnings") or ()]
     coverage_html = "<ul>" + "".join(f"<li>{escape(name)}: {escape(detail)}</li>" for name, detail in notices) + "</ul>" if notices else ""
     comparison_headings = (
-        "Comparison", "Measure", "Difference", f"{confidence:.0%} sampling interval",
+        "Comparison", "Measure", "Difference", "Sampling interval",
         "Bounds with unknown outcomes", "Could be checked", "Known results only", "Validated record", "Interpretation", "Reason",
     )
     limitations = "".join(
@@ -423,7 +424,7 @@ Grading policy {escape(str(provenance.get('policy_version') or 'unavailable'))}.
 {f'<h2>Evidence readiness</h2><div class="table">{evidence_table}</div>' if evidence_table else ''}
 {quality_html}
 <h2>Service quality, human effort, and cost</h2>
-<p>Bounds marked missing-evidence vary unknown outcomes only. They are not sampling intervals.</p>
+<p>Bounds marked missing-evidence vary unknown outcomes only. They are not sampling intervals. {escape(interval_rule(config) or '')}</p>
 <div class="table">{_html_table(('Group', 'Measure', 'Result', 'Basis', 'Evidence', 'Evidence gap'), summary_rows)}</div>
 {metric_ids_html(metric_rows(result))}
 {operations_html}
@@ -455,7 +456,7 @@ def _coverage_cells(metric, comparison):
 
 
 COMPARISON_FIELDS = (
-    "comparator", "treatment", "metric", "estimate", "unit", "interval_low", "interval_high",
+    "comparator", "treatment", "metric", "main_measure", "estimate", "unit", "interval_low", "interval_high", "interval_confidence",
     "coverage_comparator", "coverage_treatment", "coverage_gap_flagged", "known_results_difference", "conclusion",
     "validated_status", "validated_reasons", "comparison_id", "causal_interpretation", "reason",
     "interpretation_limit",
@@ -475,8 +476,8 @@ def comparison_rows(result):
             shares = evidence.get("coverage") or {}
             rows.append({
                 "comparator": comparison["comparator"], "treatment": comparison["treatment"], "metric": metric,
-                "estimate": record.get("estimate"), "unit": record.get("unit"),
-                "interval_low": interval[0], "interval_high": interval[1],
+                "main_measure": record.get("main_measure"), "estimate": record.get("estimate"), "unit": record.get("unit"),
+                "interval_low": interval[0], "interval_high": interval[1], "interval_confidence": record.get("confidence_level"),
                 "coverage_comparator": shares.get(comparison["comparator"]), "coverage_treatment": shares.get(comparison["treatment"]),
                 "coverage_gap_flagged": (evidence.get("coverage_gap") or {}).get("flagged"),
                 "known_results_difference": (evidence.get("known_difference") or {}).get("point"),

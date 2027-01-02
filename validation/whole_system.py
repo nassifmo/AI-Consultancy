@@ -219,6 +219,8 @@ def conclusions(data, policy, criteria, today, findings, truth, reader=None):
         options[name].update(saving=(found.get("saving_per_enquiry") or {}).get("total"), over_a_limit=name in ranking["over_a_limit"],
                              true_saving=round(truth.saving(today, name), 4))
     return analysis, {"options": options, "inside": dict(inside), "ranking": {key: ranking[key] for key in ("status", "first", "next_step", "not_ranked")},
+                      "shown": [[fact["measure"], fact["better"], fact["worse"]] for fact in ranking["facts"]],
+                      "to_judge": [[item["evidence"]["metric"], item["sentence"]] for item in ranking["to_judge"]],
                       "reference": (ranking["reference"] or {}).get("order")}
 
 
@@ -318,6 +320,8 @@ def main():
     parser.add_argument("--truth-seeds", type=int, default=40, help="How many more trials of each world to generate for its planted saving.")
     parser.add_argument("--processes", type=int, default=5)
     args = parser.parse_args()
+    if args.truth_seeds < 2:
+        parser.error("--truth-seeds must be at least 2: one trial shows no spread.")
     args.out.mkdir(parents=True)
     start, companies, planted = time.time(), [], {world: [] for world in args.worlds}
     with ProcessPoolExecutor(args.processes) as pool:

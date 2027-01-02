@@ -142,6 +142,10 @@ records. An empty denominator gives null with a reason.
 
 - **Assigned comparison** keeps the original recorded policy, in-scope roots in the study period and full
   follow-up through the checkpoint (seven days by default), with separate exclusion counts.
+- **One main measure.** The company names it before the results (`outcome` in the criteria document, `main_measure` in
+  the analysis settings; solved enquiries by default). Its difference counts if the 95% interval excludes zero. Each of
+  the four other measures needs the 98.75% interval (Bonferroni), because among many measures one differs by chance.
+  Every interval states its own confidence. A decision on another measure than the main one stays open.
 - **Descriptive operations** (`operational_metrics`, Streamlit **Operations and QA**) covers confirmed
   in-scope roots including unassigned ones, at the data cutoff. It never feeds the causal comparison, upgrade
   valuation or recommendation.

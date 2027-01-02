@@ -15,6 +15,7 @@ import streamlit as st
 from evaluator.analysis import DEFAULT_CONFIG, analyze_loaded
 from evaluator.causes import CAUSES, WHERE, find_causes
 from evaluator.claim_reader import OllamaClaimReader
+from evaluator.comparisons import interval_rule, percent
 from evaluator.exports import EXPORT_FILENAMES, load_exports
 from evaluator.reporting import disagreement_rows, format_measure, label, make_downloads, metric_basis, metric_evidence, metric_id_rows, metric_rows, operational_rows, write_run_bundle
 from evaluator.recommendation import assess_recommendation
@@ -366,6 +367,8 @@ def _comparisons(result):
     else:
         st.info("This input provides no eligible assigned groups. Individual evidence remains available.")
     st.subheader("Deployment comparisons")
+    if rule := interval_rule(result.get("analysis_config", {})):
+        st.caption(rule)
     for comparison in result.get("comparisons", []):
         title = f"{label(comparison['treatment'])} versus {label(comparison['comparator'])}"
         has_groups = bool(comparison.get("comparator_n") and comparison.get("treatment_n"))
@@ -374,17 +377,17 @@ def _comparisons(result):
             reason = comparison.get("reason")
             st.write(f"**{status}**  {reason or ''}")
             rows = []
-            confidence = result.get("analysis_config", {}).get("confidence_level", 0.95)
             for key, record in comparison.get("metrics", {}).items():
                 unit = record.get("unit")
                 interval = record.get("interval")
-                spread = " to ".join(format_measure(bound, unit) for bound in interval) if interval else "Unavailable"
+                spread = (" to ".join(format_measure(bound, unit) for bound in interval)
+                          + f" ({percent(record.get('confidence_level') or 0.95)})") if interval else "Unavailable"
                 bounds = record.get("identification_bounds")
                 outer = " to ".join(format_measure(bound, unit) for bound in bounds) if bounds else ""
                 rows.append({
                     "Measure": _metric_name(key),
                     "Difference": format_measure(record.get("estimate"), unit),
-                    f"{confidence:.0%} sampling interval": spread,
+                    "Sampling interval": spread,
                     "Bounds with unknown outcomes": outer,
                     "Interpretation": ("Randomized estimate" if record.get("causal_interpretation") else
                                        "Unavailable" if record.get("estimate") is None else "Descriptive"),

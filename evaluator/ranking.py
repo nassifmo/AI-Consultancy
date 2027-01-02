@@ -3,6 +3,7 @@
 1. **Limits.** An option over a limit of the company is never ranked. Its first step is a review of the incidents.
 2. **Facts.** Two options differ in a measure only if the comparison shows it: with the interval of chance, and
    with the missing records (``coverage``, ``value``). Everything else is "not shown" and supports nothing.
+   One measure is the main one. The others need a stricter interval (``comparisons.confidence_for``).
    A fact counts for the order only in a measure to which the company gives a weight or a priority.
 3. **Reference ranking.** A weighted sum over the measures that show a difference, with the company's weights.
 4. **Five runs of the local model**, each with its own seed and another order of the options. For each pair the
@@ -27,6 +28,7 @@ import re
 from .attribution import get_comparison
 from .causes import usable_causes
 from .company_criteria import MEASURES, criteria_sha256, load_criteria, requirements_for
+from .comparisons import interval_rule
 from .coverage import tipping_text
 from .decisions import _arm_verdict, _degradation, _rows, arm_evidence, normalize_requirements
 from .finance_package import load_run_bundle
@@ -467,6 +469,8 @@ def rank(analysis, criteria, *, today, options=None, prices=None, evidence=None,
     return {
         "schema_version": SCHEMA_VERSION, "run_id": (analysis.get("run_provenance") or {}).get("run_id"),
         "dataset_origin": (analysis.get("data_readiness") or {}).get("dataset_origin", "unconfirmed"), "prices": evidence if prices else None,
+        "interval_rule": " ".join(filter(None, (interval_rule(analysis.get("analysis_config") or {}),
+                                                "The saving in money is judged on its own." if values else None))) if records else None,
         "today": today, "status": status, "why": why, "first": first, "next_step": step,
         "over_a_limit": {name: {"next_step": "incident_review" if any("enquiry_ids" in item for item in limits[name]["broken"]) else "targeted_retest",
                                 "broken": limits[name]["broken"]} for name in names if name in limits and limits[name]["broken"]},
@@ -523,7 +527,8 @@ def as_text(result):
         if any(measure in result["table"][name] for name in names):
             rows.append(f"  {MEASURE[measure].name:<34}" + "".join(f"{_cell(measure, result['table'][name].get(measure)):>{width + 8}}" for name in names))
     if names:
-        rows += ["  The saving is the worst case against today. Rates are those among known results; the range covers the unknown ones.", ""]
+        rows += ["  The saving is the worst case against today. Rates are those among known results; the range covers the unknown ones."]
+        rows += [*([f"  {result['interval_rule']}"] if result.get("interval_rule") else []), ""]
     for name, item in result["over_a_limit"].items():
         rows.append(f"{name} is over a limit and not ranked. First step: {STEPS[item['next_step']].lower()}.")
         rows += [f"  {broken['detail']}" for broken in item["broken"]]
