@@ -307,7 +307,7 @@ The order of section 8 already aims at what no model can fix, so it stays. Two t
 |---|---|---|
 | **3. Dates without an hour** (built, section 11) | As planned | 265 enquiries expected, 221 settled |
 | **3c. Limit for wrong arrival times** (built, section 12) | The company states from how many hours on a wrong time counts as failed | 86 enquiries, all failures that we did not find before |
-| **3b. Hosted comparison** (as soon as the credits are there) | Connect OpenRouter, ask the same short questions, first on the 104 test sentences, then on the two companies. Models: one small and one strong closed model, one large open model. Expected cost about $1 to $30 per model; the limit is agreed before the first call | Whether the 130 can be left to the model |
+| **3b. Hosted comparison** (connection built, section 17; waits for the key and the limit) | Connect OpenRouter, ask the same short questions, first on the 104 test sentences, then on the two companies. Models: one small and one strong closed model, one large open model. Expected cost about $1 to $30 per model; the limit is agreed before the first call | Whether the 130 can be left to the model |
 | **4. Contacts that cannot be linked, cases without a recorded end** (built, section 13) | As planned | 127 enquiries expected, 103 and 132 settled; every option now has a value |
 | **5. Customers who ask again** (built, section 14) | As planned | 46 of 50 missed failures expected. On the new files 195 of 326 failures are found instead of 104, and 44 count as solved instead of 138 |
 | **6. Mistyped numbers, several containers** (built, section 15) | As planned. Also: is a question about the whole booking the same as one about its container? | 63 enquiries and 45 missed repeats expected. 123 enquiries settled; 163 of 188 repeats found instead of 132 |
@@ -625,3 +625,23 @@ We compare five measures: solved enquiries, right first answers, critical failur
 **The price is sensitivity.** In 20 trials of the demo world the differences are real. The page still names the lower risk of agent v2 against v1 in 18 trials instead of 20, the lower risk of staff against v1 in 13 instead of 17, and the lower cost of v2 against v1 in 4 instead of 7. Large differences (staff time and cost against staff) are named in all 20, as before. A company that cares most about another measure should name it, or plan more enquiries.
 
 Of the 119 old result files one changes, the demo with its comparisons. Its estimates are the same, its intervals are wider, and one conclusion moves from "a person must judge" to "not settled".
+
+## 17. Step 3b: the connection to hosted models (built 2 Jan 2027)
+
+Everything for the comparison is ready except the key and the amount that may be spent. The guide is `docs/HOSTED_MODELS.md`.
+
+- **One connection for every reader** (`evaluator/openrouter.py`). Only the place where a question goes changes. Every check on an answer stays.
+- **Only synthetic data.** The connection refuses everything else in code, also the criteria document of a company.
+- **A hard limit in dollars**, for all models and runs together. Every answer is kept, so nothing is paid twice.
+- **Questions in rounds.** The evaluation notes all open questions, and they are asked at the same time. Two to five rounds are enough, so a company takes minutes instead of 90.
+- **One command compares the models** (`validation/compare_models.py`). Without a limit it only shows the expected cost. It checks the marks of section 10 by itself.
+- **The one-command run** (`--recommend`) takes `--hosted-model` and `--spend-up-to` as well.
+
+### How we tested it without a key
+
+- The tests use a small copy of the service on our own computer. It also answers too late, too expensively, in the wrong form and not at all.
+- **The rounds change nothing.** We gave the saved answers of the local model through the rounds: all 2,927 verdicts of the four companies of step 6 are the same.
+- All six components ran on the demo through the copy. A second run asked nothing and gave the same result folder.
+- The tests found one weakness in our limit: a provider that charges more than announced could pass it with the questions on their way. Now the first such answer stops the run.
+
+**Not tested:** a real answer of OpenRouter. The first real run should be the short tests with one small model, which cost a few cents.

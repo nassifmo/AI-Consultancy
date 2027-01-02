@@ -64,22 +64,29 @@ def judge(group, want, also, reading):
     return "right" if all(sure for _, sure in stated) and (agreed or want is None) else "open", stated
 
 
+def score(reader, part):
+    """One row per sentence: what was read, and whether it is right."""
+    setup, rows = get_field(), []
+    for group, language, want, also, text in entries(part):
+        message = filled(text, language)
+        reading = read_sentences(reader, message, stated_times(message, SENT, day_first=True), setup, references=["BKG000123456"],
+                                 places=dict(zip(PLACES[language], ROLES)))
+        verdict, stated = judge(group, want, also, reading)
+        rows.append({"group": group, "language": language, "want": want, "verdict": verdict, "read": stated, "text": text})
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("part", choices=("develop", "test"))
     parser.add_argument("--ollama-model", required=True)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    setup, start, rows = get_field(), time.time(), []
-    reader = OllamaClaimReader(args.ollama_model, max_reads=100_000, setup=setup)
+    start = time.time()
+    reader = OllamaClaimReader(args.ollama_model, max_reads=100_000, setup=get_field())
     if problem := reader.check_ready():
         parser.exit(2, problem + "\n")
-    for group, language, want, also, text in entries(args.part):
-        message = filled(text, language)
-        reading = read_sentences(reader, message, stated_times(message, SENT, day_first=True), setup, references=["BKG000123456"],
-                                 places=dict(zip(PLACES[language], ROLES)))
-        verdict, stated = judge(group, want, also, reading)
-        rows.append({"group": group, "language": language, "want": want, "verdict": verdict, "read": stated, "text": text})
+    rows = score(reader, args.part)
     for group in dict.fromkeys(row["group"] for row in rows):
         for language in ("en", "fr", "ar"):
             print(f"{group:<10} {language}", dict(Counter(row["verdict"] for row in rows if (row["group"], row["language"]) == (group, language))))

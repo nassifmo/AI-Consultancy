@@ -106,8 +106,7 @@ The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the 
 - **Step 5 is built:** an enquiry is solved only if the customer did not ask for the same thing again inside seven days (`evaluator/asked_again.py`). On the same four companies with more realistic later messages, 195 of 326 failures are found instead of 104, 44 count as solved instead of 138, and the false alarms stay at 32. 132 of 188 true repeats are found (70%); our aim was 80%. 45 of the other 56 waited for step 6, because the number is mistyped or one message names the booking and the other a container. The value of the options does not change.
 - **Step 6 is built:** the company answers three more questions: may we read a number with one typing mistake, which container gives the status of a booking, and does a question about the whole booking after one about its container count as asking again. On the same four companies 2,341 of 2,927 verdicts are right (80%, 76% before), 464 stay unknown (587 before), 221 of 326 failures are found, and 163 of 188 repeats (87%). 5 false alarms more. The value ranges shrink from about 30 to 24 dollars per enquiry. An empty answer changes nothing.
 - **Step 6b is built:** the company names one main measure (`outcome` in the criteria document). It keeps the 95% interval, and the four others need 98.75%. In 100 trials with two identical agents the page names a false difference in 3 instead of 13. Small real differences are found a little less often.
-- **Next:** step 3b.
-- **As soon as the credits are there (step 3b):** connect OpenRouter and compare a few hosted models with the local one, on invented replies only. A better model can settle at most 130 of the 626. Until this is measured, do not tune questions or prompts for the local model.
+- **Step 3b waits for two things: the OpenRouter key and the amount that may be spent.** The connection, the limit and the comparison are built and tested without a key. The guide is `docs/HOSTED_MODELS.md`: the first command only shows the cost (about 4 dollars for four small models). A better model can settle at most 130 of the 626. Until this is measured, do not tune questions or prompts for the local model.
 - Then: the same measure again, with new companies and the second set of wordings (step 7).
 - Use two scripts for every change. `validation/whole_system.py` is fast and tests the calculation. `validation/company_files.py` tests the reading: keep its `--readings` file, and a second run takes three minutes instead of three hours.
 - Use new seeds for final figures (5000 to 5011, 7000 to 7019, 9001 to 9003, 17000 to 17039, 20000, 21000 and 30000 to 30099 are used). The wordings called `second` in `datagen/phrases/replies.json` and `followups.json` are for the last step only.
@@ -178,7 +177,7 @@ These were decided with their reasons. Change one only with a new entry in the d
 - The company's decision is stored with the exact result, whether it follows the proposal or not.
 
 **Privacy**
-- Company data is read only by a local model on our machines (Ollama, `qwen2.5:7b-instruct`). Hosted models see synthetic or public data only. The credits are at OpenRouter; the key stays in the environment of the person who runs the test.
+- Company data is read only by a local model on our machines (Ollama, `qwen2.5:7b-instruct`). Hosted models see synthetic or public data only. Hosted models are reached through OpenRouter (`evaluator/openrouter.py`), which refuses all other data in code; the key stays in the environment of the person who runs the test.
 
 ## 7. What we learned from tests
 

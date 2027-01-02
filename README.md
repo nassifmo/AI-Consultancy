@@ -36,6 +36,8 @@ To try AI-assisted reading of the actual sent reply, start Ollama, choose **S28 
 - **Measures:** one definition for every KPI with population, numerator, denominator, coverage and bounds; a
   descriptive operations view; intent-aware continuations and repeats; company QA comparison. See the
   [grading guide](EVALUATOR_GRADING.md#measures-populations-and-company-qa).
+- **Hosted models:** the whole evaluation and a comparison of models through OpenRouter, for synthetic data only and
+  below a limit in dollars. See [docs/HOSTED_MODELS.md](docs/HOSTED_MODELS.md).
 - **Providers:** opt-in OpenAI and Anthropic reply readers for synthetic benchmarks and an Anthropic adapter
   for agent replay. Live runs need an authorized key. See the [test report](TEST_REPORT.md).
 

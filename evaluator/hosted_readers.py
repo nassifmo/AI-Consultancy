@@ -151,6 +151,8 @@ def enforce_hosted_input(data, reader):
         if not data.reviewed_synthetic_fixture:
             raise ValueError(_UNREVIEWED)
         reader._bind_reviewed_snapshot(data)
+    elif (connection := getattr(reader, "connection", None)) is not None:
+        connection.allow(data)  # evaluator/openrouter.py
 
 
 # ---------------------------------------------------------------- wire formats

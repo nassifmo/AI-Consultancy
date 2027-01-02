@@ -8,6 +8,7 @@ import sys
 from fields import get_field
 
 from .claim_reader import OllamaClaimReader
+from .openrouter import Stopped
 from .grading import grade_enquiry
 from .verification import verify_exports
 
@@ -48,6 +49,10 @@ def main() -> int:
                         help="Finance's confirmation, when the export holds another staff rate than the approved price.")
     advice.add_argument("--finance-inputs", type=Path, help="Finance inputs JSON with posted credits, refunds and claims.")
     advice.add_argument("--store", type=Path, default=Path("decisions"), help="The store of decisions (default: decisions).")
+    advice.add_argument("--hosted-model", metavar="MODEL",
+                        help="Let a hosted model read instead of a local one, through OpenRouter (for example anthropic/claude-sonnet-5.6). "
+                             "Only for our synthetic data with an example criteria document. The key comes from OPENROUTER_API_KEY. It costs money.")
+    advice.add_argument("--spend-up-to", metavar="USD", help="The most that the hosted model may cost, in dollars. Needed with --hosted-model.")
     hosted = parser.add_argument_group("hosted reply reader (synthetic benchmarks only, billable)")
     hosted.add_argument("--claim-provider", choices=["openai", "anthropic"],
                         help="Read questions and replies with a hosted model. Keys come from OPENAI_API_KEY or ANTHROPIC_API_KEY.")
@@ -63,14 +68,18 @@ def main() -> int:
         parser.error("Supply either a normalized enquiry or --exports.")
     if options.analyze and options.exports is None:
         parser.error("--analyze requires --exports.")
-    for name in ("today", "option", "reviewed", "prices", "staff_price_confirmed", "finance_inputs"):
+    for name in ("today", "option", "reviewed", "prices", "staff_price_confirmed", "finance_inputs", "hosted_model", "spend_up_to"):
         if getattr(options, name) is not None and not options.recommend:
             parser.error(f"--{name.replace('_', '-')} requires --recommend.")
     if options.recommend:
         if None in (options.exports, options.criteria, options.today, options.output_dir):
             parser.error("--recommend requires --exports, --criteria, --today and --output-dir.")
         if options.analyze or options.conversations or options.claim_provider:
-            parser.error("--recommend runs alone, with a local model only.")
+            parser.error("--recommend runs alone, with a local model (--ollama-model) or a hosted one (--hosted-model).")
+        if (options.hosted_model is None) != (options.spend_up_to is None):
+            parser.error("--hosted-model and --spend-up-to go together: nothing is asked without a limit.")
+        if options.hosted_model and (options.ollama_model or options.max_claim_reads):
+            parser.error("Choose either --ollama-model or --hosted-model. The limit of a hosted model is --spend-up-to.")
     elif options.conversations:
         if options.exports is None or options.ollama_model is None or options.output_dir is None:
             parser.error("--conversations requires --exports, --ollama-model and --output-dir.")
@@ -100,11 +109,20 @@ def main() -> int:
             def read(path):
                 return json.loads(path.read_text(encoding="utf-8-sig")) if path else None
 
+            hosted = None
+            if options.hosted_model:
+                from .openrouter import OpenRouter, find_model
+
+                hosted = OpenRouter(find_model(options.hosted_model), limit_usd=options.spend_up_to, say=progress,
+                                    answers=options.output_dir / "hosted_answers.jsonl")
+                progress(f"{hosted.check_key():.2f} dollars are left on the key")
             folder, saved, ranking = recommend(
                 options.exports, options.criteria, today=options.today, output_dir=options.output_dir, base_policy=read(options.policy),
                 options=options.option, prices_path=options.prices, staff_price_confirmed=options.staff_price_confirmed,
                 finance_inputs=read(options.finance_inputs), reviewed=options.reviewed, model=options.ollama_model,
-                reply_reads=options.max_claim_reads, config=read(options.analysis_config), store=DecisionStore(options.store), say=progress)
+                reply_reads=options.max_claim_reads, config=read(options.analysis_config), store=DecisionStore(options.store), say=progress, hosted=hosted)
+            if hosted is not None:
+                progress(hosted.spending())
             print(as_text(folder, saved, ranking, ranking_text(ranking)))
             return 0
         if options.conversations:
@@ -165,7 +183,7 @@ def main() -> int:
         else:
             source = sys.stdin.read() if options.enquiry == "-" else Path(options.enquiry).read_text(encoding="utf-8-sig")
             result = grade_enquiry(policy, json.loads(source.lstrip("\ufeff")))
-    except (OSError, ValueError, TypeError, OverflowError, ArithmeticError) as error:
+    except (OSError, ValueError, TypeError, OverflowError, ArithmeticError, Stopped) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
