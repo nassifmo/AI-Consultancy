@@ -227,6 +227,13 @@ class Tracking:
         at, received = self._through_cutoff(as_of), self.data.time("enquiries", enquiry.get("received_at"))
         return given if at is not None and received is not None and received <= at else None
 
+    def other_items(self, enquiry, reply):
+        """The items of the same customer that the reply names in place of the one that the customer's number names."""
+        account, named = enquiry.get("customer_id"), [reply.get("shipment_reference"), *self.references_in_text(reply.get("message_text"))]
+        asked = self.for_request(enquiry, self.data.cutoff)
+        found = [target.shipment["booking_ref"] for value in named if value and (target := self.resolve(value, account)) is not None]
+        return [item for item in dict.fromkeys(found) if asked is None or item != asked.shipment["booking_ref"]]
+
     def near_references(self, value, customer_id):
         """The references of this customer that are one typing mistake away from a number that names none of their items."""
         typed = _key(value)
@@ -528,6 +535,15 @@ class Tracking:
             return None, None, refs
         return times.pop(), selected[0].classifier, refs
 
+    def _past_arrival(self, target, at):
+        """Records that a unit already went through a step after the arrival. They prove an arrival whose own record came late."""
+        setup, destination = self.setup, _key(target.shipment.get("destination"))
+        later = {event.code for event in setup.events if event.at_destination and setup.unit
+                 and event.kind == setup.subject_kinds.get(setup.unit) and setup.order[event.code] > setup.order[setup.arrival_code]}
+        return [reference("tracking_events", event.row) for event in self._scoped(target, at, every_unit=not target.container)
+                if event.code in later and event.classifier == "ACT" and event.occurred is not None and not event.conflicting
+                and destination and _key(event.row.get("location")) == destination]
+
     def escalation(self, target, received, through, delay_hours):
         through = self._through_cutoff(through)
         if (target is None or received is None or received.utcoffset() is None
@@ -536,6 +552,8 @@ class Tracking:
         initial = self.snapshot(target, received)
         if initial.eta_kind == "ACT":
             return False, None, initial.eta_refs
+        if proof := self._past_arrival(target, received):
+            return False, None, sorted(set(proof))
         plan_ref = reference("shipments", target.shipment)
         plan = self.data.time("shipments", target.shipment.get("planned_arrival"))
         if plan is None:
@@ -553,7 +571,7 @@ class Tracking:
         for time in (received, *sorted(revisions)):
             snapshot = initial if time == received else self.snapshot(target, time)
             refs.update(snapshot.eta_refs)
-            if snapshot.eta_kind == "ACT":
+            if snapshot.eta_kind == "ACT" or self._past_arrival(target, time):
                 break
             if snapshot.eta is None:
                 unknown = True

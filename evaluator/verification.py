@@ -16,7 +16,7 @@ from .claim_checks import historical_benchmark, mentions_action, mentions_status
 from .eta_handoff import review_eta_handoff
 from .exports import MEASURED_WORK_METHODS, NOT_JUDGED, load_exports, reference
 from .findings import Findings
-from .grading import grade_enquiry
+from .grading import STAFF_NAMED_ANOTHER, grade_enquiry
 from .replies import (
     coordination_request, explicit_eta_request, interpret_exchange, review_reply,
 )
@@ -396,7 +396,8 @@ class Verifier:
         start, end = (self.data.time("enquiries", value) for value in period)
         return start <= received < end if start and end and start <= end else None
 
-    def _contains_update(self, enquiry, row):
+    def _contains_update(self, enquiry, row, review_sent):
+        """Does a message about an open case give the customer news? The word lists are quick, the reading knows any wording."""
         if row["purpose"] != "case_update":
             return False
         text = row.get("message_text") or ""
@@ -406,8 +407,9 @@ class Verifier:
         if self.setup.eta_request.search(text) or mentions_status(text, self.setup) or mentions_action(text):
             return True
         reading, _ = interpret_exchange(self.claim_reader, enquiry.get("customer_message") or "", text)
-        return bool(reading and reading.state == "classified" and reading.intent == "arrival_time"
-                    and reading.response in {"provided", "declared_unavailable"})
+        if reading and reading.state == "classified" and reading.intent == "arrival_time" and reading.response in {"provided", "declared_unavailable"}:
+            return True
+        return review_sent(row).states_a_fact
 
     def evaluate(self, enquiry):
         data, settings = self.data, self.settings
@@ -445,6 +447,9 @@ class Verifier:
             identifier = reply["response_id"]
             if identifier not in reply_reviews:
                 review = review_reply(data, self.tracking, enquiry, reply, runs, settings, **options)
+                sent = data.time("responses", reply["sent_at"])
+                self._review_named_another(enquiry, review, (
+                    review_sent(row) for at, row in ordered if row["purpose"] in ANSWER_PURPOSES and at < sent))
                 self._review_eta_follow_up(enquiry, review, cases, histories, runs)
                 reply_reviews[identifier] = review
             return reply_reviews[identifier]
@@ -452,7 +457,7 @@ class Verifier:
         initial = review_sent(first)
         final_candidates = [
             (at, row) for at, row in ordered
-            if response_order_known and (row["purpose"] in ANSWER_PURPOSES or self._contains_update(enquiry, row))
+            if response_order_known and (row["purpose"] in ANSWER_PURPOSES or self._contains_update(enquiry, row, review_sent))
         ]
         final = final_candidates[-1][1] if (final_candidates
                 and (len(final_candidates) == 1 or final_candidates[-1][0] != final_candidates[-2][0])) else None
@@ -662,6 +667,21 @@ class Verifier:
         """When an enquiry with a right last answer was done: with that answer, or when its last case closed."""
         closed = [self.data.time("cases", case.get("closed_at")) for case in cases]
         return self.data.cutoff if None in closed else min(max([answered, *closed]), self.data.cutoff)
+
+    def _review_named_another(self, enquiry, review, earlier):
+        """Staff answer about another item of this customer, after an answer about the one that the customer named.
+
+        They may have found out what the customer meant, or looked at the wrong item. Unless a person says which, it stays open.
+        """
+        identity = review.evidence.get("shipment_identity") or {}
+        if (identity.get("passed") is not False or review.reply["actor_type"] != "human"
+                or (review.evidence.get("sent_action_claim") or {}).get("passed") is False
+                or self.tracking.given_item(enquiry, self.data.time("responses", review.reply["sent_at"]))
+                or not self.tracking.other_items(enquiry, review.reply)
+                or not any((before.evidence.get("shipment_identity") or {}).get("passed") is True for before in earlier)):
+            return
+        identity.update(passed=None, open_because=STAFF_NAMED_ANOTHER)
+        review.verdict, review.matches_record, review.reason = "unknown", None, STAFF_NAMED_ANOTHER
 
     def _review_eta_follow_up(self, enquiry, review, cases, histories, runs):
         requested = review.requested_eta or {}

@@ -13,6 +13,8 @@ IMPACTS = ("minor", "material", "critical")
 NO_RECORDED_TIME = "The matching reference timestamp at reply time is unverified."
 ETA_NOT_SETTLED = ("The arrival time in the reply is wrong. The criteria document does not say whether a difference of this size makes the reply "
                    "a failed one (eta_failed_after_hours).")
+STAFF_NAMED_ANOTHER = ("Staff answered about another one than an earlier answer did. Either the number of the customer was wrong, "
+                       "or this reply is. No record says which.")
 ONE_ZONE_ONLY = ("The date in the reply is right in one time zone and wrong in another. The criteria document can settle this: "
                  "the time zone of each place, and which one dates use (dates_in).")
 NONE = "none"  # a person read the reply, and it says nothing of the kind
@@ -58,7 +60,7 @@ def _linear_score(distance: float, zero_at: float | None) -> float | None:
 def _binary(specification: dict, record: dict) -> dict:
     passed = record.get("passed")
     if not isinstance(passed, bool):
-        return _unknown("No verified pass or failure is recorded.")
+        return _unknown(record.get("open_because") or "No verified pass or failure is recorded.")
     severity = "none" if passed else ("critical" if specification.get("critical") else _impact(record))
     level = {key: record[key] for key in ("match_level", "read_as") if record.get(key)} if passed else {}
     return {"status": "met" if passed else "unmet", "severity": severity, "passed": passed, **level}

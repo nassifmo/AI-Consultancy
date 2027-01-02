@@ -555,7 +555,7 @@ def as_text(result):
         if any(measure in result["table"][name] for name in names):
             rows.append(f"  {MEASURE[measure].name:<34}" + "".join(f"{_cell(measure, result['table'][name].get(measure)):>{width + 8}}" for name in names))
     if names:
-        rows += [f"  {'' if alone else 'The saving is the worst case against today. '}Rates are those among known results; the range covers the unknown ones."]
+        rows += [f"  {'' if alone else 'The saving is against today, from the worst to the best case. '}Rates are those among known results; the range covers the unknown ones."]
         rows += [*([f"  {result['interval_rule']}"] if result.get("interval_rule") else []), ""]
     for name, item in result["over_a_limit"].items():
         rows.append(f"{name} is over a limit and not ranked. First step: {STEPS[item['next_step']].lower()}.")
@@ -609,6 +609,9 @@ def _cell(measure, item):
     if measure in {"risk", "solved"}:
         value, low, high = (f"{number:.1%}" for number in (item["value"], *item["range"]))
         return value if value == low == high else f"{value} ({low} to {high})"
+    if measure == "value" and item.get("range"):
+        low, high = item["range"]
+        return f"{low:+.2f}" if low == high else f"{low:+.2f} to {'no limit' if high is None else format(high, '+.2f')}"
     return f"{item['value']:+.2f}" if measure == "value" else f"{item['value']:.2f}" if measure == "cost" else f"{item['value']:.1f} min"
 
 

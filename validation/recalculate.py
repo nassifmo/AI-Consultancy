@@ -114,15 +114,18 @@ def errors(tables, enquiries, settle=False):
     result, late = {root: Counter() for root in enquiries}, defaultdict(list)
     for root, (group, rows, until) in enquiries.items():
         for contact in rows:
-            asked = names[contact["customer_id"], contact["stated_reference"]]
-            for reply in replies[contact["enquiry_id"]]:
+            asked, answered = names[contact["customer_id"], contact["stated_reference"]], False
+            for reply in sorted(replies[contact["enquiry_id"]], key=lambda row: when(row["sent_at"])):
                 sent = when(reply["sent_at"])
                 if len(asked) != 1 or sent > until:
                     continue
                 (booking,) = asked
                 if reply["shipment_reference"] and reply["shipment_reference"] != booking:
-                    result[root]["wrong_replies"] += 1
+                    # Staff who name another shipment of the customer after an answer about this one: no record says which was meant.
+                    open_which = answered and reply["actor_type"] == "human" and names[contact["customer_id"], reply["shipment_reference"]]
+                    result[root]["wrong_replies"] += not open_which
                     continue
+                answered |= reply["purpose"] in {"answer", "correction"} and reply["shipment_reference"] == booking
                 status, arrival = shown(events[booking], sent, containers[booking], contact["stated_reference"], settle)
                 result[root]["wrong_replies"] += bool(status and reply["claimed_status"] and reply["claimed_status"] != status)
                 if arrival and reply["claimed_eta"]:

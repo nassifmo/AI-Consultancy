@@ -214,8 +214,12 @@ def asks_again(reader, earlier, later, setup, references=()):
     return None
 
 
-def read_sentences(reader, message, times, setup, *, references=(), places=None):
-    """Read one reply. ``times`` are its ``stated_times``. ``places`` gives the role of each known place name for this item."""
+def read_sentences(reader, message, times, setup, *, references=(), places=None, sent=None):
+    """Read one reply. ``times`` are its ``stated_times``. ``places`` gives the role of each known place name for this item.
+
+    ``sent`` is when the reply was sent. No step can have happened at a later time, whatever the AI answers: the arrival
+    that a sentence expects at such a time is announced, and a step that "happened" then stays open.
+    """
     roles = {reference: setup.unit if setup.unit and setup.unit_identifier.fullmatch(reference) else setup.item for reference in references}
     timed = [(time.start, time.end) for time in times]
     named = [one for one in _replacements(message, {**(places or {}), **roles})
@@ -239,8 +243,7 @@ def read_sentences(reader, message, times, setup, *, references=(), places=None)
         agreed = status is not None and ask(questions.confirm_status(status), plain, sentence) == "yes"
         if label == UNSURE and ask(questions.nothing, plain, sentence) == "yes":
             label = NONE  # not sure which status, but sure that there is none
-        if label != NONE:
-            statements.append(Statement("status", sentence, status, agreed))
+        about_times = []
         for time in inside:
             marked = _masked(message, start, end, [
                 *named, *((other.start, other.end, "time" if other is time else "another time") for other in inside)])
@@ -249,5 +252,13 @@ def read_sentences(reader, message, times, setup, *, references=(), places=None)
             settled = False
             if stands_for in {EXPECTED, OTHER_TIME} or happened:
                 settled = ask(questions.confirm_time(stands_for, happened), marked, sentence) == "yes"
-            statements.append(Statement("time", sentence, stands_for, settled, time, happened))
+            if settled and status is not None and sent is not None and time.after(sent):
+                if stands_for == EXPECTED and status == setup.arrival_status:
+                    label = NONE
+                elif happened:
+                    agreed = settled = False
+            about_times.append(Statement("time", sentence, stands_for, settled, time, happened))
+        if label != NONE:
+            statements.append(Statement("status", sentence, status, agreed))
+        statements += about_times
     return Reading(tuple(statements), available)

@@ -163,7 +163,7 @@ class Pages:
         rows.append(["Enquiries", *(self.group(name, f"{len(self.episodes[name]):,}") for name in names)])
         head = ["", *(escape(label(name)) + (" (today)" if name == ranking["today"] else "") for name in names)]
         return (f"<h2>{'The numbers' if self.alone else 'The ways compared'}</h2>" + _table(head, rows, numbers=range(1, len(names) + 1))
-                + f"<p class=quiet>{'The saving is the worst case against today. ' if self.value and not self.alone else ''}A rate counts the enquiries that could be checked, and the range in "
+                + f"<p class=quiet>{'The saving is against today, from the worst to the best case. ' if self.value and not self.alone else ''}A rate counts the enquiries that could be checked, and the range in "
                   "brackets covers those that could not. Each number opens the enquiries behind it.</p>")
 
     def _shown(self):

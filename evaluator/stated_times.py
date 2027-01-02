@@ -83,6 +83,12 @@ class StatedTime:
     def __str__(self):
         return self.instant.isoformat() if self.instant else self.problem
 
+    def after(self, moment):
+        """Whether this time lies after ``moment`` in every time zone. A rough or unclear time never surely does."""
+        if self.instant is not None:
+            return self.instant > moment
+        return self.problem == NO_HOUR and all(start > moment for start, _ in WholeDay.of(self.day, ANYWHERE).spans)
+
 
 @dataclass(frozen=True)
 class WholeDay:

@@ -38,6 +38,12 @@ The model also extracts quoted shipment status and completed action claims. The 
 
 **An enquiry is done with its last right answer and its last closed case.** A delay that is recorded only after that asks for no escalation. If the answer was wrong, or a case was still open, it does.
 
+**A delay that is over asks for no escalation.** The shipment has arrived if its arrival is recorded, or if one of its containers was already recorded in a later step at the destination. The record of the arrival itself often comes later.
+
+**No step can have happened at a time that lies ahead.** "Our system shows arrival on 30 January", sent on 1 January, announces an arrival. If the AI reads it as "has arrived", code refuses: the sentence then states no status, and its date is checked as an arrival estimate. If the AI insists that the step has happened at that time, the sentence stays open.
+
+**The last answer counts, in any wording.** A message of staff about an open case is an answer if it states a status, an action or a time. The word lists or the AI reader recognise it. A first answer that was wrong stays visible in its own measure.
+
 **A reply that only asks the customer for something states nothing**, so nothing in it can be wrong, and it has no possible price. It needs the label "clarification", no number, time, status or action that the fixed rules see, and for each sentence two answers of the local AI that it only greets, thanks or asks (`states_nothing` in `evaluator/sentence_reader.py`). Without the AI it stays open.
 
 **A contact that is missing from the list of groups may follow up on an earlier enquiry of the same customer.** It is never linked by a guess. It adds a possible repeat, possible errors and possible costs to each enquiry that it may belong to (`possible_follow_ups` in `evaluator/cohorts.py`).
@@ -121,6 +127,9 @@ The live smoke test uses an authorized key and explicit billable opt-in. See the
   staff confirmed later rule this out. A number that we read never proves a reply about the wrong shipment.
 - **A reply about another shipment of the same customer fails**, as before. Because the customer may have given the wrong
   number, the sheet of open checks asks a person which shipment was meant (`meant_item`).
+  **One exception:** if an earlier answer was about the number that the customer gave, and then a *person* of the company
+  answers about another shipment of this customer, the result is unknown. Staff may have found out what the customer
+  meant, or looked at the wrong shipment, and no record says which. The same question settles it.
 - **Action occurrence and actor are separate.** "I opened case CAS-V1" is checked for whether the case was
   opened and, separately, whether the sender opened it (`occurrence`, `actor_claim`, `actor_attribution`).
   Passive wording can verify occurrence without crediting anyone. A confirmed unique creator can disprove a

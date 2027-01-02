@@ -15,6 +15,7 @@ from evaluator.decision_store import DecisionStore
 from evaluator.decisions import main as decisions
 from evaluator.exports import load_exports
 from evaluator import prices as price_sheets
+from evaluator.ranking import _cell
 from evaluator.recommend import recommend, verify_recommendation
 from test_causes import _repeated
 from test_prices import ScriptedReader
@@ -100,6 +101,20 @@ def test_each_number_is_the_average_of_the_list_behind_it(first, group):
     cost = page.result("value")["workflows"][group]["cost_per_enquiry"]["total"]
     for column, end in ((5, "proven"), (6, "high")):
         assert sum(float(row[column].replace(",", "")) for row in rows) / len(rows) == pytest.approx(float(cost[end]), abs=0.01)
+
+
+def test_the_first_table_shows_the_whole_range_of_the_saving(first):
+    """The worst case alone would read like the result."""
+    _, page, _, _ = first
+    table = page.index.split("What the trial shows")[0]
+    for name, option in page.result("value")["alternatives"].items():
+        total = {end: float(amount) for end, amount in option["saving_per_enquiry"]["total"].items() if end in {"worst", "best"}}
+        assert total["worst"] < total["best"] and f"{total['worst']:+.2f} to {total['best']:+.2f}" in table, name
+
+
+@pytest.mark.parametrize("ends, shown", [((-2, 3.5), "-2.00 to +3.50"), ((1, 1), "+1.00"), ((-2, None), "-2.00 to no limit")])
+def test_a_saving_without_a_limit_says_so(ends, shown):
+    assert _cell("value", {"value": ends[0], "range": list(ends)}) == shown
 
 
 def test_the_record_of_an_enquiry_shows_its_messages_checks_costs_and_rows(first):

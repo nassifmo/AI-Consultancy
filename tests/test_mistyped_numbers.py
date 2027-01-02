@@ -177,6 +177,29 @@ def test_the_reply_stays_failed_if_the_number_was_right(run, tmp_path, answer):
     assert run("BKG-T-ONTIME", reply=OTHER).answered(tmp_path / "a.csv", meant_item=answer)["outcome"]["state"] == "failed"
 
 
+FIRST = {"message_text": "BKG-T-ONTIME has departed.", "shipment_reference": "BKG-T-ONTIME"}
+STAFF = {**OTHER, "response_id": "RSP-2", "sent_at": "2026-03-09T09:30:00+00:00", "actor_type": "human", "actor_id": "HUM-T1"}
+
+
+def test_staff_who_name_another_shipment_after_an_answer_leave_it_open_which_one_was_meant(run, tmp_path):
+    """Two answers of the company contradict each other. Either the number was wrong or the second answer is, and no record says which."""
+    found = run("BKG-T-ONTIME", reply=FIRST, again=STAFF)
+    assert found.state == "unknown" and "Staff" in found.enquiry["verification"]["last_reply"]["reason"]
+    question, = [row for row in found.questions() if row["check"] in {"meant_item", "other_item"}]
+    assert question["check"] == "meant_item" and "The reply is about BKG-T-D24." in question["why_open"]
+    assert found.answered(tmp_path / "a.csv", meant_item="BKG-T-D24")["outcome"]["state"] == "resolved"
+    assert found.answered(tmp_path / "b.csv", meant_item="BKG-T-ONTIME")["outcome"]["state"] == "failed"
+    assert found.answered(tmp_path / "c.csv", meant_item="cannot tell")["outcome"]["state"] == "unknown"
+
+
+@pytest.mark.parametrize("first, second", [
+    (FIRST, {**STAFF, "actor_type": "ai_agent", "actor_id": "agent_v1"}),  # an AI agent looked nothing up, it changed the shipment
+    ({**OTHER, "sent_at": "2026-03-09T09:00:00+00:00"}, STAFF),            # no answer was ever about the shipment that the customer named
+])
+def test_any_other_answer_about_another_shipment_stays_a_failure(run, first, second):
+    assert run("BKG-T-ONTIME", reply=first, again=second).state == "failed"
+
+
 def test_a_reply_about_an_item_of_somebody_else_raises_no_question(run):
     found = run("BKG-T-ONTIME", reply={"shipment_reference": "BKG-X", "message_text": "BKG-X has departed."},
                 shipments=[{"booking_ref": "BKG-X", "bl_ref": "X", "container_refs": "SYNU9000999", "customer_id": "CUS-T2"}])
