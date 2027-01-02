@@ -219,6 +219,9 @@ def _check_status(tracking, target, claim, sent, settings, clause, setup, *, con
     snapshot = tracking.snapshot(target, sent, status_subject=subject)
     refs = [shipment_ref, *snapshot.status_refs]
     if snapshot.status is None:
+        if snapshot.units_differ:
+            return _finding("status", status, quote, None, f"The {setup.unit}s of this {setup.item} were in different states at the reply time.",
+                            refs, reason_code="units_differ", **fields)
         return _finding("status", status, quote, None, "The matching tracking milestone is unavailable at the reply time.",
                         refs, **fields)
     if subject == setup.unit and status in setup.unit_excluded_statuses:

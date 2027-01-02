@@ -1,4 +1,12 @@
-"""Resolve shipment references and reconstruct the tracking evidence known at a time."""
+"""Resolve shipment references and reconstruct the tracking evidence known at a time.
+
+Two gaps in the records are closed only if the company accepts a rule for them (``use_company_rules``):
+
+* **A mistyped number.** It names none of the customer's items, but it is one typing mistake away from exactly one of them.
+* **Several units in different states.** The item then has the status of its newest event or of the unit furthest behind.
+
+Without the company's answer both stay unknown. A mistyped number is then only a hint for the person who looks it up.
+"""
 
 from collections import defaultdict
 from dataclasses import dataclass
@@ -13,6 +21,7 @@ from .sources import parse_container_refs
 
 _ETA_PRIORITY = {"PLN": 0, "EST": 1, "ACT": 2}
 _IDENTIFIER_WORD = re.compile(r"\b[A-Z0-9][A-Z0-9_-]{3,79}\b", re.IGNORECASE)
+MIN_MISTYPED = 6  # in a shorter number one changed character says too little
 
 
 def _key(value):
@@ -27,6 +36,18 @@ def _containers(shipment):
 def container_list_complete(shipment):
     """False when the shipment's container list contains members we could not read."""
     return parse_container_refs(shipment.get("container_refs")).complete
+
+
+def one_typing_mistake(first, second):
+    """Whether one character was changed, left out or added, or two neighbours were swapped."""
+    if first == second or abs(len(first) - len(second)) > 1:
+        return False
+    short, long = sorted((first, second), key=len)
+    start = next((place for place, (one, other) in enumerate(zip(short, long)) if one != other), len(short))
+    short, long = short[start:], long[start:]
+    if len(short) < len(long):
+        return short == long[1:]
+    return short[1:] == long[1:] or (short[:2] == long[1::-1] and short[2:] == long[2:])
 
 
 def creation_time_is_visibility(metadata, *, reviewed_synthetic=False):
@@ -48,6 +69,7 @@ class Snapshot:
     eta_kind: str | None
     status_refs: list[str]
     eta_refs: list[str]
+    units_differ: bool = False  # the item has no single status, because its units are in different states
 
 
 @dataclass(frozen=True)
@@ -82,7 +104,10 @@ class Tracking:
         self.creation_is_visibility = creation_time_is_visibility(
             data.metadata, reviewed_synthetic=bool(data.reviewed_synthetic_fixture))
         self.reference_patterns = []
+        self.own = defaultdict(set)  # customer -> every reference of their items
+        self.read_mistyped, self.differing_units = False, None
         self.given_items = {}  # enquiry ID -> the item that a person found the customer asked about
+        self.meant_items = {}  # the same, where the customer's number names another item than the one they meant
         for shipment in data.tables.get("shipments", ()):
             self._index_shipment(shipment)
         for shipment in data.conflicts.get("shipments", ()):
@@ -98,6 +123,7 @@ class Tracking:
         aliases.extend((_key(ref), ref) for ref in _containers(shipment))
         for alias, container in aliases:
             if alias:
+                self.own[shipment.get("customer_id")].add(alias)
                 if conflicting:
                     self.conflicting_aliases[alias].add(shipment.get("customer_id"))
                 elif booking:
@@ -175,6 +201,11 @@ class Tracking:
         """Carrier-configured booking or bill-of-lading formats from the versioned policy."""
         self.reference_patterns = [re.compile(rf"(?<![\w-])(?:{pattern})(?![\w-])") for pattern in patterns]
 
+    def use_company_rules(self, settings):
+        """The company's answers about mistyped numbers, and about the status of an item whose units differ."""
+        self.read_mistyped = settings.get("mistyped_numbers") is True
+        self.differing_units = settings.get("status_if_units_differ")
+
     @staticmethod
     def units(shipment):
         """The parts of an item that have events of their own, such as containers."""
@@ -188,14 +219,43 @@ class Tracking:
 
     def given_item(self, enquiry, as_of):
         """The item that a person found, unless the records name one themselves."""
-        given = self.given_items.get(enquiry.get("enquiry_id"))
-        if given is None or self.resolve(self._recorded_reference(enquiry, as_of), enquiry.get("customer_id")) is not None:
+        meant = self.meant_items.get(enquiry.get("enquiry_id"))
+        given = meant or self.given_items.get(enquiry.get("enquiry_id"))
+        if given is None or (meant is None and self.resolve(
+                self._recorded_reference(enquiry, as_of), enquiry.get("customer_id")) is not None):
             return None
         at, received = self._through_cutoff(as_of), self.data.time("enquiries", enquiry.get("received_at"))
         return given if at is not None and received is not None and received <= at else None
 
+    def near_references(self, value, customer_id):
+        """The references of this customer that are one typing mistake away from a number that names none of their items."""
+        typed = _key(value)
+        if len(typed) < MIN_MISTYPED or self.resolve(value, customer_id) is not None:
+            return []
+        return sorted(alias for alias in self.own.get(customer_id, ()) if one_typing_mistake(typed, alias)
+                      and self._resolve_exact(alias, customer_id) is not None)
+
+    def belongs_to_others(self, value):
+        """Whether the records hold this number, but for other customers only."""
+        return _key(value) in self.aliases or _key(value) in self.conflicting_aliases
+
+    def read_as(self, enquiry, as_of):
+        """The reference that the company's rule reads in place of a mistyped number, or None.
+
+        The number of another customer is a real number, and in an incomplete list of items the right one may be
+        missing. Neither is read as a typing mistake.
+        """
+        if not self.read_mistyped or "shipments" in self.data.unscoped or not self.data.is_complete("shipments"):
+            return None
+        typed, account = self._recorded_reference(enquiry, as_of), enquiry.get("customer_id")
+        near = self.near_references(typed, account)
+        if len(near) != 1 or self.belongs_to_others(typed):
+            return None
+        later = self.resolve(enquiry.get("confirmed_reference"), account)
+        return near[0] if later is None or later == self.resolve(near[0], account) else None
+
     def _request_reference(self, enquiry, as_of):
-        return self.given_item(enquiry, as_of) or self._recorded_reference(enquiry, as_of)
+        return self.given_item(enquiry, as_of) or self.read_as(enquiry, as_of) or self._recorded_reference(enquiry, as_of)
 
     def _recorded_reference(self, enquiry, as_of):
         as_of = self._through_cutoff(as_of)
@@ -245,9 +305,41 @@ class Tracking:
             return _key(containers[0]) == _key(target.container or candidate.container)
         return None
 
-    def _scoped(self, target, as_of):
+    def whole_and_unit(self, first, later, as_of):
+        """Which of two contacts about one item asks about the whole item, "first" or "later", if the other names one unit."""
+        if self.same_request_target(first, later, as_of) is not None or not self.same_request_target(
+                first, later, as_of, require_same_container=False):
+            return None
+        return "later" if self.for_request(first, as_of).container else "first"
+
+    def corrected(self, enquiry, as_of):
+        """Whether the item of this contact is known only from a person or from the rule on mistyped numbers."""
+        return bool(self.given_item(enquiry, as_of) or self.read_as(enquiry, as_of))
+
+    def may_be_mistyped(self, first, later, as_of):
+        """Whether the number of one contact names no item of this customer, and is one typing mistake away from the item of the other."""
+        for known, typed in ((first, later), (later, first)):
+            target, account = self.for_request(known, as_of), typed.get("customer_id")
+            if target is None or account != known.get("customer_id"):
+                continue
+            if any(near.shipment == target.shipment for alias in self.near_references(self._request_reference(typed, as_of), account)
+                   if (near := self._resolve_exact(alias, account)) is not None):
+                return True
+        return False
+
+    def mistyped(self, enquiry, as_of):
+        """The number that names none of the customer's items, and the one that it can stand for. None: nothing of that kind."""
+        typed = self._recorded_reference(enquiry, as_of)
+        near = self.near_references(typed, enquiry.get("customer_id"))
+        if not near or self.given_item(enquiry, as_of):
+            return None
+        return {"given": typed, "near": near, "of_another_customer": self.belongs_to_others(typed), "read_as": self.read_as(enquiry, as_of)}
+
+    def _scoped(self, target, as_of, *, every_unit=False):
         booking = _key(target.shipment["booking_ref"])
         allowed_containers = {_key(target.container)} if target.container else set()
+        if every_unit:
+            allowed_containers = {_key(unit) for unit in _containers(target.shipment)}
         booking_containers = _containers(target.shipment)
         if not allowed_containers and len(booking_containers) == 1 and container_list_complete(target.shipment):
             allowed_containers.add(_key(booking_containers[0]))
@@ -294,7 +386,7 @@ class Tracking:
                 continue
             yield event
 
-    def snapshot(self, target, as_of, *, status_subject=None):
+    def snapshot(self, target, as_of, *, status_subject=None, every_unit=False):
         as_of = self._through_cutoff(as_of)
         coverage = self.data.metadata.get("source_completeness")
         incomplete_history = coverage is not None and (
@@ -303,7 +395,7 @@ class Tracking:
             return Snapshot(None, None, None, [], [])
         setup = self.setup
         destination = _key(target.shipment.get("destination"))
-        events = list(self._scoped(target, as_of))
+        events = list(self._scoped(target, as_of, every_unit=every_unit))
         intermediate_arrival = any(
             event.code == setup.arrival_code
             and _key(event.row.get("location")) not in {"", destination}
@@ -344,10 +436,11 @@ class Tracking:
                 (uncertain_eta if uncertain else eta_events).append(event)
 
         status, status_refs = self._status(status_events, uncertain_status)
-        if not target.container and setup.unit and status_subject not in setup.subject_kinds:
-            status, status_refs = self._status_of_all_units(target, as_of, status_subject, status, status_refs)
+        units_differ = False
+        if not target.container and not every_unit and setup.unit and status_subject not in setup.subject_kinds:
+            status, status_refs, units_differ = self._status_of_all_units(target, as_of, status_subject, status, status_refs)
         eta, eta_kind, eta_refs = self._eta(eta_events, uncertain_eta)
-        return Snapshot(status, eta, eta_kind, status_refs, eta_refs)
+        return Snapshot(status, eta, eta_kind, status_refs, eta_refs, units_differ)
 
     def happened(self, target, as_of, status):
         """When one status was reached, as far as the records show it at ``as_of``.
@@ -376,8 +469,11 @@ class Tracking:
                 uncertain = True
             else:
                 times.setdefault(unit, []).append((event.recorded, event.occurred))
-        if times and "" not in times and set(times) != wanted:
-            uncertain = True  # some units have reached this status, others have not
+        if times and "" not in times and set(times) != wanted:  # some units have reached this status, others have not
+            if self.differing_units == "slowest":
+                times = {}
+            elif self.differing_units is None:
+                uncertain = True
         return not uncertain, tuple(sorted({max(found)[1] for found in times.values()})), sorted(set(refs))
 
     def _status_of_all_units(self, target, as_of, status_subject, status, refs):
@@ -385,7 +481,8 @@ class Tracking:
 
         Some events belong to one unit, so the events of the whole booking can show an older status
         than its units have reached. If the units differ, or the list may miss one, the booking has
-        no single verified status and a reply about it is unknown, not wrong.
+        no single verified status and a reply about it is unknown, not wrong. The company can say which
+        unit decides when they differ.
         """
         shipment = target.shipment
         listed = {_key(unit) for unit in _containers(shipment)}
@@ -393,12 +490,19 @@ class Tracking:
                     for event in self._visible(_key(shipment["booking_ref"]), as_of)
                     if _key(event.row.get("container_ref"))}
         if not container_list_complete(shipment) or not recorded.keys() <= listed:
-            return None, sorted({*refs, *recorded.values()})
+            return None, sorted({*refs, *recorded.values()}), False
         if len(listed) < 2 or not recorded:
-            return status, refs
+            return status, refs, False
         each = [self.snapshot(Target(shipment, unit), as_of, status_subject=status_subject) for unit in sorted(listed)]
         found = {item.status for item in each}
-        return found.pop() if len(found) == 1 else None, sorted({ref for item in each for ref in item.status_refs})
+        if len(found) > 1 and self.differing_units == "newest":
+            newest = self.snapshot(target, as_of, status_subject=status_subject, every_unit=True)
+            return newest.status, newest.status_refs, False
+        refs = sorted({ref for item in each for ref in item.status_refs})
+        if len(found) > 1 and None not in found and self.differing_units == "slowest":
+            found = {min(found, key=self.setup.statuses.index)}
+        differ = len(found) > 1  # a unit without any event of its own may not have moved yet
+        return None if differ else found.pop(), refs, differ
 
     def _status(self, events, uncertain):
         if uncertain:

@@ -60,7 +60,7 @@ def _binary(specification: dict, record: dict) -> dict:
     if not isinstance(passed, bool):
         return _unknown("No verified pass or failure is recorded.")
     severity = "none" if passed else ("critical" if specification.get("critical") else _impact(record))
-    level = {"match_level": record["match_level"]} if passed and record.get("match_level") else {}
+    level = {key: record[key] for key in ("match_level", "read_as") if record.get(key)} if passed else {}
     return {"status": "met" if passed else "unmet", "severity": severity, "passed": passed, **level}
 
 

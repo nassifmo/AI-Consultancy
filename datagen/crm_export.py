@@ -46,6 +46,10 @@ STATUS_WORDS = {"booked": "is booked", "gated_in": "has gated in at the terminal
                 "departed": "has departed", "arrived": "has arrived", "discharged": "has been discharged",
                 "released": "has been released", "gated_out": "has gated out"}
 MISSING_REFERENCE_SHARE = 0.25
+# How a customer gets a number wrong, and how often it is a container number. Both are assumptions, like the other shares.
+# A mistake that changes nothing, such as two equal neighbours swapped, is drawn again. So swaps are rarer in the files.
+MISTAKES = {"changed": 0.4, "missing": 0.2, "added": 0.15, "swapped": 0.15, "two_mistakes": 0.1}
+WRONG_CONTAINER_SHARE = 0.3
 FOLLOW_UP_SHARES = {"again": 0.7, "something_else": 0.2, "nothing": 0.1}
 DATE_ONLY_SHARE = 0.10
 DATE_ONLY_SHARE_VARIED = 0.25  # an assumption: we do not know how often a company gives a date without an hour
@@ -90,6 +94,21 @@ def follow_up(rng: random.Random, bank: dict, language: str, usual: str) -> tupl
     """
     kind = rng.choices(list(FOLLOW_UP_SHARES), FOLLOW_UP_SHARES.values())[0]
     return kind, usual if kind == "again" and rng.random() < 0.5 else rng.choice(bank[kind][language])
+
+
+def mistyped(rng: random.Random, shipment: dict, others: set[str]) -> tuple[str, str]:
+    """A number of this shipment with a typing mistake that gives no other number of this customer, and the kind of mistake."""
+    right = rng.choice(shipment["container_refs"].split(";")) if rng.random() < WRONG_CONTAINER_SHARE else shipment["booking_ref"]
+    digits = [place for place, char in enumerate(right) if char.isdigit()]
+    while True:
+        kind, wrong = rng.choices(list(MISTAKES), MISTAKES.values())[0], right
+        for place in rng.sample(digits[:-1], 2 if kind == "two_mistakes" else 1):
+            char, after = wrong[place], wrong[place + 1]
+            other = rng.choice([digit for digit in "0123456789" if digit != char])
+            written = {"missing": after, "added": char + char + after, "swapped": after + char}.get(kind, other + after)
+            wrong = wrong[:place] + written + wrong[place + 2:]
+        if wrong != right and wrong not in others:
+            return wrong, kind
 
 
 def truth_of_repeats(enquiries: list[dict], truth: dict, kinds: dict) -> dict:
@@ -165,7 +184,7 @@ def reply_text(rng: random.Random, row: dict) -> tuple[str, str, str, str]:
 
 
 def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, replies: str | None = None, follow_ups: str | None = None,
-          platform: bool = False) -> dict:
+          untidy_numbers: bool = False, platform: bool = False) -> dict:
     rng, bank = random.Random(f"{seed}:{phrases}"), load_phrases(phrases)
     follow_up_bank = json.loads((PHRASES / "followups.json").read_text(encoding="utf-8"))[follow_ups] if follow_ups else None
     kinds = {}  # later contact -> what it really asks for
@@ -173,7 +192,8 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, repl
     exports = dataset / "exports"
     tables = {name: read_table(exports / name) for name in
               ("customers.csv", "enquiries.csv", "responses.csv", "cases.csv", "case_history.csv")}
-    ports = {row["booking_ref"]: (row["origin"], row["destination"]) for row in read_table(exports / "shipments.csv")}
+    shipments = {row["booking_ref"]: row for row in read_table(exports / "shipments.csv")}
+    ports = {booking: (row["origin"], row["destination"]) for booking, row in shipments.items()}
     answers: dict[str, list[dict]] = {}
     for row in tables["responses.csv"]:
         answers.setdefault(row["enquiry_id"], []).append(row)
@@ -181,6 +201,15 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, repl
     case_parent = {row["case_id"]: row["enquiry_id"] for row in tables["cases.csv"]}
 
     cases, emails, chats, comments, users, enquiry_truth, reply_truth = [], [], [], [], {}, [], []
+    mistakes = {}
+    if untidy_numbers:  # the generator always changes one digit of a booking number
+        own = {}
+        for row in shipments.values():
+            own.setdefault(row["customer_id"], set()).update((row["booking_ref"], row["bl_ref"], *row["container_refs"].split(";")))
+        for row in tables["enquiries.csv"]:
+            if row["stated_reference"] not in own.get(row["customer_id"], ()):
+                row["stated_reference"], mistakes[row["enquiry_id"]] = mistyped(
+                    random.Random(f"{seed}:number:{row['enquiry_id']}"), shipments[truth_rows[row["enquiry_id"]]["true_booking_ref"]], own[row["customer_id"]])
     sent_texts = {}  # (enquiry, time) -> the words that were sent, for the run log of the AI platform
     for number, enquiry in enumerate(tables["enquiries.csv"], start=1):
         key, language, kind = enquiry["enquiry_id"], enquiry["language"], enquiry["enquiry_type"]
@@ -256,6 +285,7 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, repl
         enquiry_truth.append({"case_id": case_id, "enquiry_id": key, "channel": channel, "language": language,
                               "enquiry_type": kind, "stated_reference": reference, "reference_missing_at_first": asks,
                               "repeat_wording": "{ref}" in wording and wording in REPEAT[language],
+                              **({"typing_mistake": mistakes.get(key, "")} if untidy_numbers else {}),
                               "true_outcome": truth_rows[key]["true_outcome"]})
 
     if follow_up_bank:
@@ -294,7 +324,8 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, repl
              | {"tracking_creation_visibility_ref": "synthetic: recorded time is when staff could see the event"})
     if platform:
         case_of = {row["enquiry_id"]: row["case_id"] for row in enquiry_truth}
-        _platform_files(exports, source, tables, case_of, children, sent_texts)
+        _platform_files(exports, source, tables, case_of, children, sent_texts,
+                        {row["enquiry_id"]: row["stated_reference"] for row in tables["enquiries.csv"] if row["enquiry_id"] in mistakes})
         notes |= {key: metadata[key] for key in ("billing_timezone", "agent_run_usage_complete") if key in metadata}
         notes["source_completeness"] = {name: "complete" for name in ("agent_runs", "allocations", "rollout_log", "agent_work", "ai_invoice",
                                                                           "ai_invoice_reconciliation")
@@ -306,7 +337,7 @@ def build(dataset: Path, out: Path, phrases: str = "dev", seed: int = 7, *, repl
     return {"cases": len(cases), "emails": len(emails), "chats": len(chats), "call_notes": len(comments), "phrases": phrases}
 
 
-def _platform_files(exports: Path, source: Path, tables: dict, case_of: dict, children: dict, sent_texts: dict) -> None:
+def _platform_files(exports: Path, source: Path, tables: dict, case_of: dict, children: dict, sent_texts: dict, retyped: dict) -> None:
     """What the AI platform, the work timer and finance hold. No column says what a reply claimed."""
     for name in PLATFORM_FILES:
         if not (exports / name).is_file():
@@ -315,6 +346,9 @@ def _platform_files(exports: Path, source: Path, tables: dict, case_of: dict, ch
         if name == "agent_runs.json":
             for run in rows:
                 run["response_text"] = sent_texts.get((run["enquiry_id"], run["ended_at"]), run["response_text"])
+                for step in run["steps"] if run["enquiry_id"] in retyped else ():
+                    if step["tool_name"] == "lookup_shipment":  # the agent looked up the number that the customer gave
+                        step["tool_input"] = retyped[run["enquiry_id"]]
                 run["enquiry_id"] = case_of[run["enquiry_id"]]
                 del run["claimed_status"], run["claimed_eta"]
         elif name == "allocations.csv":

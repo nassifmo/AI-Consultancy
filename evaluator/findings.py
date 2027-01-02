@@ -6,6 +6,8 @@ the answer, where they looked, and who they are. The next run reads the sheet.
 * **A fact, not a grade.** The person supplies what is missing, for example the item that the customer asked
   about. Code then repeats every check. The sheet does not name the group of an enquiry.
 * **The records win.** An answer fills only what the records leave open. Otherwise it is listed as not used.
+  One question goes further: if a reply is about another item of the same customer than their number says, either
+  can be wrong. The reply counts as failed until a person finds out which item the customer meant.
 * **An answer belongs to exact records.** The question ID is made from them. If they change, the answer is refused.
 * **No group is favoured.** The rows are ordered by their ID, which mixes the groups, so a half-filled sheet
   is still a fair sample of the open checks.
@@ -24,7 +26,7 @@ import re
 
 from fields import setup_for
 
-from .asked_again import AFTER_NEWS, NEWS_UNKNOWN, NOT_SETTLED
+from .asked_again import AFTER_NEWS, NEWS_UNKNOWN, NOT_SETTLED, WHOLE_ITEM
 from .exports import reference
 from .grading import ETA_NOT_SETTLED, NO_RECORDED_TIME, NONE, ONE_ZONE_ONLY
 from .quantities import _escalation, _groups
@@ -51,6 +53,8 @@ class Question:
 _YES_NO, _TIME = "yes or no", "a time with its time zone, for example 2026-01-30 15:59 UTC"
 QUESTIONS = {
     "asked_item": Question("Which {item} did the customer ask about?", "its reference as in the {item} records", False),
+    "meant_item": Question("The reply is about another {item} of this customer than the number that they gave. Which {item} did they mean?",
+                           "its reference as in the {item} records", False),
     "other_item": Question("Does the reply describe another {item} than the one that the customer asked about?", _YES_NO),
     "status": Question("Was the status in the reply right when it was sent?", f"{_YES_NO}. Write none if it gives no status", may_be_none=True),
     "action": Question("Had the action that the reply claims really been done when it was sent?",
@@ -143,7 +147,7 @@ def _value(check, answer, enquiry, tracking):
     text = " ".join(answer.casefold().split())
     if text == CANNOT_TELL:
         return None
-    if check == "asked_item":
+    if check in {"asked_item", "meant_item"}:
         if tracking.resolve(answer.strip(), enquiry.get("customer_id")) is None:
             raise ValueError(f"the records of this customer hold no single {tracking.setup.item} {answer.strip()!r}")
         return answer.strip()
@@ -278,6 +282,38 @@ def repeats_after_news(analysis) -> int:
                for episodes in _groups(analysis)[0].values() for episode in episodes)
 
 
+def _waiting(analysis, kept_open) -> int:
+    """How many compared enquiries without a result hold a contact for which this is true."""
+    results = {row["enquiry_id"]: row.get("checkpoint_result") for row in analysis["enquiries"]}
+    return sum(episode["outcome"]["state"] == "unknown" and any(
+        results.get(contact) and kept_open(results[contact]["verification"]) for contact in episode["all_contacts"])
+        for episodes in _groups(analysis)[0].values() for episode in episodes)
+
+
+def mistyped_numbers(analysis) -> int:
+    """How many compared enquiries wait because the customer's number is one typing mistake away from exactly one of their items."""
+    return _waiting(analysis, lambda checked: (typed := checked.get("mistyped_number")) and len(typed["near"]) == 1
+                    and not typed["of_another_customer"] and not typed["read_as"])
+
+
+def numbers_read_as_mistyped(analysis) -> list[str]:
+    """The compared enquiries with a number that the company's rule reads as another one."""
+    groups = {contact for episodes in _groups(analysis)[0].values() for episode in episodes for contact in episode["all_contacts"]}
+    return [f"{row['enquiry_id']} ({typed['given']} as {typed['read_as']})" for row in analysis["enquiries"]
+            if row["enquiry_id"] in groups and (typed := (row.get("verification") or {}).get("mistyped_number")) and typed["read_as"]]
+
+
+def units_that_differ(analysis) -> int:
+    """How many compared enquiries wait because the units of the item were in different states."""
+    return _waiting(analysis, lambda checked: (checked.get("last_reply") or {}).get("units_differ"))
+
+
+def units_then_the_whole(analysis) -> int:
+    """How many compared enquiries wait because the customer first asked about one unit and then about the whole item."""
+    return sum(episode.get("repeat_contact") is None and (episode.get("repeat_contact_detail") or {}).get("reason") == WHOLE_ITEM
+               for episodes in _groups(analysis)[0].values() for episode in episodes)
+
+
 def unexplained_case_words(analysis) -> tuple[int, dict]:
     """How many compared enquiries wait for the meaning of a word in the case records, and the words of each kind."""
     results = {row["enquiry_id"]: row.get("checkpoint_result") for row in analysis["enquiries"]}
@@ -295,7 +331,7 @@ def unexplained_case_words(analysis) -> tuple[int, dict]:
 
 def _ask_about_contact(ask, verifier, contact, review, replies, escalation_priced):
     data, enquiry = verifier.data, verifier.enquiries_by_id[contact]
-    details = review["verification"]
+    details, others = review["verification"], {}  # the other items that replies name -> the records of these replies
     for reply in details["replies"]:
         checks, reply_id = reply["criteria"], reply["response_id"]
         state = {name: check["status"] for name, check in checks.items()}
@@ -303,13 +339,14 @@ def _ask_about_contact(ask, verifier, contact, review, replies, escalation_price
         if state.get("shipment_identity") == "unknown":
             sent = data.time("responses", replies[reply_id]["sent_at"])
             if verifier.tracking.for_request(enquiry, sent) is None:
-                ask("asked_item", contact, why=f"The reference of the customer matches no single {verifier.setup.item} of theirs.",
-                    refs=refs["shipment_identity"])
+                ask("asked_item", contact, why=f"The reference of the customer matches no single {verifier.setup.item} of theirs."
+                    + _hint(verifier.tracking.mistyped(enquiry, data.cutoff)), refs=refs["shipment_identity"])
                 return  # one answer opens every other check of this contact
             ask("other_item", contact, reply_id, reply.get("reason") or "", refs["shipment_identity"])
             continue
-        if state.get("shipment_identity") == "unmet":
-            continue  # already a failure: nothing else can change it
+        if state.get("shipment_identity") == "unmet":  # a failure, unless the customer gave the wrong number
+            others.update(dict.fromkeys(_other_items(verifier.tracking, enquiry, replies[reply_id]), refs["shipment_identity"]))
+            continue
         for name, check in REPLY_CHECKS.items():
             if state.get(name) == "unknown":
                 ask(check, contact, reply_id, checks[name].get("reason") or "", refs[name])
@@ -317,6 +354,9 @@ def _ask_about_contact(ask, verifier, contact, review, replies, escalation_price
             if state.get(name) == "unknown" and checks[name].get("reason") != ONE_ZONE_ONLY:  # the criteria document settles that
                 why = checks[name].get("reason") or ""
                 ask("recorded_arrival" if why == NO_RECORDED_TIME else "stated_arrival", contact, reply_id, why, refs[name])
+    if others:  # one question for the contact, also when several replies name another item
+        ask("meant_item", contact, why=f"The reply is about {', '.join(others)}. Either the customer gave a wrong number, "
+            f"or the reply is about the wrong {verifier.setup.item}.", refs=sorted({ref for refs in others.values() for ref in refs}))
     required = details["escalation"]["required"]
     initial = (review["criteria"].get("initial_escalation") or {}).get("status")
     late, _, refs = _escalation([(contact, review)]) if escalation_priced else (False, None, None)
@@ -324,6 +364,22 @@ def _ask_about_contact(ask, verifier, contact, review, replies, escalation_price
         known = details["escalation"]["trigger_at"]
         ask("escalation", contact, refs=refs or details["escalation"]["refs"],
             why=f"The delay became known at {known}." if known else "The records do not show whether a delay had to be escalated.")
+
+
+def _hint(typed) -> str:
+    """What the customer may have meant. It is a hint for the person who looks it up, and no result."""
+    if not typed:
+        return ""
+    return (" It is the number of another customer." if typed["of_another_customer"] else "") + \
+        f" One typing mistake away: {', '.join(typed['near'])}."
+
+
+def _other_items(tracking, enquiry, reply) -> list[str]:
+    """The items of the same customer that the reply names in place of the one that the customer's number names."""
+    account, named = enquiry.get("customer_id"), [reply.get("shipment_reference"), *tracking.references_in_text(reply.get("message_text"))]
+    asked = tracking.for_request(enquiry, tracking.data.cutoff)
+    found = [target.shipment["booking_ref"] for value in named if value and (target := tracking.resolve(value, account)) is not None]
+    return [item for item in dict.fromkeys(found) if asked is None or item != asked.shipment["booking_ref"]]
 
 
 def sheet(rows, findings: Findings, data) -> bytes:

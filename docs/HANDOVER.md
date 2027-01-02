@@ -88,7 +88,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
 | **3. C5 and C6** | **Done, 8 steps.** C1 to C6 run end to end with one command, and the result is measured against known answers (section 14 of the plan). Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
-| **4. Test the whole system** | Steps 1 to 5 done: the test on files like a company's, the reading of any wording, dates without an hour, the company's limit for wrong arrival times, the words of its cases, contacts without a group, and customers who ask again. Results and the order from here: sections 7 and 9 to 14 of `docs/plans/2026-12-29_stage4_whole_system.md` |
+| **4. Test the whole system** | Steps 1 to 6 done: the test on files like a company's, the reading of any wording, dates without an hour, the company's limit for wrong arrival times, the words of its cases, contacts without a group, customers who ask again, mistyped numbers and bookings with several containers. Results and the order from here: sections 7 and 9 to 15 of `docs/plans/2026-12-29_stage4_whole_system.md` |
 | **5. Decide about data** | Not started |
 
 Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026, and 20 to 22 (coverage warnings, ranking, one command) on 29 Dec 2026. Run `gh pr list` for the current state.
@@ -97,16 +97,17 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 ### Stage 4: test the whole system, then fix the largest weakness first
 
-The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1, section 9 those of step 2, section 11 those of step 3, section 12 those of step 3c, section 13 those of step 4, section 14 those of step 5, section 10 the order from here. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
+The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1, section 9 those of step 2, section 11 those of step 3, section 12 those of step 3c, section 13 those of step 4, section 14 those of step 5, section 15 those of step 6, section 10 the order from here. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
 
 - **Step 2 is built:** 769 right verdicts on the same files and 626 unknown (43%). On two new companies, the fair test: 708 of 1,530 right (46%) and 757 unknown (49%). They are harder for a reader without mistakes as well (851 right).
 - **Step 3 is built:** a date without an hour counts as the whole day, with a low and a high end for the error. 977 of 1,461 right (67%) and 940 of 1,530 (61%), 28% and 33% unknown, no new false alarm.
 - **Step 3c is built:** the company states from how many hours on a wrong arrival time counts as failed (`eta_failed_after_hours`). With 6 hours we find 60 of 210 failures instead of 12, and no false alarm is added. The answer key counts every wrong time as a failure, so it does not tell us the right limit.
 - **Step 4 is built:** the company explains the words of its case records (`cases` in the criteria document); an enquiry that was answered rightly does not wait for a later delay; contacts without a group widen the result instead of blocking it; a reply that only asks for a number has no possible price. 1,087 of 1,461 right (74%) and 1,073 of 1,530 (70%), 18% and 21% unknown. All 8 options have a value and all true savings lie inside the range, but the range is still about 30 dollars wide per enquiry, too wide to decide. More failures now count as solved (90 instead of 70), mostly because the customer asked again.
-- **Step 5 is built:** an enquiry is solved only if the customer did not ask for the same thing again inside seven days (`evaluator/asked_again.py`). On the same four companies with more realistic later messages, 195 of 326 failures are found instead of 104, 44 count as solved instead of 138, and the false alarms stay at 32. 132 of 188 true repeats are found (70%); our aim was 80%. 45 of the other 56 wait for step 6, because the number is mistyped or one message names the booking and the other a container. The value of the options does not change.
-- **Next:** step 3b as soon as the credits are there, otherwise step 6.
+- **Step 5 is built:** an enquiry is solved only if the customer did not ask for the same thing again inside seven days (`evaluator/asked_again.py`). On the same four companies with more realistic later messages, 195 of 326 failures are found instead of 104, 44 count as solved instead of 138, and the false alarms stay at 32. 132 of 188 true repeats are found (70%); our aim was 80%. 45 of the other 56 waited for step 6, because the number is mistyped or one message names the booking and the other a container. The value of the options does not change.
+- **Step 6 is built:** the company answers three more questions: may we read a number with one typing mistake, which container gives the status of a booking, and does a question about the whole booking after one about its container count as asking again. On the same four companies 2,341 of 2,927 verdicts are right (80%, 76% before), 464 stay unknown (587 before), 221 of 326 failures are found, and 163 of 188 repeats (87%). 5 false alarms more. The value ranges shrink from about 30 to 24 dollars per enquiry. An empty answer changes nothing.
+- **Next:** step 6b, then step 3b as soon as the credits are there.
 - **As soon as the credits are there (step 3b):** connect OpenRouter and compare a few hosted models with the local one, on invented replies only. A better model can settle at most 130 of the 626. Until this is measured, do not tune questions or prompts for the local model.
-- Then: mistyped numbers and bookings with several containers (also for repeats); the report's rule for several measures; and the same measure again.
+- Then: the report's rule for several measures, and the same measure again.
 - Use two scripts for every change. `validation/whole_system.py` is fast and tests the calculation. `validation/company_files.py` tests the reading: keep its `--readings` file, and a second run takes three minutes instead of three hours.
 - Use new seeds for final figures (5000 to 5011, 7000 to 7019, 9001 to 9003, 17000 to 17039, 20000 and 21000 are used). The wordings called `second` in `datagen/phrases/replies.json` and `followups.json` are for the last step only.
 - Known candidates to fix: section 8 below.
@@ -218,21 +219,21 @@ Listed by where we expect to fix them.
 
 | Weak point | Size | Planned |
 |---|---|---|
-| Repeat contacts that are missed | 56 of 188 in four companies: 27 name a container once and the whole booking once, 18 a wrong or no number, 10 could not be compared. In the demo no first message has a text, so 60 more enquiries stay unknown, two groups pass the limit of 10%, and a coverage warning appears | Stage 4, step 6 |
+| Repeat contacts that are missed | 25 of 188 in four companies: 12 name another shipment or none, 13 stay open, mostly because the two messages could not be compared. In the demo no first message has a text, so 60 more enquiries stay unknown, two groups pass the limit of 10%, and a coverage warning appears | A stronger model (step 3b) |
 | Wide ranges in counts and value | Example: agent v2 has 5 to 33 wrong replies, and saves between −$6.47 and +$7.45 per enquiry | Stage 4, by reducing unknowns |
 | We do not know how often real people answer the open checks wrongly, and the range does not contain their mistakes | Simulated, two companies: 11% wrong gave no wrong conclusion in 80 results; 25% gave 1 | Stage 4: a second person on a sample |
-| "Solved" is still a little too optimistic | In four companies 44 of 326 failures count as solved (138 before step 5); in 6 of them the customer asked again | Steps 6 and 3b |
-| **Many failures are not found** | 195 of 326 found in four companies, 44 count as solved, 29 as still open, 58 unknown | Step 6, a stronger model, people's answers |
+| "Solved" is still a little too optimistic | In four companies 45 of 326 failures count as solved (138 before step 5); in 6 of them the customer asked again | Step 3b |
+| **Many failures are not found** | 221 of 326 found in four companies, 45 count as solved, 29 as still open, 31 unknown | A stronger model, people's answers |
 | The words of a case do not show whether it was passed on, or how it ended | Settled once the company explains its words (stage 4, step 4). If all its cases just end with "closed", some unsolved ones count as solved | A question to the company (section 9) |
 | The local AI leaves statuses open | 186 of 1,627 statuses in the new companies, mostly French and Arabic, and 31 of 104 hand-written sentences | A stronger model (stage 4, step 3b). Not by tuning |
 | In Arabic, "has left the terminal" or "the port" is read as arrived or unloaded | 9 of 16 false alarms, 2 of 16 in the new companies | A stronger model (step 3b) |
-| Customers give another booking number than the shipment they mean | 10 of 16 false alarms in the new companies | Stage 4, step 6 |
-| The range of a value is too wide for a decision | About 30 dollars per enquiry in four companies, where true differences are 1 to 17 | A stronger model (step 3b), people's answers, steps 5 and 6 |
+| Customers give another booking number than the shipment they mean | 10 of 16 false alarms in the new companies | No record shows it. A person can correct it in the sheet of open checks (`meant_item`) |
+| The rule on mistyped numbers needs a complete shipment file | If a shipment is missing without notice, 5% of its numbers would be read as another shipment of the customer (our numbers are consecutive, real ones less so) | Advice to the company: say yes only if the file is complete |
+| The range of a value is too wide for a decision | About 24 dollars per enquiry in four companies, where true differences are 1 to 17. 9 dollars for a reader without mistakes | A stronger model (step 3b), people's answers |
 | An enquiry without staff or AI records shows a cost of 0 | Only on its own page; the total of the group is right | Stage 4 |
 | Without groups (level 1), `--recommend` stops | It should show the checks and say what is missing | Stage 4 |
 | Several measures are tested at once | 3 of 20 trials of identical agents show one false difference | Stage 4, step 6b: the report's rule (one main measure, wider intervals for the others) |
 | The invented companies come from one generator | Tidy logs, simple customers | Stage 5, a pilot |
-| Customer gives another booking number than the one they meant | 15 of the 18 false failures that remain | Stage 4; the records cannot show it |
 | "Not solved" is the least reliable line | Of 19 proven, 7 really failed; 9 were solved after the 7 days | Read with care; stage 4 |
 | "Gives an answer" rests on the AI alone | No wording rule can confirm it | Stage 2 labels |
 | Sarcasm is misread | Seen in the trial | Stage 2 labels |
@@ -258,6 +259,9 @@ Listed by where we expect to fix them.
 8. From how many hours on does a wrong arrival time count as a failed answer?
 9. Which words in your case records mean "passed on to the team that solves it", "ended, and the request was settled" and "ended without a solution"?
 10. A customer got a right answer. Then the shipment had news, and the customer asks the same again. Does this count as asking again?
+11. A customer's number names none of their shipments and is one typing mistake away from exactly one of them. May we read it as that one? Is your shipment file complete?
+12. The containers of a booking are in different states. Is the status of the booking that of the newest event, or of the container furthest behind?
+13. A customer asks about one container, and later the same about the whole booking. Does this count as asking again?
 
 **For the team**
 1. Bahaa and Mohamad label the conversations **separately**, first the 60 for improving, then the 140 for the final test. The pages hold real public messages, so they stay on our machines and outside this repository. Order of work: `docs/plans/2026-12-26_stage2_intake_and_verification.md`, section 15.
@@ -274,7 +278,7 @@ Listed by where we expect to fix them.
 5. **Report honestly.** State what was tested, on which data, and what stays unknown. Synthetic results are never called real performance.
 6. **Reserved data.** Do not open the 200 conversations drawn for labelling in trials (`validation/label_sample.py` gives their IDs), and never the T3 hidden set when working for Mohamad.
 7. **Public data** stays on our machines. No rows in this repository, no scraping of shipping or tracking sites, no way around bot checks.
-8. **Tests.** The full suite has 1,733 tests (1 Jan 2027). Split over ten processes it takes two to six minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
+8. **Tests.** The full suite has 1,838 tests (2 Jan 2027). Split over ten processes it takes two to six minutes on our laptop; in one process it is much slower. On battery and with little free memory the app tests can miss their time limits; run those files again alone before looking for a fault. While working, run the tests of the files you touch, and the full suite before a pull request.
 9. **Git.** One branch per task, pull request into the default branch or on top of the previous step. Merging is a team decision, not an agent's. Commits and pull requests carry the student's account only, without tool signatures or co-author lines.
 10. **Ask first** before downloads, installs, merges, spending on hosted models, or anything sent to a company.
 

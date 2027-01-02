@@ -33,7 +33,8 @@ from .decisions import canonical_hash, verify_bundle
 from .exports import load_exports
 from .finance_package import load_run_bundle
 from .findings import (
-    Findings, open_questions, read_findings, repeats_after_news, sheet, unexplained_case_words, wrong_times_without_a_limit,
+    Findings, mistyped_numbers, numbers_read_as_mistyped, open_questions, read_findings, repeats_after_news, sheet, unexplained_case_words,
+    units_that_differ, units_then_the_whole, wrong_times_without_a_limit,
 )
 from .prices import PriceReader, approved_prices, check, draft, private_path, read_sheet
 from .ranking import STATUS, STEPS, rank
@@ -143,8 +144,9 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
 
 
 def missing_answers(analysis, criteria) -> list[str]:
-    """What the company can answer once to settle many enquiries, as notes for its page."""
-    notes, item = [], get_field(criteria.field).item
+    """What the company can answer once to settle many enquiries, and what its answer on mistyped numbers did, as notes for its page."""
+    notes, setup = [], get_field(criteria.field)
+    item, unit = setup.item, setup.unit
     if criteria.limits.eta_failed_after_hours is None and (waiting := wrong_times_without_a_limit(analysis)):
         notes.append(f"In {waiting} enquiries the last reply gives a wrong arrival time, and nothing else keeps it open. One answer of the company "
                      "can settle them: from how many hours on does such a reply count as failed? (eta_failed_after_hours in the criteria document)")
@@ -158,6 +160,18 @@ def missing_answers(analysis, criteria) -> list[str]:
     if waiting := repeats_after_news(analysis):
         notes.append(f"In {waiting} enquiries the customer asked for the same thing again after the {item} had news. One answer of the company settles "
                      "them: does this count as asking again? (repeat_counts_after_news in the criteria document)")
+    if criteria.mistyped_numbers is None and (waiting := mistyped_numbers(analysis)):
+        notes.append(f"In {waiting} enquiries the customer's number names none of their {item}s, and is one typing mistake away from exactly one of them. "
+                     "One answer of the company can settle them: may we read it as that one? (mistyped_numbers in the criteria document)")
+    if read := numbers_read_as_mistyped(analysis):
+        notes.append(f"In {len(read)} enquiries the customer's number was read as the {item} that is one typing mistake away, as the company allows: "
+                     + ", ".join(read[:5]) + (f" and {len(read) - 5} more" if len(read) > 5 else "") + ".")
+    if criteria.status_if_units_differ is None and (waiting := units_that_differ(analysis)):
+        notes.append(f"In {waiting} enquiries the {unit}s of a {item} were in different states when the reply was sent. One answer of the company can settle "
+                     f"them: is the status of the {item} that of the newest event, or of the {unit} furthest behind? (status_if_units_differ in the criteria document)")
+    if waiting := units_then_the_whole(analysis):
+        notes.append(f"In {waiting} enquiries the customer asked about one {unit} and then the same about the whole {item}. One answer of the company settles "
+                     "them: does this count as asking again? (unit_then_whole_is_repeat in the criteria document)")
     if possible := analysis["data_readiness"].get("possible_follow_ups"):
         ids = ", ".join(row["enquiry_id"] for row in possible[:5]) + (f" and {len(possible) - 5} more" if len(possible) > 5 else "")
         notes.append(f"{len(possible)} contacts have no group and may follow up on an earlier enquiry of the same customer: {ids}. No record links "

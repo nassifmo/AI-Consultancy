@@ -185,6 +185,9 @@ def write_criteria(path):
     entries["dates_in"] = "UTC"  # and what a date without an hour means. The invented replies use the date in UTC
     entries["limits"]["eta_failed_after_hours"] = 6  # the hours from which the same company's price sentence counts an error
     entries["limits"]["repeat_counts_after_news"] = True  # it counts every customer who asks for the same thing again
+    # It reads a number with one typing mistake as the shipment that fits, describes a booking by its newest event, and counts
+    # a question about the whole booking after one about its container as the same request.
+    entries.update(mistyped_numbers=True, status_if_units_differ="newest", unit_then_whole_is_repeat=True)
     # How the same company names the steps of a case. Its CRM also shows "closed" when the customer could not be reached.
     entries["cases"] = {"passed_on": ["Escalated"], "solved": ["Closed"], "not_solved": []}
     path.write_text(yaml.safe_dump(entries, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -202,7 +205,8 @@ def make(out, world, seed, replies):
     """The CRM files of one synthetic company at every level. Returns its folder."""
     folder = Path(out) / f"{world}_{seed}"
     build(folder, world, seed)
-    crm_export.build(folder / "seen", folder / "crm", phrases="unseen", seed=seed, replies=replies, follow_ups=replies, platform=True)
+    crm_export.build(folder / "seen", folder / "crm", phrases="unseen", seed=seed, replies=replies, follow_ups=replies,
+                     untidy_numbers=True, platform=True)
     write_criteria(folder / "criteria.yaml")
     for level, left_out in LEVELS.items():
         shutil.copytree(folder / "crm" / "source", folder / level / "crm", ignore=shutil.ignore_patterns(*left_out))

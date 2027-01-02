@@ -33,6 +33,7 @@ import re
 from evaluator.claim_checks import mentions_status
 from evaluator.exports import NOT_JUDGED
 from evaluator.senders import identify_sender
+from evaluator.tracking import MIN_MISTYPED, one_typing_mistake
 from fields import get_field
 from pilot.crm_labels import IN_SCOPE, classify_enquiry, classify_reply
 
@@ -89,13 +90,16 @@ class References:
             for value in (row["booking_ref"], row.get("bl_ref"), *(row.get("container_refs") or "").split(";")):
                 if value and value.strip():
                     self.booking[value.strip().upper()] = row["booking_ref"]
-        # Words shaped like known references are mistyped or belong to a shipment we were not given.
+        # Words shaped like known references are mistyped or belong to a shipment we were not given. One character may be
+        # missing, added or wrong. What such a number stands for is decided later, with the customer's own shipments.
         self.shapes = {re.sub(r"\d", "0", key) for key in self.booking if re.search(r"\d{4}", key)}
 
     def find(self, text):
         words = [word.upper() for word in _WORD.findall(text or "")]
         known = list(dict.fromkeys(word for word in words if word in self.booking))
-        return known or list(dict.fromkeys(word for word in words if re.sub(r"\d", "0", word) in self.shapes))
+        shaped = {word: re.sub(r"\d", "0", word) for word in words if re.search(r"\d{4}", word) and len(word) >= MIN_MISTYPED}
+        return (known or [word for word, shape in shaped.items() if shape in self.shapes]
+                or [word for word, shape in shaped.items() if any(one_typing_mistake(shape, known) for known in self.shapes)])
 
     def bookings(self, found):
         return {self.booking.get(value, value) for value in found}

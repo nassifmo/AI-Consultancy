@@ -22,6 +22,7 @@ places:                           # needed to read "local time" in a reply. Othe
 
 day_first:                        # how messages write 03/04: true for 3 April, false for March 4. Empty means not stated.
 dates_in:                         # a date without an hour, as in "arrives 15 February": local (the time of that place) or UTC. Empty means not stated.
+mistyped_numbers:                 # a number that is one typing mistake away from exactly one flight of this customer: read it as that one? true or false. Empty means not stated: a person looks it up
 cases:                            # what the words in your case records mean: a status, a queue or a closing code. Empty means not stated.
   passed_on: []                   # the case went to the team that solves it, for example [Escalated, Sent to Operations]
   solved: []                      # closed, and the request was settled

@@ -3,6 +3,7 @@
 import csv
 import json
 from pathlib import Path
+import random
 import re
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ from evaluator.analysis import analyze_loaded
 from evaluator.claim_reader import OllamaClaimReader
 from evaluator.exports import NOT_JUDGED, load_exports
 from evaluator.sentence_reader import EXPECTED, HAPPENED, NONE, Questions
+from evaluator.tracking import one_typing_mistake
 from evaluator.verification import Verifier
 from fields import get_field
 from pilot.salesforce import convert
@@ -125,6 +127,45 @@ def test_a_later_contact_that_asks_for_something_else_is_no_repeat(again):
     spared = [first for first, kind in alone if kind != "again" and found[first]["repeat_contact"] == "False"]
     assert spared and all(found[first]["true_outcome"] == truth[first]["outcome_without_repeats"] for first in spared)
     assert any(truth[first]["true_outcome"] == "failed" and found[first]["true_outcome"] == "resolved" for first in spared)
+
+
+# ---------------------------------------------------------------- numbers with a typing mistake
+
+
+@pytest.fixture(scope="module")
+def untidy(again):
+    """The same company with the other typing mistakes, and the number of each case in both versions."""
+    data, folder = again
+    crm_export.build(data, folder / "untidy", "unseen", 100, replies="first", follow_ups="first", untidy_numbers=True, platform=True)
+    versions = [{row["case_id"]: row for row in rows(folder / name / "ground_truth" / "enquiries.csv")} for name in ("varied", "untidy")]
+    return folder, *versions
+
+
+def test_only_the_wrong_numbers_differ(untidy):
+    folder, before, after = untidy
+    changed = {case for case in before if before[case]["stated_reference"] != after[case]["stated_reference"]}
+    assert changed and changed == {case for case, row in after.items() if row["typing_mistake"]}
+    assert all({**row, "typing_mistake": "", "stated_reference": ""} == {**before[case], "typing_mistake": "", "stated_reference": ""} for case, row in after.items())
+    for name in ("EmailMessage", "LiveChatTranscript", "CaseComment", "Case"):
+        old, new = (rows(folder / one / "source" / f"{name}.csv") for one in ("varied", "untidy"))
+        assert {row.get("ParentId") or row.get("CaseId") or row["Id"] for row, other in zip(old, new, strict=True) if row != other} <= changed
+    assert (folder / "varied" / "ground_truth" / "replies.csv").read_bytes() == (folder / "untidy" / "ground_truth" / "replies.csv").read_bytes()
+
+
+def test_the_typing_mistakes_are_what_their_names_say():
+    shipment = {"booking_ref": "BKG000100299", "container_refs": "SYNU0007934;SYNU0007940"}
+    own, rng = {"BKG000100299", "SYNU0007934", "SYNU0007940", "BKG000100298"}, random.Random(1)
+    found = [crm_export.mistyped(rng, shipment, own) for _ in range(3000)]
+    for wrong, kind in found:
+        assert wrong not in own
+        near = [right for right in ("BKG000100299", "SYNU0007934", "SYNU0007940") if one_typing_mistake(wrong, right)]
+        assert near if kind != "two_mistakes" else len(wrong) in {11, 12}
+        assert len(wrong) - len(near[0] if near else wrong) == {"missing": -1, "added": 1}.get(kind, 0)
+    shares = {kind: sum(other == kind for _, other in found) / len(found) for kind in crm_export.MISTAKES}
+    unseen = 0.5 * crm_export.MISTAKES["swapped"]  # about half of the neighbours are equal, and swapping them changes nothing
+    expected = {kind: (share - (unseen if kind == "swapped" else 0)) / (1 - unseen) for kind, share in crm_export.MISTAKES.items()}
+    assert shares == pytest.approx(expected, abs=0.04)
+    assert sum(wrong.startswith("SYNU") for wrong, _ in found) / len(found) == pytest.approx(crm_export.WRONG_CONTAINER_SHARE, abs=0.05)
 
 
 def test_who_really_asked_again():
