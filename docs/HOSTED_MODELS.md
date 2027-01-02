@@ -7,9 +7,10 @@ Stronger models may read better than our small local one. We measure this once, 
 | Rule | How |
 |---|---|
 | Only synthetic data leaves the computer | The connection refuses all data that is not one of our reviewed synthetic sets, and every criteria document that is not our example. A label in the files is not enough. Company data is read by the local model only |
-| Never more than the limit | The most that a question can cost is reserved before it is sent. The sum counts all models and all earlier runs in the same folder. A question that costs more than its reservation stops the run |
+| Never more than the limit | The most that a question can cost is reserved before it is sent. The sum counts all models and all earlier runs in the same folder. Near the limit, questions wait for the running ones. A question that costs more than its reservation stops the run |
 | The key has its own limit | A key without one is refused. OpenRouter enforces it, whatever our code does |
 | Nothing is paid twice | Every answer is kept in a file. A run that stops continues from there |
+| One bad moment does not end a run | A busy service is asked up to eight times. A text that a provider's filter refuses counts as unanswered, and the others go on. A question that never left the computer costs nothing |
 | No training on our texts | Only providers that do not keep the data for training may answer, at no more than twice the listed price |
 | The same checks for every model | Each reader keeps its own checks: a verbatim quote, two equal answers, digits read by code |
 
@@ -26,7 +27,7 @@ Code: `evaluator/openrouter.py` (connection), `validation/compare_models.py` (co
 $env:OPENROUTER_API_KEY = (Get-Credential -UserName "key" -Message "Paste the OpenRouter key as the password").GetNetworkCredential().Password
 ```
 
-Never write the key into a file, a chat or the repository.
+Never write the key into a file, a chat or the repository. It is gone when you close the window.
 
 ## Run the comparison
 
@@ -36,7 +37,13 @@ First only the cost. This needs no key and sends nothing:
 python -m validation.compare_models --models openai/gpt-6-luna anthropic/claude-haiku-5.5 qwen/qwen4-35b-a3b google/gemma-4-31b-it --out ../frontier
 ```
 
-Then the same command with a limit. It asks the models and writes `comparison.md`:
+The first real run should be the smallest one. It asks one small model 577 questions for 4 to 14 cents and shows whether everything works with the real service:
+
+```powershell
+python -m validation.compare_models --models openai/gpt-6-luna --parts sentences causes prices ranking --out ../frontier --spend-up-to 1
+```
+
+Then the first command again, with a limit. It asks the models and writes `comparison.md`. What the small run already asked is not asked again:
 
 ```powershell
 python -m validation.compare_models --models openai/gpt-6-luna anthropic/claude-haiku-5.5 qwen/qwen4-35b-a3b google/gemma-4-31b-it --out ../frontier --spend-up-to 5

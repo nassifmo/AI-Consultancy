@@ -644,6 +644,8 @@ Everything for the comparison is ready except the key and the amount that may be
 - All six components ran on the demo through the copy. A second run asked nothing and gave the same result folder.
 - The tests found one weakness in our limit: a provider that charges more than announced could pass it with the questions on their way. Now the first such answer stops the run.
 
+- Reading the code once more, as the person who pays, showed four more: it stopped too early near the limit, one text refused by a filter ended the whole run, it gave up too soon on a busy service, and questions that never left the computer counted at full price. All four are fixed and tested.
+
 **Not tested:** a real answer of OpenRouter. The first real run should be the short tests with one small model, which cost a few cents.
 
 ## 18. The whole command on files like a company's (2 Jan 2027)
