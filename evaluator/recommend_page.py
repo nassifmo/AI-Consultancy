@@ -184,7 +184,8 @@ class Pages:
             body += "<h3>Priorities of the company</h3><ol>" + "".join(
                 f"<li>{escape(item['sentence'])} <span class=quiet>({escape(about)})</span></li>" for item in ranking["priorities"]
                 for about in [MEASURE[item["measure"]].name.lower() if item["measure"] else "not linked to a measure"]) + "</ol>"
-        return "<h2>What the trial shows</h2>" + body
+        rule = f"<p class=quiet>{escape(ranking['interval_rule'])}</p>" if ranking.get("interval_rule") else ""
+        return "<h2>What the trial shows</h2>" + rule + body
 
     def _value(self):
         value = self.value

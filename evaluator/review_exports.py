@@ -12,6 +12,7 @@ from html import escape
 from io import StringIO
 import json
 
+from .comparisons import percent
 from .coverage import CONCLUSIONS, tipping_text
 
 
@@ -51,7 +52,7 @@ def metric_rows(record):
                 "unknown_range": _span((metric.get("unknown_range") or {}).get(arm), fmt),
                 "difference": fmt(difference.get("point")),
                 "difference_unknown_range": _span(difference.get("unknown_range"), fmt),
-                "interval": (f"{interval['confidence']:.0%} {interval['method'].replace('_', ' ')}: "
+                "interval": (f"{percent(interval['confidence'])} {interval['method'].replace('_', ' ')}: "
                              f"{fmt(interval['lower'])} to {fmt(interval['upper'])}") if interval else "Not estimated",
                 "precision": difference.get("precision_status", "not_reported"),
                 "could_be_checked": _rate((metric.get("coverage") or {}).get(arm)),

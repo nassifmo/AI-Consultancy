@@ -311,7 +311,7 @@ The order of section 8 already aims at what no model can fix, so it stays. Two t
 | **4. Contacts that cannot be linked, cases without a recorded end** (built, section 13) | As planned | 127 enquiries expected, 103 and 132 settled; every option now has a value |
 | **5. Customers who ask again** (built, section 14) | As planned | 46 of 50 missed failures expected. On the new files 195 of 326 failures are found instead of 104, and 44 count as solved instead of 138 |
 | **6. Mistyped numbers, several containers** (built, section 15) | As planned. Also: is a question about the whole booking the same as one about its container? | 63 enquiries and 45 missed repeats expected. 123 enquiries settled; 163 of 188 repeats found instead of 132 |
-| **6b. Several measures at once** | The report settles it: one main measure, and wider intervals for the others. This is not in the code yet | False differences: 3 of 20 trials with identical agents |
+| **6b. Several measures at once** (built, section 16) | The report settles it: one main measure, and wider intervals for the others | Trials with identical agents that show a false difference: 3 of 100 instead of 13 |
 | **7. Measure again** | New seeds, second set of wordings, local and hosted reader side by side | |
 
 ## 11. Step 3: dates without an hour (built 1 Jan 2027)
@@ -600,3 +600,28 @@ Same four companies and the same settings as in section 14. "Before" is the code
 - We do not know how often customers of a real company mistype a number, or how. The pilot will show it.
 - Later messages of our generator that ask the same again always name the booking. So questions about a container after a container are rare in these files.
 - A customer who names another of their own shipments still looks like a wrong reply until a person looks it up.
+
+## 16. Step 6b: one main measure (built 2 Jan 2027)
+
+We compare five measures: solved enquiries, right first answers, critical failures, staff time and cost. Each one had a 95% interval, so each one is wrong by chance in up to 5 of 100 trials. Together they are wrong far more often.
+
+**The rule is the one of the report (Section 3.2.4).** The company names one main measure before it sees any result. That measure keeps the 95% interval. Each of the four others needs a 98.75% interval before its difference counts.
+
+- The main measure is `outcome` in the criteria document (solved enquiries, or right first answers). A run without a criteria document uses solved enquiries.
+- Every result states its own confidence, and the page says the rule in one sentence.
+- A decision that rests on another measure than the main one stays open. Otherwise a person could pick the measure after seeing the results.
+- The saving in money keeps its 95% interval. It is a result of its own, and its range already includes the worst case of everything unknown.
+
+### Results
+
+100 new trials with two identical agents, so every difference is false:
+
+| | Before | Now |
+|---|---|---|
+| Trials with at least one false interval | 19 | **6** |
+| Trials in which the page names a false difference | 13 | **3** |
+| False savings in money | 0 | 0 |
+
+**The price is sensitivity.** In 20 trials of the demo world the differences are real. The page still names the lower risk of agent v2 against v1 in 18 trials instead of 20, the lower risk of staff against v1 in 13 instead of 17, and the lower cost of v2 against v1 in 4 instead of 7. Large differences (staff time and cost against staff) are named in all 20, as before. A company that cares most about another measure should name it, or plan more enquiries.
+
+Of the 119 old result files one changes, the demo with its comparisons. Its estimates are the same, its intervals are wider, and one conclusion moves from "a person must judge" to "not settled".

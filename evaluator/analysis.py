@@ -11,7 +11,7 @@ import platform
 from .cohorts import ARMS, assemble_episodes, assemble_operational_roots
 from .attribution import DEFAULT_SAFETY_CONFIDENCE, build_comparison_records
 from .company_qa import compare_company_qa
-from .comparisons import apply_validated_status, compare, design_diagnostics
+from .comparisons import MAIN_MEASURES, apply_validated_status, compare, design_diagnostics
 from .coverage import GAP_LIMIT, UNKNOWN_LIMIT
 from .data_level import data_statement
 from .economics import build_cost_ledger, overlapping_work_ids
@@ -30,6 +30,8 @@ DEFAULT_CONFIG = {
     "bootstrap_resamples": 2000,
     "bootstrap_seed": 20261117,
     "confidence_level": 0.95,
+    # The one measure whose interval keeps this level. The others get a wider one. The criteria document names it.
+    "main_measure": "verified_resolution_rate",
     # Separate from the exploratory confidence above: a proposed one-sided safety template that a
     # reviewer must confirm. Changing chart confidence never changes the safety result.
     "safety_confidence": DEFAULT_SAFETY_CONFIDENCE,
@@ -70,6 +72,8 @@ def validate_config(analysis_config=None):
     value = config["confidence_level"]
     if type(value) not in (float, int) or not isfinite(value) or not 0 < value < 1:
         raise ValueError("confidence_level must be between zero and one.")
+    if config["main_measure"] not in MAIN_MEASURES:
+        raise ValueError(f"main_measure must be one of: {', '.join(MAIN_MEASURES)}.")
     safety = config["safety_confidence"]
     if type(safety) not in (float, int) or not isfinite(safety) or not 0.5 <= safety < 1:
         raise ValueError("safety_confidence must be at least 0.5 and below one.")
@@ -82,6 +86,17 @@ def validate_config(analysis_config=None):
     ) or len({tuple(pair) for pair in pairs}) != len(pairs):
         raise ValueError("Provide unique comparator and treatment pairs with different supported arms.")
     return config
+
+
+def _with_main_measure(config, policy, given):
+    """The main measure is the outcome that the company named in its criteria document, before any result."""
+    outcome = (policy.get("company_criteria") or {}).get("outcome")
+    if outcome is None:
+        return config
+    named = {"verified_resolution": "verified_resolution_rate"}.get(outcome, outcome)
+    if (given or {}).get("main_measure", named) != named:
+        raise ValueError(f"The criteria document names {outcome} as the result that matters most, but main_measure is {given['main_measure']}.")
+    return {**config, "main_measure": named}
 
 
 def _timeline(verifier, enquiry):
@@ -208,7 +223,7 @@ def analyze_exports(exports_path, policy, analysis_config=None, *, claim_reader=
 
 def analyze_loaded(data, policy, analysis_config=None, *, claim_reader=None, intake_audit=None, findings=None):
     """The same for an approved export that is already loaded, with the answers of a person to open checks."""
-    config = validate_config(analysis_config)
+    config = _with_main_measure(validate_config(analysis_config), policy, analysis_config)
     if not data.tables["enquiries"] and data.tables.get("messages"):
         raise ValueError("This export holds conversations without enquiries. Run python -m evaluator --exports <exports> "
                          "--conversations --ollama-model <model> --output-dir <folder>.")

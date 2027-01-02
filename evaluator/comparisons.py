@@ -16,6 +16,33 @@ METRICS = {
 }
 
 
+# The company names one of these as the main measure before the results are seen ("outcome" in its criteria document).
+MAIN_MEASURES = {"verified_resolution_rate": "enquiries proven solved", "first_answer_accuracy": "right first answers"}
+
+
+def confidence_for(metric, config):
+    """How sure the interval of one measure must be before a difference counts.
+
+    The main measure keeps the confidence level. The others share its risk equally (Bonferroni), so that the chance of any
+    false difference among all of them together stays as small as for one.
+    """
+    level = config["confidence_level"]
+    return level if metric == config["main_measure"] else 1 - (1 - level) / (len(METRICS) - 1)
+
+
+def percent(level):
+    return f"{round(level * 100, 2):g}%"
+
+
+def interval_rule(config):
+    """The rule as one sentence for a person, or None for an analysis from before the rule."""
+    if "main_measure" not in config:
+        return None
+    main, other = (percent(confidence_for(metric, config)) for metric in (config["main_measure"], None))
+    return (f"The main measure is the share of {MAIN_MEASURES[config['main_measure']]}. A difference in it counts if the {main} interval "
+            f"excludes zero. In each of the {len(METRICS) - 1} other measures it needs the {other} interval, because among many measures one differs by chance.")
+
+
 MAX_BATCH_BYTES = 64 * 1024**2  # cap on one batch of the customer weight matrix
 BOOTSTRAP_METHOD = "customer_cluster_bootstrap"
 
@@ -127,7 +154,7 @@ def _estimate(metric, comparator, treatment, left, right, groups, customers, sam
     elif samples is None or min(cluster_counts) < config["minimum_customers_per_arm_for_interval"]:
         reason = "too_few_assessable_customers"
     else:
-        interval, resamples, reason = interval_from_samples(samples, config["confidence_level"])
+        interval, resamples, reason = interval_from_samples(samples, confidence_for(metric, config))
     complete = base["coverage"] == ai["coverage"] == 1
     if metric == "verified_resolution_rate":
         complete = complete and bounds is not None and abs(bounds[1] - bounds[0]) < 1e-12
@@ -137,7 +164,8 @@ def _estimate(metric, comparator, treatment, left, right, groups, customers, sam
         "status": "unavailable" if delta is None else "estimated_inputs" if estimates_inputs else "observed_difference",
         "reason": reason, "cluster_counts": cluster_counts, "valid_resamples": resamples,
         "interval_method": "pooled_customer_cluster_percentile" if interval is not None else None,
-        "confidence_level": config["confidence_level"] if interval is not None else None,
+        "confidence_level": confidence_for(metric, config) if interval is not None else None,
+        "main_measure": metric == config["main_measure"],
         "comparator_n": base["population"], "treatment_n": ai["population"],
         "coverage": [base["coverage"], ai["coverage"]],
         "causal_interpretation": bool(complete and not estimates_inputs and interval is not None),

@@ -88,7 +88,7 @@ The plan has five stages (`docs/plans/2026-12-26_architecture_first.md`).
 | **1. Core and setup** | Done. Shipping knowledge moved to `fields/shipping/`; an airline setup runs through the same core; the criteria document replaces fixed limits |
 | **2. C1 and C2** | Built, 8 steps. **One thing is open:** two people must label 200 real conversations so that we can measure the reader (section 9) |
 | **3. C5 and C6** | **Done, 8 steps.** C1 to C6 run end to end with one command, and the result is measured against known answers (section 14 of the plan). Plan: `docs/plans/2026-12-26_stage3_value_and_recommendation.md` |
-| **4. Test the whole system** | Steps 1 to 6 done: the test on files like a company's, the reading of any wording, dates without an hour, the company's limit for wrong arrival times, the words of its cases, contacts without a group, customers who ask again, mistyped numbers and bookings with several containers. Results and the order from here: sections 7 and 9 to 15 of `docs/plans/2026-12-29_stage4_whole_system.md` |
+| **4. Test the whole system** | Steps 1 to 6b done: the test on files like a company's, the reading of any wording, dates without an hour, the company's limit for wrong arrival times, the words of its cases, contacts without a group, customers who ask again, mistyped numbers and bookings with several containers, and one main measure. Results and the order from here: sections 7 and 9 to 16 of `docs/plans/2026-12-29_stage4_whole_system.md` |
 | **5. Decide about data** | Not started |
 
 Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document, prices, value, causes) were merged on 27 Dec 2026, and 20 to 22 (coverage warnings, ranking, one command) on 29 Dec 2026. Run `gh pr list` for the current state.
@@ -97,7 +97,7 @@ Pull requests 13 to 19 (stage 3 plan, container rules, quantities, this document
 
 ### Stage 4: test the whole system, then fix the largest weakness first
 
-The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1, section 9 those of step 2, section 11 those of step 3, section 12 those of step 3c, section 13 those of step 4, section 14 those of step 5, section 15 those of step 6, section 10 the order from here. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
+The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the results of step 1, section 9 those of step 2, section 11 those of step 3, section 12 those of step 3c, section 13 those of step 4, section 14 those of step 5, section 15 those of step 6, section 16 those of step 6b, section 10 the order from here. The trials of stage 3 used our own column with the content of each reply, so they tested the calculation, not the reading. On files like a company's, 212 of 1,461 enquiries got a right verdict, against 1,151 with our column.
 
 - **Step 2 is built:** 769 right verdicts on the same files and 626 unknown (43%). On two new companies, the fair test: 708 of 1,530 right (46%) and 757 unknown (49%). They are harder for a reader without mistakes as well (851 right).
 - **Step 3 is built:** a date without an hour counts as the whole day, with a low and a high end for the error. 977 of 1,461 right (67%) and 940 of 1,530 (61%), 28% and 33% unknown, no new false alarm.
@@ -105,11 +105,12 @@ The plan is `docs/plans/2026-12-29_stage4_whole_system.md`; section 7 holds the 
 - **Step 4 is built:** the company explains the words of its case records (`cases` in the criteria document); an enquiry that was answered rightly does not wait for a later delay; contacts without a group widen the result instead of blocking it; a reply that only asks for a number has no possible price. 1,087 of 1,461 right (74%) and 1,073 of 1,530 (70%), 18% and 21% unknown. All 8 options have a value and all true savings lie inside the range, but the range is still about 30 dollars wide per enquiry, too wide to decide. More failures now count as solved (90 instead of 70), mostly because the customer asked again.
 - **Step 5 is built:** an enquiry is solved only if the customer did not ask for the same thing again inside seven days (`evaluator/asked_again.py`). On the same four companies with more realistic later messages, 195 of 326 failures are found instead of 104, 44 count as solved instead of 138, and the false alarms stay at 32. 132 of 188 true repeats are found (70%); our aim was 80%. 45 of the other 56 waited for step 6, because the number is mistyped or one message names the booking and the other a container. The value of the options does not change.
 - **Step 6 is built:** the company answers three more questions: may we read a number with one typing mistake, which container gives the status of a booking, and does a question about the whole booking after one about its container count as asking again. On the same four companies 2,341 of 2,927 verdicts are right (80%, 76% before), 464 stay unknown (587 before), 221 of 326 failures are found, and 163 of 188 repeats (87%). 5 false alarms more. The value ranges shrink from about 30 to 24 dollars per enquiry. An empty answer changes nothing.
-- **Next:** step 6b, then step 3b as soon as the credits are there.
+- **Step 6b is built:** the company names one main measure (`outcome` in the criteria document). It keeps the 95% interval, and the four others need 98.75%. In 100 trials with two identical agents the page names a false difference in 3 instead of 13. Small real differences are found a little less often.
+- **Next:** step 3b.
 - **As soon as the credits are there (step 3b):** connect OpenRouter and compare a few hosted models with the local one, on invented replies only. A better model can settle at most 130 of the 626. Until this is measured, do not tune questions or prompts for the local model.
-- Then: the report's rule for several measures, and the same measure again.
+- Then: the same measure again, with new companies and the second set of wordings (step 7).
 - Use two scripts for every change. `validation/whole_system.py` is fast and tests the calculation. `validation/company_files.py` tests the reading: keep its `--readings` file, and a second run takes three minutes instead of three hours.
-- Use new seeds for final figures (5000 to 5011, 7000 to 7019, 9001 to 9003, 17000 to 17039, 20000 and 21000 are used). The wordings called `second` in `datagen/phrases/replies.json` and `followups.json` are for the last step only.
+- Use new seeds for final figures (5000 to 5011, 7000 to 7019, 9001 to 9003, 17000 to 17039, 20000, 21000 and 30000 to 30099 are used). The wordings called `second` in `datagen/phrases/replies.json` and `followups.json` are for the last step only.
 - Known candidates to fix: section 8 below.
 
 ### Stage 5: decide about data
@@ -200,7 +201,7 @@ These were decided with their reasons. Change one only with a new entry in the d
 | The AI compares even when there is nothing to compare | First unseen texts: 5 of 31 answers wrong. After a smaller first question: 0 of 18 on a second unseen set, 12 more left open than needed | Ask first whether the text holds exactly one value |
 | One missing record could keep a clear result open | 7 companies, 20 trials each: a clearly better agent was recognised in 14 of 20 trials, a clearly worse one in 9. With limits from the records: 20 and 20. No wrong conclusion before or after | Limit what is missing instead of giving up, and test on many datasets, not one |
 | People's answers help even with mistakes | Demo company, 20 trials: a real difference of $6 found in 2 trials without answers, in 20 with 11% or 25% wrong answers. For a small difference, 25% wrong answers gave 1 wrong conclusion in 20 | A second person answers a sample |
-| Several measures at once find false differences | One measure alone: about 5% at most, as a 95% interval promises. Two identical agents: 3 of 20 trials showed one | A ranking from one trial only proposes to go on testing |
+| Several measures at once find false differences | 100 trials with two identical agents: the page named a false difference in 13 of them | The company names one main measure. The others need a 98.75% interval: 3 of 100 trials are left (step 6b) |
 | Hand-written cases find what generated data cannot | They showed two wrong cause rules after 217 of 221 generated failures were right | Test on both |
 | Tidy test data hid the largest weakness | The same system: 1,151 of 1,461 right verdicts with our own column, 212 on files like a company's | Test on files as a company would send them, before building more |
 | A right verdict can rest on nothing | 120 of 216 "solved" enquiries held a stated fact that no check settled. Totals looked better with the AI than with a reader without mistakes, and that led us to it | Count what was never checked, not only what was wrong |
@@ -232,7 +233,6 @@ Listed by where we expect to fix them.
 | The range of a value is too wide for a decision | About 24 dollars per enquiry in four companies, where true differences are 1 to 17. 9 dollars for a reader without mistakes | A stronger model (step 3b), people's answers |
 | An enquiry without staff or AI records shows a cost of 0 | Only on its own page; the total of the group is right | Stage 4 |
 | Without groups (level 1), `--recommend` stops | It should show the checks and say what is missing | Stage 4 |
-| Several measures are tested at once | 3 of 20 trials of identical agents show one false difference | Stage 4, step 6b: the report's rule (one main measure, wider intervals for the others) |
 | The invented companies come from one generator | Tidy logs, simple customers | Stage 5, a pilot |
 | "Not solved" is the least reliable line | Of 19 proven, 7 really failed; 9 were solved after the 7 days | Read with care; stage 4 |
 | "Gives an answer" rests on the AI alone | No wording rule can confirm it | Stage 2 labels |

@@ -131,6 +131,7 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 - 2027-01-02: If the containers of a booking are in different states, the company says which one gives its status (`status_if_units_differ`: newest event, or container furthest behind). There is no default, because the wrong choice turned 83 right replies of our invented companies into failures.
 - 2027-01-02: Who asks about a booking asks about each of its containers, so a later question about one of them is the same request. For the other order the company decides (`unit_then_whole_is_repeat`).
 - 2027-01-02: A reply about another shipment of the same customer than their number says still counts as failed. Because no record shows who was wrong, a person is asked which shipment was meant (`meant_item`).
+- 2027-01-02: Five measures are compared at once, so one of them differs by chance more often than a single one. As the report says, the company names one main measure before the results (`outcome`). It keeps the 95% interval, and each of the four others needs 98.75%. The saving in money is judged on its own. A decision that rests on another measure than the main one stays open.
 - 2027-01-02: Bahaa asked to finish the remaining steps without stopping for approvals, and allowed merging our own pull requests once their checks pass. The next phase uses hosted frontier models through an API key, on invented or public data only.
 
 ## Evaluator and pilot demonstration (19 November 2026)
