@@ -39,6 +39,7 @@ from .findings import (
     units_that_differ, units_then_the_whole, wrong_times_without_a_limit,
 )
 from .prices import PriceReader, approved_prices, check, draft, private_path, read_sheet
+from .one_group import ALL, as_one_group, measures, without_groups
 from .ranking import STATUS, STEPS, rank
 from .ranking_reader import RankingReader
 from .recommend_page import Pages
@@ -87,10 +88,11 @@ def _price_sheet(criteria, criteria_path, given, reviewed, ai, rounds, notes):
     return None, found, "Finance has not approved the prices yet, so there is no value in money."
 
 
-def recommend(exports, criteria_path, *, today, output_dir, base_policy, options=None, prices_path=None, staff_price_confirmed=None,
+def recommend(exports, criteria_path, *, output_dir, base_policy, today=None, options=None, prices_path=None, staff_price_confirmed=None,
               finance_inputs=None, reviewed=None, model=None, reply_reads=None, config=None, store=None, say=lambda text: None, hosted=None):
     """Run components 1 to 6. Returns (the folder, the stored proposal, the ranking).
 
+    ``today`` names the group that stands for today's way of working. Files without groups need none (``one_group``).
     ``model`` is a local model. ``hosted`` is an ``openrouter.OpenRouter`` instead, for synthetic data only.
     """
     output_dir, reviewed = private_path(Path(output_dir) / "x", "A recommendation").parent, Path(reviewed) if reviewed else None
@@ -130,6 +132,18 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
         notes.append("Fixed rules checked the replies. The local AI did not read them (--max-claim-reads).")
     bundle = write_run_bundle(output_dir, result, policy)
     analysis, _ = load_run_bundle(bundle)  # from here on, exactly what was published
+    if without_groups(analysis):
+        analysis = as_one_group(analysis)
+        if today or options:
+            notes.append(f"The files name no groups, so {' and '.join(filter(None, (today, *(options or ()))))} could not be looked at alone.")
+        today, options = ALL, None
+        unknown, count = (measures(analysis)["verified_resolution_rate"]["counts"][ALL][key] for key in ("unknown", "n"))
+        if count and unknown / count > (limit := analysis["analysis_config"]["unknown_outcome_limit"]):
+            notes.append(f"The outcome of {unknown:,} of {count:,} enquiries is unknown ({unknown / count:.1%}, limit {limit:.0%}). "
+                         "Use the range beside each rate, and settle the open checks first.")
+    elif today is None:
+        groups = sorted({row["assigned_arm"] for row in analysis["episodes"] if row["assigned_arm"]})
+        raise ValueError(f"The files name groups. Say which one is today's way of working (--today): {', '.join(groups)}.")
 
     say("2 of 5: the value of each option")
     settings = {"evidence": price_sheet["approval"]["evidence"], "staff_price_confirmed": staff_price_confirmed,

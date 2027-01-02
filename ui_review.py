@@ -66,7 +66,8 @@ def render_comparison_record(result):
                f" · {record['scope'].get('population') or ''} · checkpoint {record['scope'].get('checkpoint_days')} days")
     design, coverage, precision = st.columns(3)
     design.metric("Design validity", "Valid" if validation.get("design_valid") else "Not valid")
-    lowest = {key: min(values.values()) for key, values in (validation.get("evidence_coverage") or {}).items() if values}
+    shares = {key: [share for share in values.values() if share is not None] for key, values in (validation.get("evidence_coverage") or {}).items() if values}
+    lowest = {key: min(known) for key, known in shares.items() if known}  # a group without enquiries has no share
     coverage.metric("Lowest evidence coverage", f"{min(lowest.values()):.0%}" if lowest else "Not reported")
     estimated = [key for key, value in (validation.get("statistical_precision") or {}).items() if value == "estimated"]
     precision.metric("Metrics with an interval", f"{len(estimated)} of {len(validation.get('statistical_precision') or {})}")

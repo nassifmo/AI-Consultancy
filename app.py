@@ -17,6 +17,7 @@ from evaluator.causes import CAUSES, WHERE, find_causes
 from evaluator.claim_reader import OllamaClaimReader
 from evaluator.comparisons import interval_rule, percent
 from evaluator.exports import EXPORT_FILENAMES, load_exports
+from evaluator.one_group import without_groups
 from evaluator.reporting import disagreement_rows, format_measure, label, make_downloads, metric_basis, metric_evidence, metric_id_rows, metric_rows, operational_rows, write_run_bundle
 from evaluator.recommendation import assess_recommendation
 from evaluator.upgrade_value import assess_error_loss_scenario, assess_upgrade
@@ -344,6 +345,10 @@ def _operations_and_qa(result):
 
 
 def _comparisons(result):
+    if without_groups(result):
+        st.info("No record shows which enquiries went to which way of handling, so there is nothing to compare. Operations and QA describes "
+                "today's handling as a whole. For a comparison, new enquiries have to go to the AI agent or to staff at random, with a record of who got which.")
+        return
     render_comparison_record(result)
     st.divider()
     groups = result.get("group_metrics", {})

@@ -33,6 +33,7 @@ from .coverage import tipping_text
 from .decisions import _arm_verdict, _degradation, _rows, arm_evidence, normalize_requirements
 from .finance_package import load_run_bundle
 from .prices import approved_prices, private_path, read_sheet
+from .one_group import ALL, measures
 from .ranking_reader import RankingReader
 from .value import criteria_note, value
 from fields import get_field
@@ -330,24 +331,26 @@ def _differences(order, shown, reference, reasons):
     return found
 
 
+NOTHING_RANKED = {"runs": [], "order": None, "agreement": None, "reasons": [], "rejected_priorities": 0, "differences": [],
+                  "against_priorities": [], "against_first": [], "places": []}
+
+
 def _decide(names, all_shown, priorities, weights, reference, reader):
     """(status, why, details) for the options that may be ranked."""
     counts = {measure for measure, weight in weights.items() if weight} | {priority["measure"] for priority in priorities}
     shown = [pair for pair in all_shown if pair.measure in counts]
-    empty = {"runs": [], "order": None, "agreement": None, "reasons": [], "rejected_priorities": 0, "differences": [],
-             "against_priorities": [], "against_first": [], "places": []}
     if len(names) < 2:
-        return "nothing_to_rank", ["Fewer than two options may be ranked."], empty
+        return "nothing_to_rank", ["Fewer than two options may be ranked."], NOTHING_RANKED
     if not priorities and not any(weights.values()):
-        return "no_basis", ["The company states neither weights nor priorities."], empty
+        return "no_basis", ["The company states neither weights nor priorities."], NOTHING_RANKED
     if not all_shown:
-        return "too_close", ["The trial shows no difference between these options in any measure."], empty
+        return "too_close", ["The trial shows no difference between these options in any measure."], NOTHING_RANKED
     if reader is None and (shown or any(priority["read_by"] is None for priority in priorities)):
-        return "not_run", ["The local model was not run." + (" The reference ranking stands alone." if reference else "")], empty
+        return "not_run", ["The local model was not run." + (" The reference ranking stands alone." if reference else "")], NOTHING_RANKED
     if not shown:
         why = "The trial shows no difference between these options in anything to which the company gives a weight or a priority."
         open_ones = [str(number) for number, priority in enumerate(priorities, 1) if priority["measure"] is None]
-        return "too_close", [why, *([f"Not linked to a measure yet: priority {', '.join(open_ones)}."] if open_ones else [])], empty
+        return "too_close", [why, *([f"Not linked to a measure yet: priority {', '.join(open_ones)}."] if open_ones else [])], NOTHING_RANKED
 
     runs = []
     for number in range(RUNS):
@@ -358,7 +361,7 @@ def _decide(names, all_shown, priorities, weights, reference, reader):
     usable = [run for run in runs if run["order"]]
     log = [{**run, "reasons": [{"fact": fact.sentence(), "priority": priority} for fact, priority in run.get("reasons", ())]} for run in runs]
     if not usable:
-        return "for_a_person", ["The model gave no usable answer."], {**empty, "runs": log}
+        return "for_a_person", ["The model gave no usable answer."], {**NOTHING_RANKED, "runs": log}
     order, reasons = _merge(usable, names)
     firsts = Counter(run["order"][0] for run in usable)
     details = {
@@ -427,11 +430,14 @@ STEPS = {
     "retain_comparator": "Keep today's workflow",
     "continue_controlled_trial": "Continue the trial",
     "propose_monitored_expansion": "Propose more enquiries for it, under watch",
+    "collect_evidence": "Collect what a comparison needs",
 }
 
 
 def rank(analysis, criteria, *, today, options=None, prices=None, evidence=None, causes=None, reader=None, **value_settings):
     """Limits, facts, reference ranking, five runs and their checks, for one analysis."""
+    if today == ALL:
+        return _one_group(analysis, criteria, prices, evidence, causes)
     records = {(record["comparator"], record["candidate"]): record for record in analysis.get("comparison_records") or ()}
     known = sorted({name for pair in records for name in pair})
     if today not in known:
@@ -485,6 +491,26 @@ def rank(analysis, criteria, *, today, options=None, prices=None, evidence=None,
     }
 
 
+def _one_group(analysis, criteria, prices, evidence, causes):
+    """Today's handling as a whole, in the form of a ranking with nothing to rank. The limits of the company still hold."""
+    records = {(ALL, ALL): {"metrics": measures(analysis)}}
+    limits = _limits(analysis, criteria, [ALL], ALL, records, [])
+    broken = limits[ALL]["broken"]
+    step = "collect_evidence" if not broken else "incident_review" if any("enquiry_ids" in item for item in broken) else "targeted_retest"
+    return {
+        "schema_version": SCHEMA_VERSION, "run_id": (analysis.get("run_provenance") or {}).get("run_id"),
+        "dataset_origin": (analysis.get("data_readiness") or {}).get("dataset_origin", "unconfirmed"), "prices": evidence if prices else None,
+        "interval_rule": None, "today": ALL, "status": "one_group", "first": None, "next_step": step,
+        "why": ["No record shows which enquiries went to which way of handling. So this page describes all of them together, and it does not say "
+                "what the AI agent alone is worth.",
+                "To find that out, new enquiries have to go to the AI agent or to staff at random, with a record of who got which."],
+        "over_a_limit": {ALL: {"next_step": step, "broken": broken}} if broken else {},
+        "not_ranked": {}, "table": _table([ALL], ALL, records, {}), "missing": {}, "facts": [], "to_judge": [],
+        "weights": {}, "reference": None, "priorities": [], **NOTHING_RANKED, "tests": _tests(usable_causes(causes) if causes else [], [ALL]),
+        "retest": None, "reader": None, "changes_a_deployment": False,
+    }
+
+
 def _tip(records, pair):
     record = next(record for record in records.values() if record["comparison_id"] == pair.evidence["comparison_id"])
     return (record["metrics"][pair.evidence["metric"]].get("known_difference") or {}).get("tipping_point")
@@ -500,6 +526,7 @@ STATUS = {
     "not_run": "No ranking yet",
     "no_basis": "No ranking",
     "nothing_to_rank": "No ranking",
+    "one_group": "Today's handling, without a comparison",
 }
 
 
@@ -518,7 +545,8 @@ def order_lines(result):
 
 
 def as_text(result):
-    rows = ["Which way of handling enquiries to choose", ""]
+    alone = result["status"] == "one_group"
+    rows = ["How enquiries are handled today" if alone else "Which way of handling enquiries to choose", ""]
     names = list(result["table"])
     width = max(18, *(len(name) + 2 for name in names)) if names else 18
     if names:
@@ -527,7 +555,7 @@ def as_text(result):
         if any(measure in result["table"][name] for name in names):
             rows.append(f"  {MEASURE[measure].name:<34}" + "".join(f"{_cell(measure, result['table'][name].get(measure)):>{width + 8}}" for name in names))
     if names:
-        rows += ["  The saving is the worst case against today. Rates are those among known results; the range covers the unknown ones."]
+        rows += [f"  {'' if alone else 'The saving is the worst case against today. '}Rates are those among known results; the range covers the unknown ones."]
         rows += [*([f"  {result['interval_rule']}"] if result.get("interval_rule") else []), ""]
     for name, item in result["over_a_limit"].items():
         rows.append(f"{name} is over a limit and not ranked. First step: {STEPS[item['next_step']].lower()}.")

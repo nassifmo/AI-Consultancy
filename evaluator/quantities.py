@@ -395,6 +395,7 @@ class Tally:
     cap: Decimal | None
     open_ends: dict[str, dict[str, str]]  # group -> line -> why its high end has no limit
     margins: dict[str, dict[str, tuple]]  # group -> line -> (how much lower, how much higher, why) for the group as a whole
+    incomplete: dict[str, tuple[str, ...]]  # enquiry -> the lines whose own records are missing or do not match, so its high end says nothing
 
 
 def tally(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=None, finance_inputs=None, lines=None) -> Tally:
@@ -442,7 +443,13 @@ def tally(analysis: dict, *, eta_tolerance_hours=None, eta_cap_hours=None, finan
     ends = {name: _open_ends(rows, reviews, analysis["cost_ledger"], credit_reasons) for name, rows in groups.items()}
     margins = {name: {"ai_costs": margin} if "ai_costs" in counted and (margin := _bill_as_limit(rows, analysis["cost_ledger"])) else {}
                for name, rows in groups.items()}
-    return Tally(groups, facts, counted, skipped, left_out, excluded, tolerance, cap, ends, margins)
+    missing = defaultdict(list)
+    for rows in groups.values():
+        for key, roots in (("staff_minutes", _without_staff_limit(rows)), ("ai_costs", _doubts_about_ai(rows, analysis["cost_ledger"]))):
+            for root in roots if key in counted else ():
+                missing[root].append(key)
+    return Tally(groups, facts, counted, skipped, left_out, excluded, tolerance, cap, ends, margins,
+                 {root: tuple(keys) for root, keys in missing.items()})
 
 
 def count_quantities(analysis: dict, **options) -> dict:

@@ -48,7 +48,7 @@ company files ─► C1 intake ─► C2 verification ─► C3 metrics ─► C
 | C4 Comparison | `evaluator/comparisons.py`, `attribution.py`, `coverage.py` (warnings when missing records can explain a difference), `replay/` | part of `--analyze`; `docs/REPLAY_QUICKSTART.md` |
 | C5 Value | `evaluator/economics.py` (cost ledger), `finance_package.py`, `quantities.py` (what is counted), `prices.py` and `price_text.py` (approved prices), `value.py` (cost of a workflow, value of an alternative) | `python -m evaluator.quantities <run folder>`; `python -m evaluator.prices --help`; `python -m evaluator.value --help` |
 | C6 Recommendation | `evaluator/decisions.py` (ten gates), `decision_store.py`, `causes.py` and `cause_reader.py` (why handling failed), `ranking.py` and `ranking_reader.py` (which option to choose), `recommendation.py` (the app's comparison of one pair) | `python -m evaluator.causes --help`; `python -m evaluator.ranking --help`; `python -m evaluator.decisions --help` |
-| **C1 to C6 in one command** | `evaluator/recommend.py`, `recommend_page.py` (the page and its records), `findings.py` (a person's answers to open checks) | `python -m evaluator --exports <folder>/exports --criteria <file> --recommend --today human_baseline --output-dir runs` |
+| **C1 to C6 in one command** | `evaluator/recommend.py`, `recommend_page.py` (the page and its records), `one_group.py` (files without groups: today's handling as a whole), `findings.py` (a person's answers to open checks) | `python -m evaluator --exports <folder>/exports --criteria <file> --recommend --today human_baseline --output-dir runs` |
 | App | `app.py`, `intake_ui.py`, `ui_review.py` | `python -m streamlit run app.py --server.address 127.0.0.1` |
 | Test data | `datagen/` (generator, 56 scenarios with 61 expected results, CRM-shaped export) | `python -m datagen.scenario_library --write` |
 
@@ -195,6 +195,8 @@ These were decided with their reasons. Change one only with a new entry in the d
 | The difference of two proven costs is not a proven saving | Demo with example prices: agent v2 seems to save $0.15 per enquiry and truly costs $1.13 more, because fewer of its errors could be proven | We value the range, and say "not settled" when open checks or chance can turn it |
 | Few open checks hold most of the range | 64 of 1,108 enquiries. Settling them would settle agent v1 | A person reviews that list first |
 | A person's answers settle most of what is open | Demo, with the truth as the person: 94 answers, 77 of 80 open results right, none of the settled ones changed. Agent v1 then clearly costs more | Review the open checks before collecting more data |
+| Measuring the parts is not running the product | On files like a company's, `--recommend` stopped with an error for all four invented companies, and one view of the app stopped without groups. Our measurements call the parts directly and never showed it | Every test of realistic files also runs the whole command and opens every view (`tests/test_company_like_run.py`) |
+| The minimum data already gives a useful first page | Four companies, only CRM records and tracking, no groups: the true share of solved enquiries lies within 1 point of our rate, and inside its range | Start a pilot with level 1 |
 | Only a test of the whole chain finds errors between its parts | The merged ranking failed on the first real confirmed cause; its own tests had used invented rows | Test each step on the real output of the step before |
 | The run log explains most failures of an agent | Planted faults: 1,520 of 1,525 causes right, 1 wrong, 4 open. The generator's logs are tidy | Rules find the cause; the AI reads only the rest |
 | The AI compares even when there is nothing to compare | First unseen texts: 5 of 31 answers wrong. After a smaller first question: 0 of 18 on a second unseen set, 12 more left open than needed | Ask first whether the text holds exactly one value |
@@ -230,13 +232,10 @@ Listed by where we expect to fix them.
 | Customers give another booking number than the shipment they mean | 10 of 16 false alarms in the new companies | No record shows it. A person can correct it in the sheet of open checks (`meant_item`) |
 | The rule on mistyped numbers needs a complete shipment file | If a shipment is missing without notice, 5% of its numbers would be read as another shipment of the customer (our numbers are consecutive, real ones less so) | Advice to the company: say yes only if the file is complete |
 | The range of a value is too wide for a decision | About 24 dollars per enquiry in four companies, where true differences are 1 to 17. 9 dollars for a reader without mistakes | A stronger model (step 3b), people's answers |
-| An enquiry without staff or AI records shows a cost of 0 | Only on its own page; the total of the group is right | Stage 4 |
-| Without groups (level 1), `--recommend` stops | It should show the checks and say what is missing | Stage 4 |
 | The invented companies come from one generator | Tidy logs, simple customers | Stage 5, a pilot |
 | "Not solved" is the least reliable line | Of 19 proven, 7 really failed; 9 were solved after the 7 days | Read with care; stage 4 |
 | "Gives an answer" rests on the AI alone | No wording rule can confirm it | Stage 2 labels |
 | Sarcasm is misread | Seen in the trial | Stage 2 labels |
-| Status words with an underscore (`gated_in`) are not recognised in replies | 2 replies in `tiny` | Stage 4 |
 | Memory while writing large outputs | 1.7 GiB peak, target 1 GiB | T1, Mohamad |
 | Defects that sit across files | 78.9% found, target 99% | T1, Mohamad |
 | Price conditions in unusual words, such as "on Fridays" | Not noticed; Finance sees the sentence | A stronger model (step 3b) |

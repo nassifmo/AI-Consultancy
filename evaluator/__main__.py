@@ -40,7 +40,7 @@ def main() -> int:
     advice.add_argument("--recommend", action="store_true",
                         help="Run every step to a ranked proposal on one page. With --ollama-model the AI reads prices, causes and "
                              "priorities, and with --max-claim-reads the replies too.")
-    advice.add_argument("--today", help="The group that shows today's workflow.")
+    advice.add_argument("--today", help="The group that shows today's workflow. Not needed if the files name no groups.")
     advice.add_argument("--option", action="append", help="A tested alternative. Default: every other group.")
     advice.add_argument("--reviewed", type=Path, metavar="FOLDER",
                         help="The to_review folder of an earlier run, with the answers, confirmations and prices of people.")
@@ -72,8 +72,8 @@ def main() -> int:
         if getattr(options, name) is not None and not options.recommend:
             parser.error(f"--{name.replace('_', '-')} requires --recommend.")
     if options.recommend:
-        if None in (options.exports, options.criteria, options.today, options.output_dir):
-            parser.error("--recommend requires --exports, --criteria, --today and --output-dir.")
+        if None in (options.exports, options.criteria, options.output_dir):
+            parser.error("--recommend requires --exports, --criteria and --output-dir, and --today if the files name groups.")
         if options.analyze or options.conversations or options.claim_provider:
             parser.error("--recommend runs alone, with a local model (--ollama-model) or a hosted one (--hosted-model).")
         if (options.hosted_model is None) != (options.spend_up_to is None):
