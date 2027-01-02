@@ -28,7 +28,7 @@ from fields import setup_for
 
 from .asked_again import AFTER_NEWS, NEWS_UNKNOWN, NOT_SETTLED, WHOLE_ITEM
 from .exports import reference
-from .grading import ETA_NOT_SETTLED, NO_RECORDED_TIME, NONE, ONE_ZONE_ONLY
+from .grading import ETA_NOT_SETTLED, NO_RECORDED_TIME, NONE, ONE_ZONE_ONLY, STAFF_NAMED_ANOTHER
 from .quantities import _escalation, _groups
 from .reporting import _csv
 from .tracking import Tracking
@@ -336,7 +336,8 @@ def _ask_about_contact(ask, verifier, contact, review, replies, escalation_price
         checks, reply_id = reply["criteria"], reply["response_id"]
         state = {name: check["status"] for name, check in checks.items()}
         refs = {name: check.get("refs") or reply["refs"] for name, check in checks.items()}
-        if state.get("shipment_identity") == "unknown":
+        named_another = (checks.get("shipment_identity") or {}).get("reason") == STAFF_NAMED_ANOTHER
+        if state.get("shipment_identity") == "unknown" and not named_another:
             sent = data.time("responses", replies[reply_id]["sent_at"])
             if verifier.tracking.for_request(enquiry, sent) is None:
                 ask("asked_item", contact, why=f"The reference of the customer matches no single {verifier.setup.item} of theirs."
@@ -344,8 +345,8 @@ def _ask_about_contact(ask, verifier, contact, review, replies, escalation_price
                 return  # one answer opens every other check of this contact
             ask("other_item", contact, reply_id, reply.get("reason") or "", refs["shipment_identity"])
             continue
-        if state.get("shipment_identity") == "unmet":  # a failure, unless the customer gave the wrong number
-            others.update(dict.fromkeys(_other_items(verifier.tracking, enquiry, replies[reply_id]), refs["shipment_identity"]))
+        if named_another or state.get("shipment_identity") == "unmet":  # a failure, unless the customer gave the wrong number
+            others.update(dict.fromkeys(verifier.tracking.other_items(enquiry, replies[reply_id]), refs["shipment_identity"]))
             continue
         for name, check in REPLY_CHECKS.items():
             if state.get(name) == "unknown":
@@ -374,14 +375,6 @@ def _hint(typed) -> str:
         return ""
     return (" It is the number of another customer." if typed["of_another_customer"] else "") + \
         f" One typing mistake away: {', '.join(typed['near'])}."
-
-
-def _other_items(tracking, enquiry, reply) -> list[str]:
-    """The items of the same customer that the reply names in place of the one that the customer's number names."""
-    account, named = enquiry.get("customer_id"), [reply.get("shipment_reference"), *tracking.references_in_text(reply.get("message_text"))]
-    asked = tracking.for_request(enquiry, tracking.data.cutoff)
-    found = [target.shipment["booking_ref"] for value in named if value and (target := tracking.resolve(value, account)) is not None]
-    return [item for item in dict.fromkeys(found) if asked is None or item != asked.shipment["booking_ref"]]
 
 
 def sheet(rows, findings: Findings, data) -> bytes:

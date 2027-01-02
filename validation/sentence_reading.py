@@ -69,7 +69,7 @@ def score(reader, part):
     setup, rows = get_field(), []
     for group, language, want, also, text in entries(part):
         message = filled(text, language)
-        reading = read_sentences(reader, message, stated_times(message, SENT, day_first=True), setup, references=["BKG000123456"],
+        reading = read_sentences(reader, message, stated_times(message, SENT, day_first=True), setup, sent=SENT, references=["BKG000123456"],
                                  places=dict(zip(PLACES[language], ROLES)))
         verdict, stated = judge(group, want, also, reading)
         rows.append({"group": group, "language": language, "want": want, "verdict": verdict, "read": stated, "text": text})

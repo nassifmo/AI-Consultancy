@@ -90,6 +90,25 @@ def test_later_revision_without_visibility_prevents_an_escalation_conclusion():
     assert "tracking_events.json#revised" in result[2]
 
 
+@pytest.mark.parametrize("changes, due", [
+    ({}, False),  # the unit is off the ship, so the ship has arrived, although nobody recorded that yet
+    ({"event_type_code": "LOAD"}, True),  # a step before the arrival proves nothing
+    ({"location": "SINGAPORE"}, True), ({"location": None}, True),  # not at the destination, or nobody says where
+    ({"classifier": "EST"}, True),
+    ({"event_created_datetime": "2026-11-25T11:00:00Z", "event_available_datetime": "2026-11-25T11:00:00Z"}, True),  # known too late
+])
+def test_a_step_after_the_arrival_proves_the_arrival(changes, due):
+    """A delay that is over needs no escalation. The record of the arrival itself often comes later than the next one."""
+    late = event("late", REVISED_ETA, "2026-11-24T13:00:00Z", "2026-11-24T13:10:00Z")
+    unit = {**event("unit", "2026-11-25T07:00:00Z", "2026-11-25T08:00:00Z", "2026-11-25T08:00:00Z", code="DISC", classifier="ACT"),
+            "event_type": "EQUIPMENT", "container_ref": "UNIT-1", **changes}
+    subject, target = tracking([late, unit])
+    target.shipment["container_refs"] = "UNIT-1;UNIT-2"
+    received = datetime.fromisoformat(RECEIVED)
+    required, _, refs = subject.escalation(target, received, received, 12)
+    assert required is due and ("tracking_events.json#unit" in refs) is not due
+
+
 @pytest.mark.parametrize("metadata,expected", [
     ({}, None),
     ({"tracking_creation_visibility_ref": " "}, None),

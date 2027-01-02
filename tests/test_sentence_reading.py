@@ -168,6 +168,41 @@ def test_a_time_that_is_not_about_the_shipment_is_left_aside(tmp_path):
     assert result["outcome"]["state"] == "resolved"
 
 
+@pytest.mark.parametrize("when", ["16 March 2026 at 10:00 UTC", "16 March 2026"])
+def test_a_step_cannot_have_happened_at_a_time_that_lies_ahead(tmp_path, when):
+    """"Our system shows arrival on 16 March" of 9 March announces an arrival, also if the AI takes it for one that took place."""
+    message, known = f"{GONE} Our system shows arrival on {when}.", {"riding": ("departed", OTHER_TIME)}
+    announced = _checked(tmp_path / "a", message, Listed({**known, "system": ("arrived", EXPECTED)}))
+    assert announced["outcome"]["state"] == "resolved" and _state(announced, "milestone_status") == _state(announced, "eta_accuracy") == "met"
+    impossible = _checked(tmp_path / "b", message, Listed({**known, "system": ("arrived", HAPPENED)}))
+    assert impossible["outcome"]["state"] == "unknown"
+    refused = _checked(tmp_path / "c", message, Listed({**known, "system": ("arrived", EXPECTED)}, refuses=["system"]))
+    assert refused["outcome"]["state"] == "unknown"
+
+
+def test_a_clear_word_for_the_step_is_not_dropped_with_the_date(tmp_path):
+    """The ship is still at sea. The AI takes the date of the delivery for the expected arrival of the ship."""
+    found = _checked(tmp_path, "The ship has arrived, your delivery is expected on 16 March 2026 at 10:00 UTC.", Listed({"ship": ("arrived", EXPECTED)}))
+    assert found["outcome"]["state"] == "unknown"
+    assert [(one["rules"], one["ai"]) for one in found["verification"]["last_reply"]["disagreements"]] == [("arrived", "not_stated")]
+
+
+def test_a_step_at_a_time_that_has_passed_is_still_checked(tmp_path):
+    for name, stands_for in (("a", EXPECTED), ("b", HAPPENED)):
+        found = _checked(tmp_path / name, "Our system shows arrival on 8 March 2026 at 10:00 UTC.", Listed({"system": ("arrived", stands_for)}))
+        claim, = found["verification"]["last_reply"]["reply_claims"]["findings"]
+        assert claim["value"] == "arrived" and claim["verdict"] != "supported" and found["outcome"]["state"] != "resolved"
+
+
+@pytest.mark.parametrize("text, lies_ahead", [
+    ("6 March 2026 at 12:01 UTC", True), ("6 March 2026 at 12:00 UTC", False), ("6 March 2026 at 10:00 UTC", False),
+    ("8 March 2026", True), ("7 March 2026", False), ("5 March 2026", False),  # where the day starts first it may be 7 March already
+    ("around 20 March 2026", False)])
+def test_a_time_lies_ahead_only_if_it_does_everywhere(text, lies_ahead):
+    time, = stated_times(text, _sent())
+    assert time.after(_sent()) is lies_ahead
+
+
 def test_a_rough_time_names_its_reason(tmp_path):
     result = _checked(tmp_path, f"{GONE} Look out for her around 16 March.", Listed({GONE: ("departed", None), "Look out": (NONE, EXPECTED)}))
     assert _state(result, "eta_accuracy") == "unknown" and result["criteria"]["eta_accuracy"]["reason"] == "It gives a range or a rough time."
@@ -188,6 +223,25 @@ def test_the_fixed_rules_and_the_ai_must_not_read_a_time_differently(tmp_path):
     message = "The current ETA is 2026-03-16T10:00Z."
     result = _checked(tmp_path, message, Listed({"ETA": (NONE, OTHER_TIME)}))
     assert _state(result, "eta_accuracy") == "unknown" and "differently" in result["criteria"]["eta_accuracy"]["reason"]
+
+
+@pytest.mark.parametrize("update, refuses, outcome, last", [
+    (f"{GONE} {DUE}", (), "resolved", "RSP-LATER"),  # staff put it right in words that no list of ours knows
+    (f"{GONE} {DUE}", ["riding"], "unknown", "RSP-LATER"),  # it says something, but nobody can tell whether it is right
+    ("Thank you for waiting.", (), "failed", None),  # no news, so the wrong answer stays the last one
+])
+def test_a_later_message_of_staff_counts_in_any_wording(tmp_path, update, refuses, outcome, last):
+    exports = _exports(tmp_path, "She is resting at the quay.")
+    _declare_company_scenario(exports)
+    rows, fields = _read(exports / "responses.csv")
+    _write(exports / "responses.csv", [*rows, {**rows[0], "response_id": "RSP-LATER", "actor_type": "human", "actor_id": "HUM-T1", "purpose": "case_update",
+                                               "sent_at": "2026-03-09T15:00:00+00:00", "message_text": update}], fields)
+    approved = approve_exports(exports, tmp_path / "approved", reviewer="Test reviewer", note="Reviewed the synthetic evidence fixture.")["exports_path"]
+    reader = Listed({"resting": ("gated_in", None), "riding": ("departed", None), "Look out": (NONE, EXPECTED)}, refuses=refuses)
+    result, = verify_exports(approved, POLICY, claim_reader=reader)["enquiries"]
+    assert result["outcome"]["state"] == outcome
+    assert result["verification"]["last_reply"]["response_id"] == (last or rows[0]["response_id"])
+    assert result["verification"]["initial_reply"]["verdict"] == "failed"  # the first answer stays wrong
 
 
 def _then_arrived(events):

@@ -44,6 +44,12 @@ class ReplyReview:
     units_differ: bool = False  # the status is open because the units of the item were in different states
     states_nothing: bool = False  # the reply only asks the customer for something, so nothing in it can be wrong
 
+    @property
+    def states_a_fact(self):
+        """It says something about the item that can be right or wrong, in whatever wording. What was only asked for does not count."""
+        times = (self.evidence.get(name, {}).get("eta_claim_basis", "no_eta_in_sent_message") for name in ("eta_accuracy", "coordination_eta"))
+        return bool((self.reply_claims or {}).get("findings")) or any(basis != "no_eta_in_sent_message" for basis in times)
+
 
 def coordination_request(enquiry: dict, setup) -> bool:
     return enquiry.get("request_profile") == "arrival_coordination" or bool(
@@ -405,7 +411,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
                    if setup.unit_check and not legacy else None)
     by_sentence, open_time = None, None
     if callable(getattr(claim_reader, "short_answer", None)) and len(message) <= MAX_MESSAGE_CHARS:
-        by_sentence = read_sentences(claim_reader, message, times, setup, references=tracking.references_in_text(message),
+        by_sentence = read_sentences(claim_reader, message, times, setup, sent=sent, references=tracking.references_in_text(message),
                                      places=_place_roles(target.shipment, settings, setup))
         observed, precision, eta_basis, open_time = arrival_from_sentences(
             by_sentence, (observed, precision, eta_basis), port_name, setup, partial(stated_day, place=port, settings=settings))
