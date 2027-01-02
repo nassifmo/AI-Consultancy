@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import random
 import re
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +19,7 @@ from evaluator.tracking import one_typing_mistake
 from evaluator.verification import Verifier
 from fields import get_field
 from pilot.salesforce import convert
-from validation import company_files
+from validation import company_answers, company_files
 from validation.whole_system import build
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -412,6 +413,24 @@ def test_the_table_counts_errors_apart_from_unknowns():
     assert (line["true_failures"], line["true_failures_found"]) == (3, 1)
     assert line["solved_with_a_fact_never_checked"] == 1 and line["never_checked"] == {"status": 1, "arrival time": 1}
     assert line["why_unknown"] == {"a": 2, "b": 1} and line["only_reason"] == {"a": 1}
+
+
+def test_each_answer_of_the_company_can_be_taken_away(company, tmp_path):
+    names = {**company_answers.ANSWERS, **company_answers.DAY_FIRST}
+    shutil.copytree(company[0] / "exports", tmp_path / "level" / "exports")
+    company_files.write_criteria(tmp_path / "criteria.yaml")
+    stated = company_files.opened(tmp_path, "level")[1]["verification"]
+    assert set(names.values()) <= set(stated)
+    for name in names.values():
+        left = company_files.opened(tmp_path, "level", [name])[1]["verification"]
+        assert set(stated) - set(left) == {name}
+
+
+def test_what_a_missing_answer_changes_is_counted_over_all_companies():
+    complete = [{"a": ("solved", "solved"), "b": ("failed", "failed")}, {"a": ("unknown", "failed"), "c": ("failed", "solved")}]
+    missing = [{"a": ("unknown", "solved"), "b": ("unknown", "failed")}, {"a": ("unknown", "failed"), "c": ("failed", "solved")}]
+    assert company_answers.count(complete, missing) == {
+        "enquiries": 4, "became_unknown": 2, "right": 0, "failures_found": 0, "failures": 2, "false_alarms": 1}
 
 
 def test_tracking_that_overwrites_itself_keeps_the_last_record_of_each_event(tmp_path):

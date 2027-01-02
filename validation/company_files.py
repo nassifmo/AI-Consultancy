@@ -238,9 +238,12 @@ def ask(folder, model, readings):
             "seconds": round(sum(topics.used.values()) + sum(reader.used.values()))}
 
 
-def opened(folder, level):
+def opened(folder, level, without=()):
+    """The files of one level with the limits of the company. ``without`` names limits that it has not stated."""
     criteria = load_criteria(folder / "criteria.yaml")
     policy = policy_for(criteria, json.loads((ROOT / "evaluator" / "policy.json").read_text(encoding="utf-8")))
+    for name in without:
+        del policy["verification"][name]
     return load_exports(folder / level / "exports", analysis=True, require_approval=False), policy, criteria
 
 
@@ -357,8 +360,8 @@ def in_plain_words(data, truth, parts):
     return known
 
 
-def measure(folder, world, level, who, model, readings):
-    start, (data, policy, criteria), truth, reader = time.time(), opened(folder, level), CaseTruth(folder), None
+def measure(folder, world, level, who, model, readings, without=()):
+    start, (data, policy, criteria), truth, reader = time.time(), opened(folder, level, without), CaseTruth(folder), None
     report = json.loads((folder / level / "exports" / "conversion_report.json").read_text(encoding="utf-8"))
     if who == "local AI":
         reader = SavedReplies(model, max_reads=SavedReplies.max_reads_allowed, setup=get_field()).keep(readings, ask=False)
