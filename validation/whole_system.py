@@ -140,7 +140,7 @@ class Truth:
         """What a person finds who looks everything up."""
         contact, check, reply = question["enquiry_id"], question["check"], self.replies.get(question["reply_id"])
         row, booking = self.rows[contact], self.booking_of[contact]
-        if check == "asked_item":
+        if check in {"asked_item", "meant_item"}:
             return self.stated[contact]
         if check == "other_item":
             return YES_NO[reply["shipment_reference"] == booking]
@@ -176,7 +176,7 @@ def person(truth, wrong_share, seed):
         # The sheet refuses a booking of another customer, so this person cannot enter it.
         own = [one["shipment_reference"] for one in truth.replies.values() if one["enquiry_id"] == question["enquiry_id"]
                and one["shipment_reference"] in bookings[customer[question["enquiry_id"]]]]
-        return {"asked_item": own[0] if own else "cannot tell", "other_item": "no", "status": "yes", "solved": "yes",
+        return {**dict.fromkeys(("asked_item", "meant_item"), own[0] if own else "cannot tell"), "other_item": "no", "status": "yes", "solved": "yes",
                 "escalation": "in time", "stated_arrival": truth.answer(question), "recorded_arrival": reply["claimed_eta"] if reply else ""
                 }.get(check) or "cannot tell"
 
@@ -187,7 +187,7 @@ def person(truth, wrong_share, seed):
         if chance.random() >= wrong_share or right == "cannot tell":
             return right
         check = question["check"]
-        if check == "asked_item":
+        if check in {"asked_item", "meant_item"}:
             others = [one for one in bookings[customer[question["enquiry_id"]]] if one != truth.booking_of[question["enquiry_id"]]]
         elif check in {"stated_arrival", "recorded_arrival"}:
             moment = recalculate.when(right) if right != "none" else recalculate.when(question["sent_at"])

@@ -9,7 +9,7 @@ import re
 
 from fields import setup_for
 
-from .asked_again import NOT_SETTLED, judge
+from .asked_again import NOT_SETTLED, judge, same_item
 from .case_words import LISTS, CaseWords
 from .casework import review_casework
 from .claim_checks import historical_benchmark, mentions_action, mentions_status
@@ -93,11 +93,13 @@ def _settings(policy):
     if not isinstance(others, dict) or any(not isinstance(names, list) or not all(isinstance(name, str) and name.strip() for name in names)
                                            for names in others.values()):
         raise ValueError("verification.port_other_names needs a list of names for each place.")
-    for key in ("day_first", "repeat_counts_after_news"):
+    for key in ("day_first", "repeat_counts_after_news", "mistyped_numbers", "unit_then_whole_is_repeat"):
         if settings.get(key) is not None and type(settings[key]) is not bool:
             raise ValueError(f"verification.{key} must be true, false or absent.")
     if settings.get("dates_in") not in {None, "local", "UTC"}:
         raise ValueError("verification.dates_in must be local, UTC or absent.")
+    if settings.get("status_if_units_differ") not in {None, "newest", "slowest"}:
+        raise ValueError("verification.status_if_units_differ must be newest, slowest or absent.")
     words = settings.get("case_words", {})
     if (not isinstance(words, dict) or set(words) - set(LISTS)
             or any(not isinstance(entry, list) or not all(isinstance(word, str) and word.strip() for word in entry) for entry in words.values())):
@@ -246,9 +248,11 @@ class Verifier:
             raise ValueError(f"The AI reader is set up for {reader_setup.name}, but the export is for {self.setup.name}.")
         self.tracking = Tracking(data)
         self.tracking.set_reference_patterns(self.settings.get("reference_patterns", []))
+        self.tracking.use_company_rules(self.settings)
         self.findings = findings if findings is not None else Findings()  # what a person found out about open checks
-        self.tracking.given_items = {found.enquiry_id: found.value for found in self.findings
-                                     if found.check == "asked_item" and found.value is not None}
+        self.tracking.given_items, self.tracking.meant_items = (
+            {found.enquiry_id: found.value for found in self.findings if found.check == check and found.value is not None}
+            for check in ("asked_item", "meant_item"))
         self.enquiries = data.tables["enquiries"]
         self.responses = _index(data.tables["responses"], "enquiry_id")
         self.response_conflicts = _index(data.conflicts["responses"], "enquiry_id")
@@ -257,6 +261,7 @@ class Verifier:
         self.history = _index(data.tables["case_history"], "case_id")
         self.work = _index(data.tables["agent_work"], "enquiry_id")
         self.related = _index(self.enquiries, "related_enquiry_id")
+        self.of_customer = _index(self.enquiries, "customer_id")
         self.excluded_work_ids = excluded_work_ids
         if claim_reader is not None:
             from .hosted_readers import enforce_hosted_input
@@ -333,6 +338,25 @@ class Verifier:
         delivered_at = self.data.time("responses", last.reply["sent_at"])
         return max(delivered_at, casework.resolved_at or delivered_at)
 
+    def unlinked_contacts(self, enquiry, as_of):
+        """Later contacts that no record links to this one, because the customer gave a wrong number in one of them.
+
+        Returns (contact, the answer of ``same_item``) where a person or the company's rule on mistyped numbers names the
+        item, and (contact, None) where the number may be mistyped.
+        """
+        received, found = self.data.time("enquiries", enquiry.get("received_at")), []
+        for row in self.of_customer.get(enquiry.get("customer_id"), ()):
+            when = self.data.time("enquiries", row.get("received_at"))
+            if (when is None or received is None or when <= received or row.get("related_enquiry_id") or row.get("contact_relation") == "new_request"
+                    or row["enquiry_type"] not in {"status", "delay", NOT_JUDGED}):
+                continue
+            if self.tracking.corrected(enquiry, as_of) or self.tracking.corrected(row, as_of):
+                if same := same_item(self, enquiry, row, as_of):
+                    found.append((when, row, same))
+            elif self.tracking.may_be_mistyped(enquiry, row, as_of):
+                found.append((when, row, None))
+        return [(row, same) for _, row, same in sorted(found, key=lambda item: item[0])]
+
     def _recontact(self, enquiry, received, outcome, last, casework):
         """Whether a later contact asks for the same thing again. ``outcome`` is the result without later contacts."""
         data = self.data
@@ -342,8 +366,9 @@ class Verifier:
         incomplete = (data.cutoff < end or not data.is_complete("enquiries") or "enquiries" in data.unscoped
                       or "related_enquiry_id" not in enquiry)
         # Looking back, a reference that staff confirmed after the message also shows which item it was about.
-        contacts = [(row, self.tracking.same_request_target(enquiry, row, data.cutoff))
+        contacts = [(row, same_item(self, enquiry, row, data.cutoff))
                     for row in self.related[enquiry["enquiry_id"]] if row.get("contact_relation") != "new_request"]
+        contacts += self.unlinked_contacts(enquiry, data.cutoff)
         solved = outcome is not None and outcome["state"] == "resolved"
         before = {"state": outcome["state"] if outcome else "unknown", "resolved_at": self._solved_at(last, casework).isoformat() if solved else None}
         again, rows, reason = judge(self, enquiry, contacts, received, data.cutoff, before)
@@ -524,6 +549,7 @@ class Verifier:
             "escalation": {"required": required, "trigger_at": trigger.isoformat() if trigger else None, "refs": trigger_refs},
             "case_ids": casework.case_ids,
             **({"unexplained_case_words": casework.unexplained} if casework.unexplained else {}),
+            **({"mistyped_number": typed} if (typed := self.tracking.mistyped(enquiry, data.cutoff)) else {}),
             "resolved_at": resolved_at,
             "human_recovery": recovered,
             "repeat_contact": repeat,
@@ -665,6 +691,8 @@ class Verifier:
         }
         if review.reply_claims is not None:
             summary["reply_claims"] = review.reply_claims
+        if review.units_differ:
+            summary["units_differ"] = True
         if review.disagreements:
             summary["disagreements"] = review.disagreements
         if review.requested_eta is not None:

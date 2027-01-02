@@ -14,13 +14,14 @@ requirements. Repeat contact is assessed over the whole validated chain.
 
 A contact that is missing from the list of groups may be a follow-up that nobody linked, for example because
 its reference is mistyped. It is never linked by a guess: it widens the results of every earlier enquiry of the
-same customer that it may belong to (``possible_follow_ups``).
+same customer that it may belong to (``possible_follow_ups``). If a person, or the company's rule on mistyped
+numbers, names its item, only the earlier enquiries about that item are left.
 """
 
 from collections import Counter, defaultdict
 from datetime import timedelta
 
-from .asked_again import NOT_SETTLED, judge, same_request
+from .asked_again import NOT_SETTLED, judge, same_item, same_request
 from .exports import NOT_JUDGED, reference
 from .replies import request_intent
 from .senders import written_by_human
@@ -176,9 +177,17 @@ def possible_follow_ups(verifier, latest, days):
         earlier = [other["enquiry_id"] for other in customers[row.get("customer_id")]
                    if (start := data.time("enquiries", other.get("received_at"))) is not None and start < at <= start + timedelta(days=days)
                    and (own[2] is None or assignment(other) == own)]
+        about_it = [root for root in earlier if _known_link(verifier, verifier.enquiries_by_id[root], row)]
         if earlier:
-            found[key] = sorted(earlier)
+            found[key] = sorted(about_it or earlier)
     return found
+
+
+def _known_link(verifier, first, later):
+    """Whether both contacts are about the same item, which the records alone do not show for one of them."""
+    tracking, at = verifier.tracking, verifier.data.cutoff
+    return bool((tracking.corrected(first, at) or tracking.corrected(later, at))
+                and tracking.same_request_target(first, later, at, require_same_container=False))
 
 
 def _credit(verifier, row, contacts, reviews, at, overlap_ids):
@@ -338,8 +347,9 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         unknown_work_scope = True
         doubtful_work.extend(review for _, review in possible)
     window = timedelta(days=verifier.settings["repeat_window_days"])
+    about_it = {contact["enquiry_id"]: same_item(verifier, row, contact, at) for contact, _ in possible if _known_link(verifier, row, contact)}
     may_repeat = [contact for contact, _ in possible if data.time("enquiries", contact["received_at"]) <= received + window
-                  and same_request(verifier, row, contact) is not False]
+                  and contact["enquiry_id"] not in about_it and same_request(verifier, row, contact) is not False]
     root = reviews[0]
     credited, notes, root_reply_reviews = (
         _credit(verifier, row, contacts, reviews, at, overlap_ids) if at else ([], [], [root]))
@@ -351,8 +361,12 @@ def _episode_record(verifier, row, contacts, reviews, at, overlap_ids, disputed_
         resolved_at, recovered = None, None
     details = root.get("verification", {})
     if row.get("contact_relation") in ROOT_RELATIONS:
-        repeat = _chain_repeat(verifier, row, [(contact, scopes[contact["enquiry_id"]]) for contact in linked_continuations], root, at,
-                               conflicting_link)
+        later = [(contact, same_item(verifier, row, contact, at) if scopes[contact["enquiry_id"]] is None else scopes[contact["enquiry_id"]])
+                 for contact in linked_continuations]
+        if about_it:
+            later += [(contact, about_it[contact["enquiry_id"]]) for contact, _ in possible if contact["enquiry_id"] in about_it]
+            later.sort(key=lambda item: item[0]["received_at"])
+        repeat = _chain_repeat(verifier, row, later, root, at, conflicting_link)
     else:
         repeat = dict(details.get("repeat_contact") or {"same_unresolved_request": None, "refs": []}, basis="legacy_link")
     if conflicting_link:

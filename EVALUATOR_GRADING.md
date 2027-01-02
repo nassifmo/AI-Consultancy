@@ -108,7 +108,15 @@ The live smoke test uses an authorized key and explicit billable opt-in. See the
   its booking, the reply counts as the right shipment (`match_level: booking`) and is still checked against the
   records of **that container**. If the customer names the booking, its status counts only when every container has
   it. If the containers differ, or the container list may miss one, the status is unknown, never contradicted. A
-  reply that names another container stays a critical failure.
+  reply that names another container stays a critical failure. If the containers differ, the company can say which one
+  gives the status of the booking (`status_if_units_differ`): `newest` for the newest event, `slowest` for the container
+  furthest behind.
+- **A mistyped number stays unknown unless the company accepts a rule.** With `mistyped_numbers: true`, a number that is
+  one typing mistake away from exactly one shipment of the same customer is read as that shipment (`read_as` in the
+  result). A number of another customer, an incomplete shipment file, two shipments that fit, or another number that
+  staff confirmed later rule this out. A number that we read never proves a reply about the wrong shipment.
+- **A reply about another shipment of the same customer fails**, as before. Because the customer may have given the wrong
+  number, the sheet of open checks asks a person which shipment was meant (`meant_item`).
 - **Action occurrence and actor are separate.** "I opened case CAS-V1" is checked for whether the case was
   opened and, separately, whether the sender opened it (`occurrence`, `actor_claim`, `actor_attribution`).
   Passive wording can verify occurrence without crediting anyone. A confirmed unique creator can disprove a

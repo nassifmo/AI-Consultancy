@@ -27,6 +27,7 @@ Hours = Annotated[float, Field(ge=0, le=24 * 365, allow_inf_nan=False)]
 Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 Weight = Annotated[float, Field(ge=0, le=1000, allow_inf_nan=False)]
 MEASURES = ("value", "cost", "staff_time", "risk", "solved")  # what tested options are compared on
+UNITS_AND_NUMBERS = ("mistyped_numbers", "status_if_units_differ", "unit_then_whole_is_repeat")
 MAX_BYTES = 256 * 1024
 
 
@@ -39,7 +40,7 @@ class _Quiet(_Strict):
 
     @model_serializer(mode="wrap")
     def _without_empty_additions(self, serialize):
-        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in", "eta_failed_after_hours", "repeat_counts_after_news", "cases"} or entry not in (None, [])}
+        return {key: entry for key, entry in serialize(self).items() if key not in {"also", "day_first", "dates_in", "eta_failed_after_hours", "repeat_counts_after_news", "cases", *UNITS_AND_NUMBERS} or entry not in (None, [])}
 
 
 class Limits(_Quiet):
@@ -121,6 +122,9 @@ class CompanyCriteria(_Quiet):
     reference_formats: list[Text] = []
     day_first: bool | None = None  # how messages write 03/04: true for 3 April, false for March 4. Empty: not stated
     dates_in: Literal["local", "UTC"] | None = None  # what a date without an hour means: the time of the place, or UTC. Empty: not stated
+    mistyped_numbers: bool | None = None  # read a number that is one typing mistake away from exactly one item of the customer as that item. Empty: not stated
+    status_if_units_differ: Literal["newest", "slowest"] | None = None  # which one decides: the newest event, or the unit furthest behind. Empty: not stated
+    unit_then_whole_is_repeat: bool | None = None  # a question about one unit, then the same one about the whole item. Empty: not stated
     cases: CaseMeaning | None = None  # what the words in the case records mean. Empty: not stated
     critical_failures: list[Text]
     outcome: Literal["verified_resolution", "first_answer_accuracy"] = "verified_resolution"
@@ -196,6 +200,7 @@ def policy_for(criteria: CompanyCriteria, base: dict) -> dict:
         **({"port_other_names": other} if (other := {code: place.also for code, place in criteria.places.items() if place.also}) else {}),
         **({} if criteria.day_first is None else {"day_first": criteria.day_first}),
         **({} if criteria.dates_in is None else {"dates_in": criteria.dates_in}),
+        **{name: stated for name in UNITS_AND_NUMBERS if (stated := getattr(criteria, name)) is not None},
         **({} if criteria.cases is None else {"case_words": criteria.cases.model_dump(mode="json")}),
     }
     allowed = {name for name, item in policy["criteria"].items() if item["method"] in {"binary", "checklist"}}

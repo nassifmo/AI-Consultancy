@@ -41,6 +41,7 @@ class ReplyReview:
     disagreements: list[dict] = field(default_factory=list)  # facts the fixed rules and the AI read differently
     refs: list[str] = field(default_factory=list)
     reason: str | None = None
+    units_differ: bool = False  # the status is open because the units of the item were in different states
     states_nothing: bool = False  # the reply only asks the customer for something, so nothing in it can be wrong
 
 
@@ -335,18 +336,24 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
     if target is not None:
         result.refs.append(reference("shipments", target.shipment))
         if tracking.given_item(enquiry, sent):
-            ask_person("asked_item", result.refs, about=enquiry["enquiry_id"])
+            for check in ("meant_item", "asked_item"):
+                ask_person(check, result.refs, about=enquiry["enquiry_id"])
     text_targets = [tracking.resolve(identifier) for identifier in tracking.references_in_text(reply.get("message_text"))]
     result.refs.extend(ref for ref in dict.fromkeys(
         reference("shipments", match.shipment) for match in text_targets if match is not None
     ) if ref not in result.refs)
     identity = _identity(tracking, target, reply, run, text_targets)
+    read_as = tracking.read_as(enquiry, sent) if target is not None and not tracking.given_item(enquiry, sent) else None
+    if identity is False and read_as:
+        identity = None  # a number that we read as mistyped never proves a reply about the wrong item
     if identity is None and target is not None:
         other_item = ask_person("other_item", result.refs)
         identity = None if other_item is None else not other_item
     result.evidence["shipment_identity"] = {"passed": identity, "refs": result.refs.copy()}
     if identity is True and _matched_by_booking(target, reply, text_targets, tracking):
         result.evidence["shipment_identity"]["match_level"] = "booking"
+    if identity is True and read_as:
+        result.evidence["shipment_identity"]["read_as"] = read_as
     message = reply.get("message_text") or ""
     if identity is not True:
         if claim_reader is not None:
@@ -468,6 +475,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
     status_pass, status_refs = None, []
     if legacy and result.status_in_scope:
         status_pass = _status_check(target, enquiry, reply, snapshot, settings, setup)
+        result.units_differ = status_pass is None and snapshot.units_differ
         if status_pass is None:
             status_pass = ask_person("status", status_refs)
         if status_pass == NONE:
@@ -501,6 +509,7 @@ def review_reply(data, tracking, enquiry: dict, reply: dict, runs: list[dict], s
             if needed:
                 passed = _claim_check(findings, message, kind, terms)
                 refs = result.refs.copy()
+                result.units_differ |= passed is None and any(finding.get("reason_code") == "units_differ" for finding in findings)
                 if kind == "status":
                     missed = _unaccounted(findings, message, kind, terms) if unit_result is None else ()
                     if unit_result is not None:

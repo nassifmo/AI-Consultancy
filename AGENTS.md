@@ -3,7 +3,7 @@
 Shared context for every coding agent (Claude Code, Codex, Cursor, Copilot, Gemini, ...) and every person on the team.
 Read this file first, then **`docs/HANDOVER.md`**: the whole project in one document, with its state, the next steps in detail, agreed designs, test results, weak points and open questions. Then read the plan of the step you work on. Keep them current: see "Updating this file".
 
-Last updated: 1 Jan 2027 (between Fall 2026 and Spring 2027, which starts 13 Jan).
+Last updated: 2 Jan 2027 (between Fall 2026 and Spring 2027, which starts 13 Jan).
 
 ## 1. The project in one paragraph
 
@@ -69,6 +69,8 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 **Stage 4, step 4 is done (1 Jan 2027):** the company explains the words of its case records (`cases` in the criteria document, `evaluator/case_words.py`), and an unexplained word never proves anything. An enquiry that was answered rightly does not wait for a delay recorded later. Contacts without a group widen the result instead of blocking the comparison (`possible_follow_ups` in `evaluator/cohorts.py`). A reply that only asks for a number has no possible price. 1,087 of 1,461 and 1,073 of 1,530 verdicts are right, 18% and 21% stay unknown. All 8 options have a value with the true saving inside its range, but the ranges are still too wide to decide. 90 of 210 failures count as solved, 71 of them because the customer asked again.
 
 **Stage 4, step 5 is done (1 Jan 2027):** an enquiry is solved only if the customer did not ask for the same thing again inside seven days (`evaluator/asked_again.py`). The word rules and two agreeing answers of the local AI compare both messages. If the records held nothing new since the answer, asking again counts; after news the company decides (`repeat_counts_after_news`). A later contact that nobody can judge makes the enquiry unknown, not solved. On new files with realistic later messages, 195 of 326 failures are found instead of 104, 44 count as solved instead of 138, and no false alarm is added. 132 of 188 true repeats are found (70%, aim 80%); 45 of the other 56 need step 6.
+
+**Stage 4, step 6 is done (2 Jan 2027):** three more questions for the company: may we read a number with one typing mistake (`mistyped_numbers`), which container gives the status of a booking (`status_if_units_differ`), and does a question about the whole booking after one about its container count as asking again (`unit_then_whole_is_repeat`). Empty answers change nothing. On the same four companies 2,341 of 2,927 verdicts are right (80%, 76% before), 16% stay unknown, 221 of 326 failures and 163 of 188 repeats are found, with 5 more false alarms. There is no default for the containers: the wrong answer turned 83 right replies into failures.
 
 **Do not work on what a stronger model is expected to do** (question wording, missed statuses, causes left open, speed). Of the 626 enquiries still open, a better model can settle 130; our own rule for dates without an hour settles 265, and 231 need more data or a company's answer. The new companies show the same shares. Step 3 has since settled most of the 265. Order from here: `docs/plans/2026-12-29_stage4_whole_system.md`, section 10.
 

@@ -310,7 +310,7 @@ The order of section 8 already aims at what no model can fix, so it stays. Two t
 | **3b. Hosted comparison** (as soon as the credits are there) | Connect OpenRouter, ask the same short questions, first on the 104 test sentences, then on the two companies. Models: one small and one strong closed model, one large open model. Expected cost about $1 to $30 per model; the limit is agreed before the first call | Whether the 130 can be left to the model |
 | **4. Contacts that cannot be linked, cases without a recorded end** (built, section 13) | As planned | 127 enquiries expected, 103 and 132 settled; every option now has a value |
 | **5. Customers who ask again** (built, section 14) | As planned | 46 of 50 missed failures expected. On the new files 195 of 326 failures are found instead of 104, and 44 count as solved instead of 138 |
-| **6. Mistyped numbers, several containers** | As planned. Also: is a question about the whole booking the same as one about its container? | 63 enquiries, and 45 of the 56 repeats that are still missed |
+| **6. Mistyped numbers, several containers** (built, section 15) | As planned. Also: is a question about the whole booking the same as one about its container? | 63 enquiries and 45 missed repeats expected. 123 enquiries settled; 163 of 188 repeats found instead of 132 |
 | **6b. Several measures at once** | The report settles it: one main measure, and wider intervals for the others. This is not in the code yet | False differences: 3 of 20 trials with identical agents |
 | **7. Measure again** | New seeds, second set of wordings, local and hosted reader side by side | |
 
@@ -533,3 +533,70 @@ Our first measurement found 119 repeats. In many of the others both contacts nam
 - The later messages are short texts that we wrote ourselves, and we built the questions for the AI on the same set of wordings. **The fair test comes in step 7**, with new seeds and the second set, which we have not used.
 - "Nothing new" means that the tracking records show no other status and no other arrival time. A company may know more, for example from a phone call.
 - An impatient customer who asks again after a right answer makes the enquiry a failed one. This follows the report's definition. It holds for staff and AI alike, so it does not favour a group.
+
+## 15. Step 6: mistyped numbers and bookings with several containers (built 2 Jan 2027)
+
+After step 5 many enquiries were open for a reason that no reader can remove: the customer's number names no shipment of theirs, or the containers of a booking are in different states. Only the company knows how to treat both. So we ask it once, and code applies the answer to every enquiry.
+
+### Three new questions to the company
+
+All three are entries of the criteria document. Empty means not stated: the result stays unknown, and the page says how many enquiries wait for the answer.
+
+| Entry | Question | Effect |
+|---|---|---|
+| `mistyped_numbers` | May we read a number that is one typing mistake away from exactly one shipment of this customer as that shipment? | The checks run on that shipment, and the result names the number that we read |
+| `status_if_units_differ` | The containers of a booking are in different states. Which one gives its status: the newest event, or the container furthest behind? | The status of the booking can be checked |
+| `unit_then_whole_is_repeat` | A customer asks about one container, and later the same about the whole booking. Does this count as asking again? | The later contact counts or not |
+
+The other way round needs no answer: who asks about the whole booking asks about each of its containers.
+
+### When a number is not read as mistyped
+
+One typing mistake is one character changed, missing or added, or two neighbours swapped. The rule stays out if
+
+- two shipments of the customer fit,
+- the number belongs to another customer, because then it is a real number,
+- the list of shipments is not complete, because the right one may be missing,
+- staff later confirmed another number, or the number has fewer than six characters.
+
+**A number that we read never proves that a reply is about the wrong shipment.** The customer may have meant the shipment of the reply after all, so the result stays unknown. Without the company's answer the possible shipments are only a hint for the person who looks it up.
+
+### A question for a person
+
+Sometimes a reply is about another shipment of the same customer than the number they gave. Either the customer gave the wrong number or the reply is wrong, and no record shows which. It still counts as failed, as before. Now the sheet of open checks asks a person which shipment was meant (`meant_item`), and the answer corrects the result.
+
+### The test files
+
+The generator knew one typing mistake only: one digit of a booking number changed. Now also digits are missing, doubled or swapped, 30% of the wrong numbers are container numbers, and one in ten has two mistakes. The shares are our assumption. Everything else is the same as in section 14. The converter dropped numbers with a missing or extra digit; it now keeps them.
+
+### Results
+
+Same four companies and the same settings as in section 14. "Before" is the code of step 5 on the new files. "After" has the three answers: yes, the newest event, yes.
+
+| | Seed 20000, before | **After** | Seed 21000, before | **After** |
+|---|---|---|---|---|
+| Right verdict | 1,117 of 1,435 (78%) | **1,172 (82%)** | 1,107 of 1,492 (74%) | **1,169 (78%)** |
+| Unknown | 271 (19%) | **211 (15%)** | 316 (21%) | **253 (17%)** |
+| Failures found | 85 of 138 | **95** | 110 of 188 | **126** |
+| Failures counted as solved | 18 | **18** | 26 | **27** |
+| Failures shown as still open | 10 | **10** | 19 | **19** |
+| False alarms | 16 | **21** | 16 | **16** |
+| Right, for a reader without mistakes | 1,289 (90%) | **1,355 (94%)** | 1,304 (87%) | **1,380 (92%)** |
+
+- **Repeats: 163 of 188 are found (87%) instead of 132.** The aim of 80% is reached. 4 of 167 are false (2.4%, aim at most 5%). In all four the customer had named another of their own shipments.
+- **Mistyped numbers: all 68 numbers that the rule read were read rightly.** It left 18 open: 13 happen to be the number of another customer, and 5 have two mistakes.
+- **Containers: with a reader without mistakes the answer settles 90 enquiries, and all 90 are right.**
+- **5 new false alarms.** In 2 the customer named another of their own shipments on the phone. In 3 the local AI read the Arabic "has left the port" as arrived or unloaded. Before, these enquiries were open because of the containers. A stronger model should read them.
+- **Money.** All 8 true savings lie inside their range. The ranges are narrower: about 24 dollars per enquiry instead of 30, and 9 instead of 16 for a reader without mistakes. With that reader agent v2 saves money in both "clearly better" companies, as before. With the local AI no option is decided yet.
+
+**The answer on containers must come from the company.** With the other answer (the container furthest behind) 83 right replies of the same companies count as failures. Our invented company describes a booking by its newest event, so "newest" is right here by design. This is why there is no default.
+
+**How risky is the rule on mistyped numbers?** We took each shipment out of the files in turn, while the files still claimed to be complete. Then 313 of 6,595 right numbers (5%) would be read as another shipment of the same customer. Our invented booking numbers are consecutive, which makes this more likely than with real ones. Our advice to a company: say yes only if the shipment file is complete.
+
+**No accident elsewhere.** 35 trials with a known answer give exactly the same results. When simulated people also answer the new question (10 trials), a few more enquiries have the right cost (99.2% and 99.4% instead of 98.9% and 99.0% if they are always right). The average error of the saving stays small (0.3 to 0.4 dollars, before 0.2 to 0.5). Of the 119 old result files 112 are the same. In the others results now name the possible shipment and say where containers differ, and one enquiry of the demo changed from solved to unknown: a later number of the same customer fits two shipments, and one of them is the shipment of the first enquiry.
+
+### Limits of this test
+
+- We do not know how often customers of a real company mistype a number, or how. The pilot will show it.
+- Later messages of our generator that ask the same again always name the booking. So questions about a container after a container are rare in these files.
+- A customer who names another of their own shipments still looks like a wrong reply until a person looks it up.

@@ -744,7 +744,8 @@ def _enquiry_evidence(result):
             "ETA penalty (/100)": grade.get("timing_failure_score"),
             "Overdue (s)": delay,
             "Reason": grade.get("reason") or ("Matched by the booking. The reply does not name the container."
-                                              if grade.get("match_level") == "booking" else ""),
+                                              if grade.get("match_level") == "booking" else "")
+            or (f"The customer's number has a typing mistake. It was read as {grade['read_as']}." if grade.get("read_as") else ""),
             "Source records": ", ".join(grade.get("refs", [])),
         })
     replies = verification.get("replies") or []

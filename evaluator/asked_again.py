@@ -10,6 +10,10 @@ An enquiry counts as solved only if the customer made no repeat contact on the s
    (``repeat_counts_after_news``). Without its answer the result stays open.
 
 A customer who says that the request is still open, or who asks before a right answer came, always counts.
+
+Before that comes the item. Who asked about the whole item asked about each of its units, so a later question about one
+of them is about the same. The other way round the customer may mean the other units, and the company says what counts
+(``unit_then_whole_is_repeat``).
 """
 
 from datetime import timedelta
@@ -20,8 +24,19 @@ from .sentence_reader import asks_again
 NOT_SETTLED = "A later contact may ask for the same thing again."
 AFTER_NEWS, NEWS_UNKNOWN = "asked_again_after_news", "asked_again_news_unknown"
 NOT_READ = "request_intent_unavailable"
+WHOLE_ITEM = "asked_about_one_unit_then_the_whole_item"
 STILL_OPEN = {"failed", "awaiting_customer", "escalated_open", "closed_unresolved"}
 _ANSWERS = {"answer", "correction", "case_update"}
+
+
+def same_item(verifier, first, later, as_of):
+    """Whether a later contact is about the item of the first one: True, False, None, or ``WHOLE_ITEM`` without the company's answer."""
+    scope = verifier.tracking.same_request_target(first, later, as_of)
+    whole = verifier.tracking.whole_and_unit(first, later, as_of) if scope is None else None
+    if whole != "later":
+        return True if whole else scope
+    stated = verifier.settings.get("unit_then_whole_is_repeat")
+    return WHOLE_ITEM if stated is None else stated
 
 
 def same_request(verifier, first, later):
@@ -65,21 +80,23 @@ def counts(verifier, first, later, when, before):
 def judge(verifier, first, contacts, received, until, before):
     """The first later contact that counts, or what keeps the question open.
 
-    ``contacts`` holds (row, whether it is about the same item) in the order of time. Returns (True, False or None, the
+    ``contacts`` holds (row, the answer of ``same_item``) in the order of time. Returns (True, False or None, the
     contacts that matter, the reason).
     """
     data, refs, open_because = verifier.data, [], None
     end = received + timedelta(days=verifier.settings["repeat_window_days"])
-    for later, same_item in contacts:
+    for later, about_it in contacts:
         when = data.time("enquiries", later.get("received_at"))
         if when is None:
             refs, open_because = [*refs, later], open_because or "unknown_timing"
             continue
-        if same_item is False or not received < when <= min(end, until):
+        if about_it is False or not received < when <= min(end, until):
             continue
-        value, reason = counts(verifier, first, later, when, before) if same_item else (None, "ambiguous_contact_link")
+        value, reason = counts(verifier, first, later, when, before) if about_it else (None, "ambiguous_contact_link")
         if value is False:
             continue
+        if about_it == WHOLE_ITEM:
+            value, reason = None, WHOLE_ITEM if value else reason
         refs.append(later)
         if value is True:
             return True, refs, reason
