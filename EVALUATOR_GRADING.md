@@ -89,6 +89,10 @@ and the evaluator's own verification of each claim against the records. Rules-on
   reference answers are never logged or exported. Evaluator inference cost is reported separately
   from the cost of the support deployment being evaluated.
 
+**OpenRouter** is the provider for the comparison with stronger models. It serves every reader of the project, not only the
+reply reader: `--recommend --hosted-model <name> --spend-up-to <dollars>` and `python -m validation.compare_models`. The
+rules, the setup and the order of the tests are in [docs/HOSTED_MODELS.md](docs/HOSTED_MODELS.md).
+
 The live smoke test uses an authorized key and explicit billable opt-in. See the
 [provider smoke instructions](docs/REPLAY_QUICKSTART.md#paired-reply-reader-smoke) and
 [test report](TEST_REPORT.md). Carrier transcript use would require a separate authorized workflow.

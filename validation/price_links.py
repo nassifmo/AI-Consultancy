@@ -42,6 +42,15 @@ def judge(entry, result):
     return "right" if want == (result["quantity"], result["per"], *numbers) else "wrong"
 
 
+def score(reader, part):
+    """One row per sentence: the price that was read, and whether it is right."""
+    rows, entries = [], json.loads(SENTENCES.read_text(encoding="utf-8"))[part]
+    for entry, links in zip(entries, reader.link([entry["text"] for entry in entries])):
+        result = settle(entry["text"], links, None, entry.get("currency", "USD"))
+        rows.append({"text": entry["text"], "want": entry["want"], "verdict": judge(entry, result), "links": links, "result": result})
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("part", choices=["develop", "test"])
@@ -52,16 +61,13 @@ def main():
     reader = PriceReader(args.ollama_model, setup=get_field(args.field))
     if problem := reader.check_ready():
         parser.exit(2, problem + "\n")
-    counts, rows, started = Counter(), [], time.time()
-    entries = json.loads(SENTENCES.read_text(encoding="utf-8"))[args.part]
-    for entry, links in zip(entries, reader.link([entry["text"] for entry in entries])):
-        result = settle(entry["text"], links, None, entry.get("currency", "USD"))
-        verdict, want = judge(entry, result), entry["want"]
-        kind = "price" if isinstance(want, dict) else want
-        counts[kind, verdict] += 1
-        rows.append({"text": entry["text"], "want": want, "verdict": verdict, "links": links, "result": result})
-        picked = "/".join(link["quantity"] if link else "-" for link in links)
-        print(f"{verdict:7}{kind:6}{picked:38}{', '.join(result['questions']):28}{entry['text'][:90]}")
+    counts, started = Counter(), time.time()
+    rows = score(reader, args.part)
+    for row in rows:
+        kind = "price" if isinstance(row["want"], dict) else row["want"]
+        counts[kind, row["verdict"]] += 1
+        picked = "/".join(link["quantity"] if link else "-" for link in row["links"])
+        print(f"{row['verdict']:7}{kind:6}{picked:38}{', '.join(row['result']['questions']):28}{row['text'][:90]}")
     summary = {kind: {verdict: counts[kind, verdict] for verdict in ("right", "person", "wrong")} for kind in ("price", "ask", "none")}
     print(json.dumps(summary), f"{reader.reads} reads, {time.time() - started:.0f} s")
     if args.out:

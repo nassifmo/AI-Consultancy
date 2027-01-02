@@ -71,36 +71,43 @@ def run_case(case, reader):
         ranking.savings = original
 
 
+def score(reader, part):
+    """(one row per priority sentence, one row per invented trial), with what was decided and whether it is right."""
+    cases, links, results = json.loads(CASES.read_text(encoding="utf-8")), [], []
+    for item in cases["links"][part]:
+        found = reader.link(item["sentence"])
+        links.append({**item, "got": found, "verdict": "open" if found is None else "right" if found == item["measure"] else "wrong"})
+    for case in cases["cases"][part]:
+        result, expect = run_case(case, reader), case["expect"]
+        same = (result["status"], result["first"]) == (expect["status"], expect["first"])
+        kind = "right" if same else "wrong winner" if result["status"] == "ranked" else "left to a person"
+        results.append({"name": case["name"], "kind": kind, "result": result, "expect": expect})
+    return links, results
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("part", choices=("develop", "test"))
     parser.add_argument("--ollama-model", default="qwen2.5:7b-instruct")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
-    cases = json.loads(CASES.read_text(encoding="utf-8"))
     reader = RankingReader(args.ollama_model, setup=get_field("shipping"), max_reads=500)
     if problem := reader.check_ready():
         parser.exit(2, problem + "\n")
-    links = Counter()
-    for item in cases["links"][args.part]:
-        found = reader.link(item["sentence"])
-        result = "open" if found is None else "right" if found == item["measure"] else "wrong"
-        links[result] += 1
-        if result != "right":
-            print(f"  link {result}: {item['sentence']} -> {found}, expected {item['measure']}")
-    totals, results = Counter(), []
-    for case in cases["cases"][args.part]:
-        result, expect = run_case(case, reader), case["expect"]
-        same = (result["status"], result["first"]) == (expect["status"], expect["first"])
-        kind = "right" if same else "wrong winner" if result["status"] == "ranked" else "left to a person"
+    linked, results = score(reader, args.part)
+    links, totals = Counter(item["verdict"] for item in linked), Counter()
+    for item in linked:
+        if item["verdict"] != "right":
+            print(f"  link {item['verdict']}: {item['sentence']} -> {item['got']}, expected {item['measure']}")
+    for one in results:
+        result, kind, expect = one["result"], one["kind"], one.pop("expect")
         totals[kind] += 1
         for run in result["runs"]:
             totals["runs"] += 1
             totals["runs with the expected first option"] += bool(run["order"]) and run["order"][0] == expect["first"]
             totals["reasons"] += len(run["reasons"])
             totals["wrong priorities, dropped"] += len(run.get("rejected", ()))
-        results.append({"name": case["name"], "kind": kind, "result": result})
-        print(f"  {kind:<17}{case['name']}: {result['status']} {result['first'] or ''} {result.get('first_places') or ''} {' '.join(result['why'])}")
+        print(f"  {kind:<17}{one['name']}: {result['status']} {result['first'] or ''} {result.get('first_places') or ''} {' '.join(result['why'])}")
     print("links", dict(links), "| cases", dict(totals), "|", reader.run_record()["failures"], reader.reads, "reads")
     if args.output:
         args.output.write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")

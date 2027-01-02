@@ -309,14 +309,17 @@ class OllamaClaimReader(BoundedClaimReader):
     max_reads_allowed = 100_000  # a local read costs time, not money; a month of enquiries needs thousands
 
     def __init__(self, model: str, *, max_reads: int = 25, setup=None):
-        if not _MODEL_NAME.fullmatch(model) or _CLOUD_TAG.search(model):
-            raise ValueError("Use an installed local Ollama model name or tag.")
+        self._check_name(model)
         super().__init__(model, max_reads=max_reads, setup=setup)
         self._model_ready: bool | None = None
         self._session = requests.Session()
         self._session.trust_env = False
         if not self.setup.status_meanings:
             self.short_answer = None  # the field does not describe its statuses, so only whole replies can be read
+
+    def _check_name(self, model):
+        if not _MODEL_NAME.fullmatch(model) or _CLOUD_TAG.search(model):
+            raise ValueError("Use an installed local Ollama model name or tag.")
 
     def _ready(self) -> bool:
         return self._local_model_is_ready()

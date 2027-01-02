@@ -34,6 +34,7 @@ Everything is on one branch, `claude/epic-einstein-wq4205` (the default). Branch
 | Run guide, grading rules, tests | `README.md`, `EVALUATOR_GRADING.md`, `RULES_FOR_REVIEW.md`, `TEST_REPORT.md` |
 | Data generator and dictionary | `datagen/` (`datagen/README.md`), `docs/DATA_DICTIONARY.md` |
 | **What data we may ask companies for** (levels, limits, test results) | `docs/COMPANY_DATA_PROFILE.md` |
+| **Hosted models through OpenRouter** (rules, setup, commands, how we decide) | `docs/HOSTED_MODELS.md` |
 | **What a CRM holds**, public datasets checked, how we build realistic data | `docs/CRM_DATA_MODEL.md` |
 | Pilot preparation | `PILOT_PREPARATION.md`, `pilot/`, `pilot_prospect/`, `acquisition/` |
 
@@ -73,6 +74,8 @@ Lane A values the current deployment. Lane B tests alternatives with the **same*
 **Stage 4, step 6 is done (2 Jan 2027):** three more questions for the company: may we read a number with one typing mistake (`mistyped_numbers`), which container gives the status of a booking (`status_if_units_differ`), and does a question about the whole booking after one about its container count as asking again (`unit_then_whole_is_repeat`). Empty answers change nothing. On the same four companies 2,341 of 2,927 verdicts are right (80%, 76% before), 16% stay unknown, 221 of 326 failures and 163 of 188 repeats are found, with 5 more false alarms. There is no default for the containers: the wrong answer turned 83 right replies into failures.
 
 **Stage 4, step 6b is done (2 Jan 2027):** the report's rule for several measures (`confidence_for` in `evaluator/comparisons.py`). The company's `outcome` is the main measure and keeps the 95% interval; the four others need 98.75%. In 100 trials with two identical agents the page names a false difference in 3 instead of 13.
+
+**Stage 4, step 3b is built but not run (2 Jan 2027):** the connection to hosted models (`evaluator/openrouter.py`) and the comparison (`validation/compare_models.py`). It waits for the key and the amount that may be spent. Never ask for the key, write it down, or run with `--spend-up-to` unless the person gave that amount.
 
 **Do not work on what a stronger model is expected to do** (question wording, missed statuses, causes left open, speed). Of the 626 enquiries still open, a better model can settle 130; our own rule for dates without an hour settles 265, and 231 need more data or a company's answer. The new companies show the same shares. Step 3 has since settled most of the 265. Order from here: `docs/plans/2026-12-29_stage4_whole_system.md`, section 10.
 

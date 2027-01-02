@@ -9,6 +9,8 @@ the options, and writes a folder:
 
 A part that cannot run says why on the page. Nothing is guessed to fill it. The proposal goes to the store of
 decisions as a draft, and the company records there what it decides.
+
+The AI is a local model. For our own synthetic data it can also be a hosted one (``openrouter``), which the page then says.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from .verification import Verifier
 
 SCHEMA_VERSION = "recommendation-1.0"
 TO_REVIEW = "to_review"
+EXAMPLES = Path(__file__).resolve().parents[1] / "fields"
 
 
 def _json(content) -> bytes:
@@ -58,7 +61,15 @@ def _ready(reader):
     return reader
 
 
-def _price_sheet(criteria, criteria_path, given, reviewed, model, notes):
+def _only_examples(hosted, data, criteria):
+    """A hosted model may read our synthetic data with an example document. The papers of a company stay here."""
+    hosted.allow(data)
+    known = {criteria_sha256(load_criteria(path)) for path in EXAMPLES.glob("*/criteria.example.yaml")}
+    if criteria_sha256(criteria) not in known:
+        raise ValueError("A hosted model reads only our example criteria documents. Use a local model (--ollama-model) for this one.")
+
+
+def _price_sheet(criteria, criteria_path, given, reviewed, ai, rounds, notes):
     """The approved prices, the sheet for Finance, and why there is no value yet."""
     path = given or (reviewed / "prices.json" if reviewed and (reviewed / "prices.json").is_file() else None)
     if path:
@@ -68,22 +79,32 @@ def _price_sheet(criteria, criteria_path, given, reviewed, model, notes):
         check(found, criteria_path)
     elif not criteria.prices and not criteria.rates:
         return None, None, "The criteria document states no prices, so there is no value in money."
-    elif model is None:
+    elif (reader := ai(PriceReader, setup=get_field(criteria.field))) is None:
         return None, None, "The price sentences need the local AI (--ollama-model) or an approved price sheet (--prices)."
     else:
-        found = draft(criteria_path, _ready(PriceReader(model, setup=get_field(criteria.field))))
-        notes.append("The local AI read the price sentences. Finance has not approved them yet.")
+        found = rounds(lambda: draft(criteria_path, ai(PriceReader, setup=get_field(criteria.field))))
+        notes.append(f"The {'hosted' if getattr(reader, 'provider', None) == 'openrouter' else 'local'} AI read the price sentences. Finance has not approved them yet.")
     return None, found, "Finance has not approved the prices yet, so there is no value in money."
 
 
 def recommend(exports, criteria_path, *, today, output_dir, base_policy, options=None, prices_path=None, staff_price_confirmed=None,
-              finance_inputs=None, reviewed=None, model=None, reply_reads=None, config=None, store=None, say=lambda text: None):
-    """Run components 1 to 6. Returns (the folder, the stored proposal, the ranking)."""
+              finance_inputs=None, reviewed=None, model=None, reply_reads=None, config=None, store=None, say=lambda text: None, hosted=None):
+    """Run components 1 to 6. Returns (the folder, the stored proposal, the ranking).
+
+    ``model`` is a local model. ``hosted`` is an ``openrouter.OpenRouter`` instead, for synthetic data only.
+    """
     output_dir, reviewed = private_path(Path(output_dir) / "x", "A recommendation").parent, Path(reviewed) if reviewed else None
     if reviewed and not reviewed.is_dir():
         raise ValueError(f"There is no folder {reviewed} with reviewed files.")
     criteria, notes = load_criteria(criteria_path), []
     policy = policy_for(criteria, base_policy)
+
+    def ai(reader_class, **settings):
+        if hosted is not None:
+            return hosted.reader(reader_class, **settings)
+        return _ready(reader_class(model, **settings)) if model else None
+
+    rounds = hosted.in_rounds if hosted is not None else lambda run: run()
 
     say("1 of 5: checking the files and every reply")
     audit = audit_for_evaluation(exports)
@@ -91,14 +112,21 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
     field = data.metadata.get("field") or get_field().name
     if criteria.field != field:
         raise ValueError(f"The criteria document is for {criteria.field}, but the export is for {field}.")
+    if hosted is not None:
+        _only_examples(hosted, data, criteria)
+        notes.append(f"The hosted model {hosted.label} read the messages. This is allowed for synthetic data only.")
     answers = reviewed / "open_checks.csv" if reviewed else None
     findings = read_findings(answers, data) if answers and answers.is_file() else None
     if findings is not None and not findings.by_key:
         findings = None  # nobody has answered yet: the same run as without the sheet
-    prices, price_sheet, no_value = _price_sheet(criteria, criteria_path, prices_path, reviewed, model, notes)
-    reply_reader = (_ready(OllamaClaimReader(model, max_reads=reply_reads, setup=get_field(field))) if model and reply_reads else None)
-    result = analyze_loaded(data, policy, config, claim_reader=reply_reader, intake_audit=audit, findings=findings)
-    if reply_reader is None:
+    prices, price_sheet, no_value = _price_sheet(criteria, criteria_path, prices_path, reviewed, ai, rounds, notes)
+
+    def read_replies():  # the spending limit bounds a hosted model, the number of questions a local one
+        bound = {"max_reads": reply_reads} if reply_reads else {}
+        return ai(OllamaClaimReader, setup=get_field(field), **bound) if bound or hosted is not None else None
+
+    result = rounds(lambda: analyze_loaded(data, policy, config, claim_reader=read_replies(), intake_audit=audit, findings=findings))
+    if hosted is None and not (model and reply_reads):
         notes.append("Fixed rules checked the replies. The local AI did not read them (--max-claim-reads).")
     bundle = write_run_bundle(output_dir, result, policy)
     analysis, _ = load_run_bundle(bundle)  # from here on, exactly what was published
@@ -110,8 +138,8 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
 
     say("3 of 5: why handling failed")
     tolerance = prices["eta_hours"].tolerance_hours if prices and "eta_hours" in prices else None
-    cause_reader = _ready(CauseReader(model, setup=get_field(field))) if model else None
-    causes = find_causes(analysis, data, policy, eta_tolerance_hours=tolerance, reader=cause_reader, findings=findings)
+    causes = rounds(lambda: find_causes(analysis, data, policy, eta_tolerance_hours=tolerance, findings=findings,
+                                        reader=ai(CauseReader, setup=get_field(field))))
     earlier = reviewed / "causes.json" if reviewed else None
     if earlier and earlier.is_file():
         confirmed = json.loads(earlier.read_text(encoding="utf-8"))
@@ -122,8 +150,8 @@ def recommend(exports, criteria_path, *, today, output_dir, base_policy, options
             notes.append(f"{dropped} confirmed causes have other cases now. A person must confirm them again.")
 
     say("4 of 5: ranking the options")
-    ranker = _ready(RankingReader(model, setup=get_field(field))) if model else None
-    ranking = rank(analysis, criteria, today=today, options=options, prices=prices, causes=causes, reader=ranker, **settings)
+    ranking = rounds(lambda: rank(analysis, criteria, today=today, options=options, prices=prices, causes=causes, **settings,
+                                  reader=ai(RankingReader, setup=get_field(field))))
 
     say("5 of 5: writing the page")
     questions = open_questions(analysis, Verifier(data, policy, findings=findings), priced=prices or ())

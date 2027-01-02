@@ -756,7 +756,7 @@ def verify_loaded(data, policy, *, claim_reader=None):
     """Evaluate records already loaded by a trusted ingestion workflow."""
     evaluator = Verifier(data, policy, claim_reader=claim_reader)
     enquiries = [evaluator.evaluate(enquiry) for enquiry in evaluator.enquiries]
-    hosted_report = (claim_reader.run_record() if getattr(claim_reader, "provider", None) in {"openai", "anthropic"}
+    hosted_report = (claim_reader.run_record() if getattr(claim_reader, "provider", None) in {"openai", "anthropic", "openrouter"}
                      and callable(getattr(claim_reader, "run_record", None)) else None)
     return {
         "policy_version": policy["version"],

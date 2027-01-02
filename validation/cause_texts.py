@@ -25,6 +25,17 @@ def judge(want, got):
     return "right" if got == want else "wrong"
 
 
+def score(reader, part):
+    """One row per text: the cause or value that was read, and whether it is right."""
+    texts, rows = json.loads(TEXTS.read_text(encoding="utf-8")), []
+    for entry in texts["values"][part]:
+        rows.append(("value", entry, reader.compare(entry["kind"], entry["tool_result"], entry["reply"])))
+    for entry in texts["conversations"][part]:
+        rows.append(("conversation", entry, reader.read_talk(entry["messages"])))
+    return [{"set": name, **entry, "got": got[0] if got else None, "quote": got[1] if got else None,
+             "verdict": judge(entry["want"], got[0] if got else None)} for name, entry, got in rows]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("part", choices=("develop", "test", "test_2"))
@@ -34,13 +45,7 @@ def main():
     reader, start = CauseReader(args.ollama_model, setup=get_field("shipping")), time.time()
     if problem := reader.check_ready():
         parser.exit(2, problem + "\n")
-    texts, rows = json.loads(TEXTS.read_text(encoding="utf-8")), []
-    for entry in texts["values"][args.part]:
-        rows.append(("value", entry, reader.compare(entry["kind"], entry["tool_result"], entry["reply"])))
-    for entry in texts["conversations"][args.part]:
-        rows.append(("conversation", entry, reader.read_talk(entry["messages"])))
-    results = [{"set": name, **entry, "got": got[0] if got else None, "quote": got[1] if got else None,
-                "verdict": judge(entry["want"], got[0] if got else None)} for name, entry, got in rows]
+    results = score(reader, args.part)
     for name in ("value", "conversation"):
         print(name)
         for want in dict.fromkeys(row["want"] for row in results if row["set"] == name):

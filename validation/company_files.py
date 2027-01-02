@@ -19,7 +19,6 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 import csv
 from datetime import datetime
-from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -34,6 +33,7 @@ from evaluator.analysis import analyze_loaded
 from evaluator.claim_reader import BoundedClaimReader, EtaReading, OllamaClaimReader, ReplyClaims, StatusClaim
 from evaluator.company_criteria import load_criteria, policy_for
 from evaluator.exports import NOT_JUDGED, load_exports
+from evaluator.openrouter import answer_key
 from evaluator.sentence_reader import AGAIN, EXPECTED, HAPPENED, NONE, SOMETHING_ELSE, sentences
 from evaluator.value import value
 from fields import get_field
@@ -63,7 +63,10 @@ VERDICT = {"resolved": "solved", "failed": "failed", "closed_unresolved": "faile
 
 
 class Saved:
-    """Keeps each raw answer of the local model, with the time it took. Every check on the answer still runs."""
+    """Keeps each raw answer of the model, with the time it took. Every check on the answer still runs.
+
+    With ``ask=False`` it only reads the file, which may then hold the answers of a hosted model (``compare_models``).
+    """
 
     def keep(self, path, ask=True):
         self.path, self.may_ask, self.answers = Path(path), ask, {}
@@ -74,11 +77,14 @@ class Saved:
                 self.answers[entry["key"]] = entry
         return self
 
+    def _check_name(self, model):
+        """A name that no local model has is refused by ``check_ready``, before the first question."""
+
     def _ready(self):
         return not self.may_ask or super()._ready()
 
     def _structured_chat(self, message, prompt, schema, *, num_predict, options=None):
-        key = sha256(json.dumps([self.model, prompt, schema, num_predict, options, message], ensure_ascii=False).encode("utf-8")).hexdigest()
+        key = answer_key(self.model, prompt, schema, num_predict, options, message)
         if key not in self.answers:
             if not self.may_ask:
                 self.missing += 1
