@@ -33,7 +33,7 @@ A missing optional file removes a result; it never blocks the others and is neve
 | **2 Comparison** | Level 1, AI/human flag, version, assignment or release dates | Differences between versions; causal only with a randomized split | Money |
 | **3 Value** | Level 2, AI cost, average handling time, one average hourly cost | Cost per resolution, released capacity, break-even | Cash savings without spending records |
 
-**The first page of a pilot needs only level 1.** `python -m evaluator ... --recommend` then describes today's handling as a whole: solved enquiries, errors, causes and open checks. It does not say what the AI agent alone is worth. In four synthetic companies the true share of solved enquiries was within 1 point of our rate (plan of stage 4, section 18).
+**The first page of a pilot needs only level 1.** `python -m evaluator ... --recommend` then describes today's handling as a whole: solved enquiries, errors, causes and open checks. It does not say what the AI agent alone is worth. In four synthetic companies the true share of solved enquiries was within 1 point of our rate, and in two later ones within 2 points (plan of stage 4, sections 18 and 19).
 
 ## 4. What our tests show
 
@@ -62,12 +62,34 @@ This shows which inputs matter. It says nothing about accuracy on real messages:
 
 ## 6. First questions for a company
 
+**Before the first file**
+
 1. Do you keep past tracking updates with the time each was recorded, or only the latest status? **If only the latest, past replies cannot be verified;** we would have to record tracking from an agreed start date.
 2. Can one export link a message to its case and to a booking or container?
 3. Can you tell which replies the AI sent?
 4. Who can approve sharing 30-50 de-identified enquiries, and what would they need from us?
-5. How do your messages write 03/04: 3 April or March 4? Which other names do your ports have in messages, in every language that you use? (Both go into the criteria document. Without the first answer such dates stay unknown.) When a message gives a date without an hour, is it the day at the port or the day in UTC? (`dates_in`. Without it, dates near midnight stay unknown.) From how many hours on does a wrong arrival time count as a failed reply? (`eta_failed_after_hours`. Without it, a reply with a wrong time has a price, but its result stays unknown.) **Which words in your case records mean that a case was passed on to the team that solves it, that it ended with the request settled, and that it ended without a solution?** (`cases`. Without it, a case that was passed on stays unknown. A closing code for "no answer from the customer" helps more than "closed" alone.) **If a customer got a right answer, the shipment then had news, and the customer asks the same again: does that count as asking again?** (`repeat_counts_after_news`. Without it, such an enquiry stays unknown.) **May we read a number with one typing mistake as the only shipment of that customer that fits?** (`mistyped_numbers`. Say yes only if the shipment file is complete.) **If the containers of a booking are in different states, which one gives the status of the booking: the newest event or the container furthest behind?** (`status_if_units_differ`.) **Does a question about the whole booking, after the same one about its container, count as asking again?** (`unit_then_whole_is_repeat`.) Without these three answers such enquiries stay unknown.
-6. Which of these would you refuse, and why?
+5. Which of these would you refuse, and why?
+
+**Your rules (one meeting of about half an hour)**
+
+Each answer is one entry of the criteria document. An empty answer decides nothing: the enquiries that depend on it stay unknown. The last column says how many that were in our tests, when only this answer was missing.
+
+| Question | Entry | Became unknown |
+|---|---|---|
+| Which words in your case records mean "passed on to the team that solves it", "ended, and the request was settled" and "ended without a solution"? A closing code for "no answer from the customer" helps more than "closed" alone | `cases` | **158** |
+| How do your messages write 03/04: 3 April or March 4? | `day_first` | **144** |
+| The containers of a booking are in different states. Does the newest event give the status of the booking, or the container furthest behind? | `status_if_units_differ` | **76** |
+| When a message gives a date without an hour, is it the day at the port or the day in UTC? | `dates_in` | **69** |
+| From how many hours on does a wrong arrival time count as a failed reply? | `eta_failed_after_hours` | **49, all of them failures** |
+| A customer got a right answer, then the shipment had news, and the customer asks the same again. Does that count as asking again? | `repeat_counts_after_news` | **38, all of them failures** |
+| May we read a number with one typing mistake as the only shipment of that customer that fits? Say yes only if the shipment file is complete | `mistyped_numbers` | **27** |
+| Does a question about the whole booking, after the same one about its container, count as asking again? | `unit_then_whole_is_repeat` | **18, 16 of them failures** |
+| Which other names do your ports have in messages, in every language that you use? | `places`, `also` | not measured |
+| The first answer was wrong and a later one was right, or a delay was passed on too late. Is this enquiry solved? | none yet: we count it as solved and show the mistake in its own measure | not measured |
+
+**These answers matter as much as a better model.** Without the seven rules (all but the order of day and month) 445 more of 2,960 enquiries are unknown, and we find 98 of 326 failures instead of 218. A reader that makes no mistakes would settle 320 more than our local AI does.
+
+Measured on four invented companies, read by the local AI, with `validation/company_answers.py`. The order of day and month was measured with a reader without mistakes. A real company will have other shares.
 
 ## 7. Sources
 

@@ -110,6 +110,7 @@ def test_the_first_table_shows_the_whole_range_of_the_saving(first):
     for name, option in page.result("value")["alternatives"].items():
         total = {end: float(amount) for end, amount in option["saving_per_enquiry"]["total"].items() if end in {"worst", "best"}}
         assert total["worst"] < total["best"] and f"{total['worst']:+.2f} to {total['best']:+.2f}" in table, name
+    assert "It does not cover a wrong result" in table  # a range is no guarantee: it holds unknown results only
 
 
 @pytest.mark.parametrize("ends, shown", [((-2, 3.5), "-2.00 to +3.50"), ((1, 1), "+1.00"), ((-2, None), "-2.00 to no limit")])

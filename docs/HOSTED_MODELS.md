@@ -55,7 +55,7 @@ python -m validation.compare_models --models openai/gpt-6-luna anthropic/claude-
 | 2 | One strong one: `anthropic/claude-sonnet-5.6` or `openai/gpt-6.2-sol` | 12 to 32 dollars each | Shows the best that we can expect from reading |
 | 3 | `anthropic/claude-opus-5.6`, only with `--parts sentences causes prices ranking` | 1.50 to 6 dollars | Is the strongest model any better? The whole companies would cost 25 to 64 dollars |
 
-Each model gets about 5,400 questions: the four short tests (`sentences`, `causes`, `prices`, `ranking`) and two whole companies. `--local-readings <file>` puts the local model and a reader without mistakes beside them.
+Each model gets about 5,400 questions: the four short tests (`sentences`, `causes`, `prices`, `ranking`) and two whole companies. `--local-readings <file>` puts the local model and a reader without mistakes beside them. The answers of the local model for the same two companies were kept on 2 Jan 2027 (`readings_final.jsonl`, in the `stage4-work` folder beside this checkout on Bahaa's computer; not in the repository). If the file is missing, `python -m validation.company_files --replies second --seeds 1 --first-seed 40000 --readings <file> --out <folder>` makes it in about three hours.
 
 ## How we decide
 

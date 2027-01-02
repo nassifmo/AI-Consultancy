@@ -1,6 +1,6 @@
 # Plan: stage 4, the whole system on files like a company's
 
-Status: **approved 29 Dec 2026. Step 1 is done; its results are in section 7. The new order of the other steps (section 8) was approved on 30 Dec 2026. Step 2 is built; its results are in section 9. What we leave to a stronger model, and the order from here, is in section 10. Steps 3, 3c, 4 and 5 are built (sections 11 to 14).** It builds on stages 1 to 3. All numbers are synthetic.
+Status: **approved 29 Dec 2026. Step 1 is done; its results are in section 7. The new order of the other steps (section 8) was approved on 30 Dec 2026. Step 2 is built; its results are in section 9. What we leave to a stronger model, and the order from here, is in section 10. All steps are built and measured (sections 11 to 19), except the run with hosted models, which waits for the key and the spending limit (section 17). The final test and what remains are in section 19.** It builds on stages 1 to 3. All numbers are synthetic.
 
 **Goal:** know how well the whole system works on files that look like a company's, at each data level, and fix the largest weaknesses first.
 
@@ -312,7 +312,7 @@ The order of section 8 already aims at what no model can fix, so it stays. Two t
 | **5. Customers who ask again** (built, section 14) | As planned | 46 of 50 missed failures expected. On the new files 195 of 326 failures are found instead of 104, and 44 count as solved instead of 138 |
 | **6. Mistyped numbers, several containers** (built, section 15) | As planned. Also: is a question about the whole booking the same as one about its container? | 63 enquiries and 45 missed repeats expected. 123 enquiries settled; 163 of 188 repeats found instead of 132 |
 | **6b. Several measures at once** (built, section 16) | The report settles it: one main measure, and wider intervals for the others | Trials with identical agents that show a false difference: 3 of 100 instead of 13 |
-| **7. Measure again** | New seeds, second set of wordings, local and hosted reader side by side | |
+| **7. Measure again** (done with the local reader, section 19) | New seeds, second set of wordings, local and hosted reader side by side | Done with the local reader: 75% right with the frozen code, 81% after four fixes. The hosted reader waits for a key |
 
 ## 11. Step 3: dates without an hour (built 1 Jan 2027)
 
@@ -674,3 +674,142 @@ With the saved readings of the local AI, four companies, compared with the truth
 The costs of staff and AI are "not known" there, never zero. An enquiry whose own records are missing no longer shows "at most 0.00" on its page.
 
 **Status codes in replies** (`gated_in`) are now read like "gated in". On our old results this changes 80 enquiries, all of them with the scripted stand-in for the AI, which does not know the word. With the real local AI, 12 of 12 checked replies give the same result as before.
+
+## 19. Step 7: the final test (2 Jan 2027)
+
+**Question.** How good is the whole system on companies, seeds and wordings that nobody used while building it?
+
+**Set-up.** The code was frozen at `1a2e18f` before the test. Two new invented companies (seed 40000: "like the demo" and "clearly better agent"), 1,414 enquiries, and the second set of wordings for replies and later messages, which we had never used. The reader is the local AI. A frozen copy of the code produced the numbers below. While it was still reading the second company, we corrected the errors of the first one in the main code.
+
+### The result with the frozen code
+
+| | Like the demo | Clearly better agent | **Both** | Four earlier companies (step 6) |
+|---|---|---|---|---|
+| Right verdict | 535 of 705 (76%) | 526 of 709 (74%) | **1,061 of 1,414 (75%)** | 2,341 of 2,927 (80%) |
+| Unknown | 100 (14%) | 115 (16%) | **215 (15%)** | 464 (16%) |
+| False alarms | 47 | 48 | **95** | 37 |
+| Failures found | 45 of 70 | 71 of 101 | **116 of 171** | 221 of 326 |
+| Failures counted as solved | 9 | 11 | **20** | 45 |
+| Right, for a reader without mistakes | 643 (91%) | 644 (91%) | **1,287 (91%)** | 2,735 (93%) |
+| False alarms of that reader | 17 | 17 | **34** | 23 |
+
+**On new companies and new wordings 75% of the verdicts are right, 5 points fewer than before. The share of unknown results held. What grew are the false alarms: from 1.3% to 6.7% of the enquiries. More than half of them have one cause, the first row of the next table.**
+
+**The share of solved enquiries.** In both companies the true share lay above our range:
+
+| | True share | Our rate and range, frozen code | After the fixes |
+|---|---|---|---|
+| Like the demo | 90.1% | 82.5% (70.8% to 85.0%) | 88.2% (77.2% to 89.6%) |
+| Clearly better agent | 85.8% | 78.5% (65.7% to 81.9%) | 85.1% (72.6% to 87.3%) |
+
+**The range covers unknown results, not wrong ones.** A false alarm moves the whole range down. After the fixes one company is still half a point outside. In the four earlier companies the true share was always inside. The page now says this beside its table.
+
+**The value in money.** The true saving was inside our range in all four cases (two agents in two companies), and no wrong conclusion was firm. But nothing was settled either, because the ranges are 42 to 53 dollars wide. For a reader without mistakes they are 10 to 14 dollars wide, and one of the four savings is settled, rightly. With the fixed code they are 41 to 51, and 13 to 16 dollars, and none is settled.
+
+**The whole command** ran on both companies, with groups (level 3) and without (level 1). Each run gave its page.
+
+### What the test showed, and what we changed
+
+Each of these is a rule of logic or of records, not a wording. None needs a better model.
+
+| What we saw | Size in the new companies | Now |
+|---|---|---|
+| The AI reads an announced arrival ("our system shows arrival on 30 January", sent on 1 January) as "has arrived" | 100 enquiries changed: 55 of the 95 false alarms are gone, and 89 more verdicts are right | No step can have happened at a time that lies ahead. Code already reads the date, so it refuses the answer |
+| Staff answer about another shipment of the customer, after an answer about the one that the customer named | 11 enquiries: 10 were truly solved, 1 had failed | Two answers of the company contradict each other, and no record says which is right. Unknown, and a person is asked which shipment was meant |
+| A message of staff in an open case counted as an answer only in wordings that our lists knew | 5 enquiries | It counts if the AI or the lists find a status, an action or a time in it |
+| A delay that was over still asked for an escalation, because the arrival was recorded late | 1 enquiry | A later step of the same container at the destination proves the arrival |
+
+**After these changes** (no longer a fair test, because we had seen the errors):
+
+| | New companies | Four earlier companies |
+|---|---|---|
+| Right verdict | 1,061 of 1,414 (75%) → **1,148 (81%)** | 2,341 (80%) → **2,406 (82%)** |
+| Unknown | 215 (15%) → **192 (14%)** | 464 (16%) → **405 (14%)** |
+| False alarms | 95 → **28** | 37 → **27** |
+| Failures found | 116 of 171 → **112 of 171** | 221 → **218** of 326 |
+| Failures counted as solved | 20 → **23** | 45 → **49** |
+
+**The second company is the better check of these changes**, because nobody had looked at it when they were made: its right verdicts rise from 526 to 570 of 709 (80%), and its false alarms fall from 48 to 13. It shares most customer questions and all wordings with the first one, so it is not a second fair test.
+
+Both directions are shown on purpose: a few failures are now found less often. In three of them staff sent the right time 20 to 36 hours after a wrong one. We say "solved, and the first answer was wrong"; our answer key says "failed". That is question 14 to the company.
+
+**Old results.** Of the 119 result files 116 are the same. In the three files of the demo 13 enquiries changed: 12 from failed to unknown, all 12 of them truly solved, and 1 that no longer claims a missed escalation. With this, the demo shows +1.0 point among the known results (true: +0.7), before −0.9.
+
+### The calculation, tested on 140 new datasets with a known answer
+
+Seeds 42000 to 42019, seven invented companies, with our own column for the content of each reply. This tests the calculation and not the reading.
+
+| | Frozen code | Fixed code |
+|---|---|---|
+| Firm conclusions that were wrong | **0** | **0** |
+| True saving inside our range | always | always |
+| Large true differences (14 to 17 dollars) that we settle | 60 of 60 | 58 of 60 |
+| Medium ones (6 to 11 dollars) | 21 of 60 | 18 of 60 |
+| Average width of the range | 9 dollars | 10 to 11 dollars |
+| Costs of single enquiries inside their own range | 21,843 of 22,093 | 21,858 of 22,093 |
+
+The fixed code is a little more careful. Where staff named another shipment it no longer decides, so it settles 5 cases of 120 fewer. Once people answer the open checks, the result is the same as before.
+
+### What is still wrong, and why
+
+**Two thirds of the unknown results come from the small local model: a reader without mistakes leaves 61 open instead of 192.**
+
+| Why unknown | Local AI | Reader without mistakes |
+|---|---|---|
+| The reading of the reply: its status, its arrival time, or nothing could be read | 140 | 5 |
+| Whether a delay was passed on in time | 30 | 32 |
+| Which shipment the customer asked about | 17 | 21 |
+| Other | 5 | 3 |
+| **Together** | **192** | **61** |
+
+| The 28 false alarms that are left | Number | Ours to fix? |
+|---|---|---|
+| The customer named another shipment than the one they meant | 9 | No record shows it |
+| The reply is wrong for the container that the customer named, and right for the booking | 7 | No, this is a right finding |
+| The customer asked for the same thing again within 7 days | 6 | No, our answer key counts it as a new enquiry |
+| A misread status | 5 | The model |
+| The reply names another shipment | 1 | No record shows which one was meant |
+
+**Failures that count as solved.** In the four earlier companies 49 of 326. 34 of them are shown by another measure: in 19 the first answer was wrong and a later one right, in 15 a delay was passed on late. In 11 no record shows that the customer meant another shipment. 4 have other causes. So this number depends mostly on what the company calls solved. In the two new companies it is 23 of 171: 12 are shown by another measure, 9 have another shipment that no record shows, and 2 have other causes.
+
+### What the answers of a company are worth
+
+We took away one answer of the company at a time and counted what becomes unknown (`validation/company_answers.py`, the four earlier companies, local AI, 2,960 enquiries).
+
+| Missing answer | Became unknown | Failures found (of 326) |
+|---|---|---|
+| None | 0 | 218 |
+| The words of its case records | 158 | 231 |
+| Which container gives the status of a booking | 76 | 217 |
+| Dates in local time or in UTC | 69 | 218 |
+| From how many hours on a wrong time counts as failed | 49 | 169 |
+| Asking again after news | 38 | 180 |
+| Mistyped numbers | 27 | 209 |
+| The whole booking after one container | 18 | 202 |
+| **All seven** | **445** | **98** |
+
+- **Seven short answers settle more than a better reader.** A reader without mistakes would settle 320 more enquiries than the local AI.
+- The order of day and month is not in the table, because it changes what the AI is shown. For a reader without mistakes 144 enquiries depend on it.
+- Without the case words 13 more failures are found. Our invented company writes "closed" also when it could not reach the customer, so some unsolved cases count as solved once "closed" means solved. A separate closing code would help.
+
+The questions for a company are now ordered by this effect (`docs/COMPANY_DATA_PROFILE.md`, section 6).
+
+### Stage 5: design, model or data?
+
+| What remains | Cause | What we do |
+|---|---|---|
+| Sentences left open or misread, mostly in French and Arabic; wide ranges of the value | The **model** | The comparison with hosted models (step 3b). No more tuning for the small model |
+| The customer names another shipment than the one they mean | The **records** hold nothing | A person answers `meant_item`. We ask a company how often this happens |
+| A wrong first answer that was put right, a delay passed on late | The **company's definition** of solved | Question 14 |
+| Wrong results that no range covers | The **model**, and no check by people yet | The next piece that no model can replace: a person checks a random sample of settled enquiries, and the share of wrong ones goes beside the range |
+| Real messages are less tidy than ours | The **data** | The 200 labelled public conversations, then a pilot |
+| Logs, cases and bills of one generator | The **data** | Only a pilot can show it |
+
+**Airline messages with US flight records: not now.** They were the first candidate for more data. The records hold final times only, not what was known when a reply was sent, and that is what our main check needs. They would test the reading of messages only, and the 200 labelled conversations do that already. We come back to them for the second field (T6).
+
+### Limits of this test
+
+- The two new companies share one seed. Most questions of their customers are the same, while shipments and replies differ. They count as less than two independent tests.
+- All companies come from one generator, and the second set of wordings was written by us as well. A real company will be harder.
+- The replies use few different sentences, so one misread sentence counts many times. In the enquiries that we judge, 87 replies are the same French or Arabic request for a booking number. The local AI does not see that it is only a request (it does in English), so each of the 87 counts as a reply that may be wrong. This is the main reason why the ranges of the value are about twice as wide as in the four earlier companies.
+- The answer key calls every wrong arrival time a failure, and describes a booking by its newest event.

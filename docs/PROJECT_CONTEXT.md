@@ -139,6 +139,10 @@ source, meeting minutes, defense deck and validation scripts are in `docs/report
 - 2027-01-02: If staff answer about another shipment of the customer after an answer about the one that the customer named, the result is unknown and a person is asked which was meant. Two answers of the company contradict each other, and no record says which is right. The first or only answer about another shipment still fails, and so does a second answer of an AI agent.
 - 2027-01-02: A recorded later step of a container at the destination proves the arrival, so a delay that is over asks for no escalation although the arrival itself was recorded late. A message of staff in an open case counts as the last answer if it states a status, an action or a time, in any wording.
 - 2027-01-02: The first table of the page shows the saving from the worst to the best case. The worst case alone read like the result.
+- 2027-01-02: Final test of stage 4 with frozen code, two new invented companies and wordings that nobody had used: 75% of 1,414 verdicts right, 15% unknown, 95 false alarms, 116 of 171 failures found. After four fixes 81%, 14%, 28 and 112, no longer a fair test. A reader without mistakes reaches 91%.
+- 2027-01-02: A range covers unknown results and not wrong ones. In the fair test the true share of solved enquiries lay above our range in both companies. The page says so. Proposed next piece: a person checks a random sample of settled enquiries, and the share of wrong ones goes beside the range.
+- 2027-01-02: The questions for a company are ordered by what each answer settles (`validation/company_answers.py`). Seven short answers settle more of our test enquiries than a reader without mistakes would.
+- 2027-01-02: Proposal for stage 5, for the team to confirm: no airline messages with US flight records now, because they hold only final times and not what was known when a reply was sent. What is missing is a better model, a company's answers, labelled conversations and a pilot.
 
 ## Evaluator and pilot demonstration (19 November 2026)
 
