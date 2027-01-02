@@ -161,7 +161,7 @@ def recommend(exports, criteria_path, *, output_dir, base_policy, today=None, op
             raise ValueError(f"{earlier} is not a report of causes.")
         causes, dropped = carry_confirmations(causes, confirmed)
         if dropped:
-            notes.append(f"{dropped} confirmed causes have other cases now. A person must confirm them again.")
+            notes.append(f"{dropped} confirmed cause{'s have' if dropped != 1 else ' has'} other cases now. A person must confirm {'them' if dropped != 1 else 'it'} again.")
 
     say("4 of 5: ranking the options")
     ranking = rounds(lambda: rank(analysis, criteria, today=today, options=options, prices=prices, causes=causes, **settings,

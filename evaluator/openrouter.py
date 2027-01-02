@@ -34,6 +34,7 @@ import threading
 import time
 
 import requests
+from urllib3.exceptions import NewConnectionError
 
 from .claim_reader import _unique_object
 from .hosted_readers import _UNREVIEWED, strict_wire_schema
@@ -46,8 +47,9 @@ ROOM = 4_000            # output tokens for thinking, on top of the answer. Thin
 MAX_LIMIT = Decimal(150)
 PRICE_MARGIN = 2        # a provider may cost up to twice the listed price, and the reservation counts with it
 TIMEOUT = (10, 180)     # seconds to connect, to answer
-ATTEMPTS = 5
+ATTEMPTS = 8            # for one question, with pauses of 2 to 60 seconds: new accounts often meet a limit on questions per minute
 TOGETHER = 16           # questions at the same time
+NOT_SENT = 0            # instead of a status: no connection was made, so the question never left this computer
 MAX_ANSWER_BYTES = 1024 * 1024
 PLAIN_KEY = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -221,7 +223,9 @@ class OpenRouter:
         self.allowed = self.generated = False
         self.waiting, self.answers, self.used = {}, {}, set()
         self.counts = Counter()  # how the questions of this run ended
-        self._lock, self._stop, self._held = threading.Lock(), None, Decimal(0)
+        self._lock, self._stop, self._held = threading.Condition(), None, Decimal(0)
+        for path in (self.path, self.ledger):
+            _end_line(path)
         for entry in _lines(self.path):
             self.answers[entry["key"]] = entry
         self.spent_before = sum((Decimal(entry["usd"]) for entry in _lines(self.ledger)), Decimal(0))
@@ -311,8 +315,11 @@ class OpenRouter:
                 return
             code = error[0] if error and status == 200 else status
             # Without an answer nobody tells us the price. A lost connection may have been paid, so it counts in full.
-            self._settle(most, most if code in {None, 408} or status == 200 else Decimal(0), f"error {code}", payload, start)
-            if code not in {None, 408, 409, 425, 429} and not (isinstance(code, int) and code >= 500):
+            self._settle(most, most if code in {None, 408} or status == 200 else Decimal(0), "not sent" if code == NOT_SENT else f"error {code}", payload, start)
+            if code == 403 and error and error[2]:  # only this text was refused, so the others can go on
+                self._keep(key, None, "refused", payload, time.time() - start)
+                return
+            if code not in {None, NOT_SENT, 408, 409, 425, 429} and not (isinstance(code, int) and code >= 500):
                 self._halt(_reason(code, error[1] if error else ""))
                 return
             if attempt + 1 < ATTEMPTS:
@@ -320,10 +327,12 @@ class OpenRouter:
         self._halt("OpenRouter does not answer at the moment.")
 
     def _reserve(self, most):
+        """Hold the highest price of one question. Near the limit it waits for the running ones, which mostly cost far less than they hold."""
         with self._lock:
+            self._lock.wait_for(lambda: self._stop or not self._held or self.spent + self._held + most <= self.limit)
             if self._stop:
                 return False
-            if self.spent + self._held + most > self.limit:
+            if self.spent + most > self.limit:
                 self._stop = (f"The limit of {self.limit} dollars is reached: {self.spent:.2f} are used, and the next question could cost up to {most:.2f}. "
                               "Every answer is kept. A higher limit continues from here.")
                 return False
@@ -333,6 +342,7 @@ class OpenRouter:
     def _halt(self, why):
         with self._lock:
             self._stop = self._stop or f"{why} {self.spent:.2f} dollars are used. Every answer is kept: the same command continues from here."
+            self._lock.notify_all()
 
     def _settle(self, held, usd, outcome, payload, start):
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
@@ -345,6 +355,7 @@ class OpenRouter:
             self.spent += usd
             self.counts[outcome] += 1
             _append(self.ledger, entry)
+            self._lock.notify_all()
         if usd > held:  # the price is not what we think, so the limit is no longer safe
             self._halt(f"One question cost {usd:.4f} dollars, more than the {held:.4f} that we expected at most. Check the price of {self.label}.")
 
@@ -356,7 +367,7 @@ class OpenRouter:
             _append(self.path, entry)
 
     def _send(self, method, path, body=None):
-        """(status, content). Status None means that the connection was lost."""
+        """(status, content). Status None means that the connection was lost, and nobody knows whether the question was paid."""
         try:
             with self._session.request(method, f"{self.url}/{path}", json=body, headers={"Authorization": f"Bearer {self._key}"}, timeout=TIMEOUT,
                                        allow_redirects=False, stream=True) as response:
@@ -366,8 +377,11 @@ class OpenRouter:
                     if len(data) > MAX_ANSWER_BYTES:
                         return None, {}
                 status = response.status_code
-        except requests.RequestException:
-            return None, {}
+        except requests.ConnectTimeout:
+            return NOT_SENT, {}
+        except requests.RequestException as error:
+            reason = getattr(error.args[0], "reason", None) if error.args else None
+            return (NOT_SENT if isinstance(reason, NewConnectionError) else None), {}
         try:
             payload = json.loads(data)
         except (ValueError, RecursionError):
@@ -382,7 +396,7 @@ class OpenRouter:
 
     def spending(self):
         """One line for the person who pays."""
-        return (f"{self.spent - self.spent_before:.2f} dollars for {sum(self.counts.values()):,} requests to {self.label} in this run, "
+        return (f"{self.spent - self.spent_before:.2f} dollars for {sum(self.counts.values()) - self.counts['not sent']:,} requests to {self.label} in this run, "
                 f"{self.spent:.2f} of {self.limit} with earlier runs. Details: {self.ledger.name}. The invoice of OpenRouter decides.")
 
 
@@ -397,19 +411,29 @@ def _lines(path):
     return found
 
 
+def _end_line(path):
+    """After a crash the last line may have no end. The next entry would then be lost with it."""
+    if path.is_file() and (content := path.read_bytes()) and not content.endswith(b"\n"):
+        with path.open("ab") as handle:
+            handle.write(b"\n")
+
+
 def _append(path, entry):
     with path.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def _error(payload):
-    """(code, text) of an error, which may also come with the status 200."""
+    """(code, text, whether a filter refused this one text) of an error, which may also come with the status 200."""
     choices = payload.get("choices")
     first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
     error = payload.get("error") or first.get("error")
     if not error:
         return None
-    return (error.get("code"), str(error.get("message", ""))[:200]) if isinstance(error, dict) else (None, str(error)[:200])
+    if not isinstance(error, dict):
+        return None, str(error)[:200], False
+    details = error.get("metadata") if isinstance(error.get("metadata"), dict) else {}
+    return error.get("code"), str(error.get("message", ""))[:200], bool(details.get("reasons") or details.get("flagged_input"))
 
 
 def _reason(code, text):

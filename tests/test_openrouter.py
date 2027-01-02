@@ -55,7 +55,13 @@ def service(answer, listed=(STRONG, SMALL), key={"limit": 20, "limit_remaining":
                 asked.append({"path": self.path, "body": body, "key": self.headers["Authorization"]})
             self._reply(*answer(body))
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class Server(ThreadingHTTPServer):
+        request_queue_size = 64  # the usual five turn connections away when sixteen questions come at once
+
+        def handle_error(self, *_):
+            """An ``answer`` that fails closes the connection without a word."""
+
+    server = Server(("127.0.0.1", 0), Handler)
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_address[1]}", asked=asked)
@@ -143,6 +149,40 @@ def test_the_limit_is_never_passed_even_with_many_questions_at_once(tmp_path):
         assert 1 < len(copy.asked) < 200 and len(connection.answers) == len(copy.asked)
 
 
+def test_near_the_limit_it_waits_for_running_questions_instead_of_stopping(tmp_path):
+    """Three questions may hold the whole limit at the same time, although all sixty together cost less than half of it."""
+    with service(lambda body: said('{"answer": "yes"}', cost=0.002)) as copy:
+        connection = connect(tmp_path, copy.url, STRONG, limit=0.3)
+        assert ask(connection, *(f"Text {number}." for number in range(60))) == ["yes"] * 60
+        assert connection.spent == Decimal("0.120")
+
+
+def test_one_refused_text_does_not_end_the_run(tmp_path):
+    def answer(body):
+        if "flagged" in body["messages"][1]["content"]:
+            return 403, {"error": {"code": 403, "message": "Your input was flagged", "metadata": {"reasons": ["other"], "flagged_input": "..."}}}
+        return said('{"answer": "yes"}')
+
+    with service(answer) as copy:
+        assert ask(connect(tmp_path, copy.url), "A.", "A flagged text.", "B.") == ["yes", None, "yes"]
+        again = connect(tmp_path, copy.url)
+        assert ask(again, "A.", "A flagged text.", "B.") == ["yes", None, "yes"] and len(copy.asked) == 3
+        assert again.record()["without_a_usable_answer"] == {"refused": 1}
+    with service(lambda body: (403, {"error": {"code": 403, "message": "Key limit exceeded (total limit)"}})) as copy:
+        with pytest.raises(Stopped, match="Key limit exceeded"):
+            ask(connect(tmp_path, copy.url), "C.")
+
+
+def test_after_a_crash_no_later_line_is_lost(tmp_path):
+    (tmp_path / "answers.jsonl").write_text('{"key": "cut o', encoding="utf-8")
+    (tmp_path / "answers.spending.jsonl").write_text('{"usd": "0.5", "model": "m"}\n{"usd": "0.', encoding="utf-8")
+    with service(lambda body: said('{"answer": "yes"}', cost=0.0001)) as copy:
+        first = connect(tmp_path, copy.url)
+        assert first.spent == Decimal("0.5") and ask(first, "A.") == ["yes"]
+        again = connect(tmp_path, copy.url)
+        assert again.spent == Decimal("0.5001") and ask(again, "A.") == ["yes"] and len(copy.asked) == 1
+
+
 def test_a_later_run_counts_the_money_and_the_answers_of_the_earlier_one(tmp_path):
     with service(lambda body: said('{"answer": "no"}', cost=0.01)) as copy:
         assert ask(connect(tmp_path, copy.url, STRONG), "One.", "Two.") == ["no", "no"]
@@ -199,13 +239,28 @@ def test_a_busy_service_is_asked_again_and_a_refused_key_is_not(tmp_path):
 
 def test_a_lost_connection_stops_the_run_and_counts_in_full(tmp_path, monkeypatch):
     monkeypatch.setattr("evaluator.openrouter.ATTEMPTS", 2)
-    connection = connect(tmp_path, "http://127.0.0.1:9", STRONG, limit=5)
-    with pytest.raises(Stopped, match="does not answer at the moment"):
-        ask(connection, "A text.")
-    assert connection.spent > 0 and not connection.answers
+    def broken(body):
+        raise ConnectionAbortedError
+
+    with service(broken) as copy:
+        connection = connect(tmp_path, copy.url, STRONG, limit=5)
+        with pytest.raises(Stopped, match="does not answer at the moment"):
+            ask(connection, "A text.")
+        assert len(copy.asked) == 2 and connection.counts == {"error None": 2} and connection.spent > 0 and not connection.answers
 
 
 # ---------------------------------------------------------------- what is sent
+
+
+def test_a_question_that_never_left_the_computer_costs_nothing(tmp_path, monkeypatch):
+    """Without this, a short internet failure would use up the limit on paper."""
+    monkeypatch.setattr("evaluator.openrouter.ATTEMPTS", 2)
+    with service(lambda body: said('{"answer": "yes"}')) as copy:
+        closed = copy.url
+    connection = connect(tmp_path, closed)
+    with pytest.raises(Stopped, match="does not answer"):
+        ask(connection, "A text.")
+    assert connection.spent == 0 and connection.counts == {"not sent": 2} and "for 0 requests" in connection.spending()
 
 
 def test_only_settings_that_the_model_lists_are_sent():
